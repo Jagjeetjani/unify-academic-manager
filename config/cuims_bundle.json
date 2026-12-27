@@ -1,0 +1,140 @@
+{
+  "bundleVersion": 1,
+  "portalId": "cuims_mohali",
+  "baseUrl": "https://students.cuchd.in",
+  "updatedAt": "2026-12-27T12:00:00Z",
+  "minSupportedAppVersion": "1.0.0",
+  "maintenanceMessage": null,
+  "headers": {
+    "User-Agent": "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9"
+  },
+  "pacing": {
+    "minDelayMs": 450,
+    "jitterMs": 250,
+    "timeoutSeconds": 25,
+    "maxRetries": 2
+  },
+  "endpoints": {
+    "login": "/Login.aspx",
+    "studentHome": "/StudentHome.aspx",
+    "attendance": "/frmStudentCourseWiseAttendanceSummary.aspx",
+    "timetable": "/frmMyTimeTable.aspx",
+    "marks": "/frmStudentMarksView.aspx",
+    "results": "/result.aspx",
+    "courses": "/frmMyCourse.aspx",
+    "dateSheet": "/frmStudentDatesheet.aspx",
+    "profile": "/frmStudentProfile.aspx",
+    "feeDetails": "/frmAccountStudentDetails.aspx",
+    "feeReceipts": "/frmAccountsStudentReceiptList.aspx",
+    "hostel": "/frmStudenHostelDetails.aspx",
+    "moocCoordinators": "/frmDLLMOOCCoordinatorList.aspx",
+    "dutyLeave": "/frmStudentApplyDutyLeave.aspx",
+    "generalLeave": "/frmStudentGeneralLeaveApply.aspx",
+    "medicalLeave": "/frmStudentMedicalLeaveApply.aspx",
+    "swcRequest": "/frmSWCRequest.aspx",
+    "comprehensiveReport": "/comprehensive_stud_report.aspx"
+  },
+  "selectors": {
+    "captchaImage": "#imgCaptcha",
+    "loginUserId": "txtUserId",
+    "loginNextButton": "btnNext",
+    "loginPassword": "txtLoginPassword",
+    "loginCaptchaInput": "txtcaptcha",
+    "loginSubmitButton": "btnLogin",
+    "attendanceGrid": "#ContentPlaceHolder1_grdMain",
+    "marksGrid": "#ContentPlaceHolder1_grdMain",
+    "coursesGrid": "#ContentPlaceHolder1_gvMyCourses",
+    "courseDetailGrid": "#ContentPlaceHolder1_grdCourseDetail",
+    "moocGrid": "#ContentPlaceHolder1_grdMoocs",
+    "receiptGrid": "#ContentPlaceHolder1_wucStudentAccountReceipt_gvAccountStudentReceiptList",
+    "mentorBlock": "#ContentPlaceHolder1_divStudentMentorDetails",
+    "profileImage": "#ContentPlaceHolder1_imgStu",
+    "resultSessionDropdown": "#ContentPlaceHolder1_wucResult1_ddlSession",
+    "resultCategoryDropdown": "#ContentPlaceHolder1_wucResult1_ddlCategory",
+    "resultTypeDropdown": "#ContentPlaceHolder1_wucResult1_ddlResultType",
+    "resultCgpaLabel": "#ContentPlaceHolder1_wucResult1_divCGPA",
+    "resultContainer": "#ContentPlaceHolder1_wucResult1_dlResult",
+    "dateSheetTypeDropdown": "#ContentPlaceHolder1_wucStudentDateSheet_ddlDateSheetType",
+    "dateSheetPanel": "#ContentPlaceHolder1_wucStudentDateSheet_upPnale",
+    "totalClassLabel": "#ctl00_ContentPlaceHolder1_lblTotalClass",
+    "totalPresentLabel": "#ctl00_ContentPlaceHolder1_lblTotalPresent",
+    "totalAbsentLabel": "#ctl00_ContentPlaceHolder1_lblTotalAbsent",
+    "totalOdLabel": "#ctl00_ContentPlaceHolder1_lblTotalOD",
+    "totalAttendanceLabel": "#ctl00_ContentPlaceHolder1_lblTotalAttendance",
+    "studentNameLabel": "#ctl00_ContentPlaceHolder1_lblName",
+    "studentRegNoLabel": "#ctl00_ContentPlaceHolder1_lblRegNo",
+    "studentRollNoLabel": "#ctl00_ContentPlaceHolder1_lblRollNo",
+    "studentBranchLabel": "#ctl00_ContentPlaceHolder1_lblBranch",
+    "studentDegreeLabel": "#ctl00_ContentPlaceHolder1_lblDegree",
+    "studentSectionLabel": "#ctl00_ContentPlaceHolder1_lblSection",
+    "studentSemesterLabel": "#ctl00_ContentPlaceHolder1_lblSemester",
+    "facultyAdvisorLabel": "#ctl00_ContentPlaceHolder1_lblFacultyAdvname",
+    "activeNoticeTitle": "#ctl00_ContentPlaceHolder1_lvActiveNotice_ctrl0_lbltitleActive"
+  },
+  "academicCalendar": {
+    "semesterName": "Even Semester 2026-27",
+    "semesterStart": "2027-01-11",
+    "semesterEnd": "2027-05-15",
+    "holidays": [
+      { "date": "2027-01-26", "name": "Republic Day" },
+      { "date": "2027-03-06", "name": "Maha Shivratri" },
+      { "date": "2027-03-22", "name": "Holi" },
+      { "date": "2027-04-14", "name": "Baisakhi / Ambedkar Jayanti" },
+      { "date": "2027-04-15", "name": "Ram Navami" }
+    ],
+    "examWindows": [
+      { "name": "MST 1", "start": "2027-02-22", "end": "2027-02-27" },
+      { "name": "MST 2", "start": "2027-04-05", "end": "2027-04-10" },
+      { "name": "End Semester Finals", "start": "2027-05-10", "end": "2027-05-28" }
+    ]
+  },
+  "messMenu": {
+    "updatedLabel": "Sample CU Hostel Menu (Update via CDN JSON)",
+    "days": {
+      "Mon": {
+        "breakfast": "Aloo Paratha, Curd, Pickle, Tea / Milk",
+        "lunch": "Rajma Masala, Jeera Rice, Roti, Mix Veg, Salad",
+        "snacks": "Samosa, Mint Chutney, Tea",
+        "dinner": "Dal Makhani, Kadhai Paneer, Roti, Pulao, Kheer"
+      },
+      "Tue": {
+        "breakfast": "Poha, Jalebi, Boiled Eggs / Banana, Tea / Coffee",
+        "lunch": "Chole, Bhature / Steamed Rice, Boondi Raita, Salad",
+        "snacks": "Veg Sandwich, Tomato Ketchup, Tea",
+        "dinner": "Yellow Dal Tadka, Aloo Gobhi, Roti, Rice, Custard"
+      },
+      "Wed": {
+        "breakfast": "Masala Dosa, Sambar, Coconut Chutney, Coffee",
+        "lunch": "Kadhi Pakora, Steamed Rice, Dry Aloo Jeera, Roti",
+        "snacks": "Bread Pakora, Chai",
+        "dinner": "Shahi Paneer / Egg Curry, Dal Fry, Roti, Jeera Rice, Gulab Jamun"
+      },
+      "Thu": {
+        "breakfast": "Paneer Paratha, Butter, Curd, Tea / Milk",
+        "lunch": "Black Chana Curry, Rice, Bhindi Masala, Roti, Salad",
+        "snacks": "Macaroni, Tea",
+        "dinner": "Mix Dal, Matar Mushroom, Roti, Veg Biryani, Raita"
+      },
+      "Fri": {
+        "breakfast": "Idli, Vada, Sambar, Chutney, Tea / Coffee",
+        "lunch": "Dal Tadka, Veg Pulao, Aloo Matar, Roti, Curd",
+        "snacks": "Pav Bhaji, Tea",
+        "dinner": "Paneer Butter Masala, Dal Fry, Butter Roti, Rice, Ice Cream"
+      },
+      "Sat": {
+        "breakfast": "Poori Bhaji, Halwa, Tea / Milk",
+        "lunch": "Kala Chana, Steamed Rice, Lauki Chana, Roti, Raita",
+        "snacks": "Maggi / Veg Puff, Chai",
+        "dinner": "Dal Makhani, Soyabean Curry, Roti, Pulao, Sevaiyan"
+      },
+      "Sun": {
+        "breakfast": "Chole Kulche, Lassi / Tea, Seasonal Fruit",
+        "lunch": "Special Thali — Dal, Paneer, Rice, Raita, Papad, Roti",
+        "snacks": "Biscuits, Cold Coffee / Tea",
+        "dinner": "Hyderabadi Veg/Egg Biryani, Mirchi Salan, Raita, Brownie"
+      }
+    }
+  }
+}

@@ -1,0 +1,3 @@
+-keep class com.cupulse.academics.** { *; }
+-keep class es.antonborri.home_widget.** { *; }
+-dontwarn org.slf4j.**

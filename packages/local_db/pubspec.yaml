@@ -1,0 +1,17 @@
+name: local_db
+description: Encrypted SQLite local persistence, snapshot diff engine, offline planner store, and passphrase-encrypted backup (.cuabak) for CU Pulse.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  cryptography: ^2.7.0
+  portal_engine:
+    path: ../portal_engine
+  sqlite3: ^2.7.5
+
+dev_dependencies:
+  lints: ^5.1.1
+  test: ^1.25.15

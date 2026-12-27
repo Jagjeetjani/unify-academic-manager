@@ -1,0 +1,75 @@
+import 'package:cu_pulse/core/state/app_controller.dart';
+import 'package:cu_pulse/main.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:local_db/local_db.dart';
+import 'package:portal_engine/portal_engine.dart';
+
+class _TestAppController extends AppController {
+  _TestAppController(AppState initial)
+      : super(
+          database: AcademicDatabase.openInMemory(
+            FieldCipher(FieldCipher.generateRandomKey()),
+          ),
+        ) {
+    state = initial;
+  }
+
+  @override
+  Future<void> bootstrap() async {}
+}
+
+void main() {
+  testWidgets('Onboarding screen renders minimal CU Pulse actions', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('CU Pulse'), findsOneWidget);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('Demo Mode'), findsOneWidget);
+  });
+
+  testWidgets('Authenticated demo session renders minimal dashboard', (tester) async {
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Aarav'), findsOneWidget);
+    expect(find.text('Attendance'), findsWidgets);
+    expect(find.text('Timetable'), findsWidgets);
+    expect(find.text('Academics'), findsWidgets);
+  });
+}

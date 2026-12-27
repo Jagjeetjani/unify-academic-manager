@@ -1,0 +1,76 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../core/state/app_controller.dart';
+import '../features/academics/academics_page.dart';
+import '../features/attendance/attendance_page.dart';
+import '../features/attendance/subject_detail_page.dart';
+import '../features/campus/campus_pages.dart';
+import '../features/campus/more_hub_page.dart';
+import '../features/dashboard/dashboard_page.dart';
+import '../features/onboarding/login_page.dart';
+import '../features/onboarding/onboarding_page.dart';
+import '../features/planner/planner_page.dart';
+import '../features/predictor/predictor_page.dart';
+import '../features/settings/settings_page.dart';
+import '../features/shell/main_shell.dart';
+import '../features/timetable/timetable_page.dart';
+
+final routerProvider = Provider<GoRouter>((ref) {
+  final hasSession = ref.watch(appControllerProvider.select((s) => s.hasSession));
+  final isInit = ref.watch(appControllerProvider.select((s) => s.isInitialized));
+
+  return GoRouter(
+    initialLocation: hasSession ? '/home' : '/onboarding',
+    redirect: (context, state) {
+      if (!isInit) return null;
+      final loc = state.matchedLocation;
+      final isAuthRoute = loc == '/onboarding' || loc == '/login';
+      if (!hasSession && !isAuthRoute) return '/onboarding';
+      if (hasSession && isAuthRoute) return '/home';
+      return null;
+    },
+    routes: [
+      GoRoute(path: '/onboarding', builder: (_, __) => const OnboardingPage()),
+      GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, shell) => MainShell(navigationShell: shell),
+        branches: [
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/home', builder: (_, __) => const DashboardPage()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/attendance', builder: (_, __) => const AttendancePage()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/timetable', builder: (_, __) => const TimetablePage()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/academics', builder: (_, __) => const AcademicsPage()),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(path: '/more', builder: (_, __) => const MoreHubPage()),
+          ]),
+        ],
+      ),
+      GoRoute(
+        path: '/attendance/:code',
+        builder: (_, st) => SubjectDetailPage(subjectCode: st.pathParameters['code'] ?? ''),
+      ),
+      GoRoute(path: '/predictor', builder: (_, __) => const PredictorPage()),
+      GoRoute(path: '/datesheet', builder: (_, __) => const DateSheetPage()),
+      GoRoute(path: '/courses', builder: (_, __) => const CoursesPage()),
+      GoRoute(path: '/fees', builder: (_, __) => const FeesPage()),
+      GoRoute(path: '/hostel', builder: (_, __) => const HostelMessPage()),
+      GoRoute(path: '/profile', builder: (_, __) => const ProfileIdCardPage()),
+      GoRoute(path: '/notices', builder: (_, __) => const NoticesPage()),
+      GoRoute(path: '/leaves', builder: (_, __) => const LeavesPage()),
+      GoRoute(path: '/moocs', builder: (_, __) => const MoocsSwcPage()),
+      GoRoute(path: '/planner', builder: (_, __) => const PlannerPage()),
+      GoRoute(path: '/settings', builder: (_, __) => const SettingsPage()),
+    ],
+    errorBuilder: (_, st) => Scaffold(
+      body: Center(child: Text('Route not found: ${st.uri}')),
+    ),
+  );
+});

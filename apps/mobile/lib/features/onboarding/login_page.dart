@@ -1,0 +1,133 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../app/theme.dart';
+import '../../core/state/app_controller.dart';
+import '../../core/widgets/shared_widgets.dart';
+
+class LoginPage extends ConsumerStatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  ConsumerState<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends ConsumerState<LoginPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _uidCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
+  bool _obscure = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _uidCtrl.text = ref.read(appControllerProvider).savedUid;
+  }
+
+  @override
+  void dispose() {
+    _uidCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final res = await ref.read(appControllerProvider.notifier).signInCuims(
+          uid: _uidCtrl.text.trim(),
+          password: _passCtrl.text,
+          captchaSolver: DialogCaptchaSolver(context),
+        );
+    if (!mounted) return;
+    if (res.isOk) {
+      context.go('/home');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(appControllerProvider);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('CUIMS')),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: _uidCtrl,
+                  textInputAction: TextInputAction.next,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'UID',
+                    prefixIcon: Icon(Icons.badge_outlined),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().length < 4) ? 'Required' : null,
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _passCtrl,
+                  obscureText: _obscure,
+                  decoration: InputDecoration(
+                    labelText: 'Password',
+                    prefixIcon: const Icon(Icons.lock_outline_rounded),
+                    suffixIcon: IconButton(
+                      onPressed: () => setState(() => _obscure = !_obscure),
+                      icon: Icon(_obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                    ),
+                  ),
+                  validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                  onFieldSubmitted: (_) => _submit(),
+                ),
+                if (state.errorMessage != null) ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    state.errorMessage!,
+                    style: const TextStyle(color: CuPalette.danger, fontSize: 13),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                const SizedBox(height: 24),
+                SizedBox(
+                  height: 54,
+                  child: FilledButton(
+                    onPressed: state.isSyncing ? null : _submit,
+                    child: state.isSyncing
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'Sign in',
+                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextButton(
+                  onPressed: state.isSyncing
+                      ? null
+                      : () async {
+                          await ref.read(appControllerProvider.notifier).startDemoMode();
+                          if (context.mounted) context.go('/home');
+                        },
+                  child: const Text('Demo Mode'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

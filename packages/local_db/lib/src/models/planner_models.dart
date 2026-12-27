@@ -1,0 +1,171 @@
+class PlannerTask {
+  const PlannerTask({
+    required this.id,
+    required this.title,
+    required this.kind, // Homework, Assignment, ExamPrep, Note
+    this.details = '',
+    this.subjectCode = '',
+    this.dueDateIso,
+    this.isCompleted = false,
+    required this.createdAtIso,
+  });
+
+  final String id;
+  final String title;
+  final String kind;
+  final String details;
+  final String subjectCode;
+  final String? dueDateIso;
+  final bool isCompleted;
+  final String createdAtIso;
+
+  PlannerTask copyWith({
+    String? title,
+    String? kind,
+    String? details,
+    String? subjectCode,
+    String? dueDateIso,
+    bool? isCompleted,
+  }) =>
+      PlannerTask(
+        id: id,
+        title: title ?? this.title,
+        kind: kind ?? this.kind,
+        details: details ?? this.details,
+        subjectCode: subjectCode ?? this.subjectCode,
+        dueDateIso: dueDateIso ?? this.dueDateIso,
+        isCompleted: isCompleted ?? this.isCompleted,
+        createdAtIso: createdAtIso,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'kind': kind,
+        'details': details,
+        'subjectCode': subjectCode,
+        'dueDateIso': dueDateIso,
+        'isCompleted': isCompleted,
+        'createdAtIso': createdAtIso,
+      };
+
+  factory PlannerTask.fromJson(Map<String, dynamic> j) => PlannerTask(
+        id: j['id'] as String? ?? '',
+        title: j['title'] as String? ?? '',
+        kind: j['kind'] as String? ?? 'Homework',
+        details: j['details'] as String? ?? '',
+        subjectCode: j['subjectCode'] as String? ?? '',
+        dueDateIso: j['dueDateIso'] as String?,
+        isCompleted: j['isCompleted'] as bool? ?? false,
+        createdAtIso: j['createdAtIso'] as String? ?? DateTime.now().toIso8601String(),
+      );
+}
+
+class ChangeAlert {
+  const ChangeAlert({
+    required this.id,
+    required this.category, // Attendance, Marks, Timetable, Result, Notice
+    required this.title,
+    required this.body,
+    required this.createdAtIso,
+    this.isRead = false,
+  });
+
+  final String id;
+  final String category;
+  final String title;
+  final String body;
+  final String createdAtIso;
+  final bool isRead;
+}
+
+enum AppThemeChoice { system, light, dark, amoled }
+
+class AppPreferences {
+  const AppPreferences({
+    this.targetAttendance = 75.0,
+    this.themeChoice = AppThemeChoice.system,
+    this.hideCgpa = false,
+    this.biometricLockEnabled = false,
+    this.classReminderMinutes = 10,
+    this.classRemindersEnabled = true,
+    this.backgroundSyncHours = 6,
+    this.hiddenSubjectCodes = const {},
+    this.attendanceSort = 'lowest', // lowest, highest, alpha
+    this.remoteBundleUrl = '',
+    this.portalId = 'cuims_demo',
+  });
+
+  final double targetAttendance;
+  final AppThemeChoice themeChoice;
+  final bool hideCgpa;
+  final bool biometricLockEnabled;
+  final int classReminderMinutes;
+  final bool classRemindersEnabled;
+  final int backgroundSyncHours;
+  final Set<String> hiddenSubjectCodes;
+  final String attendanceSort;
+  final String remoteBundleUrl;
+  final String portalId;
+
+  AppPreferences copyWith({
+    double? targetAttendance,
+    AppThemeChoice? themeChoice,
+    bool? hideCgpa,
+    bool? biometricLockEnabled,
+    int? classReminderMinutes,
+    bool? classRemindersEnabled,
+    int? backgroundSyncHours,
+    Set<String>? hiddenSubjectCodes,
+    String? attendanceSort,
+    String? remoteBundleUrl,
+    String? portalId,
+  }) =>
+      AppPreferences(
+        targetAttendance: targetAttendance ?? this.targetAttendance,
+        themeChoice: themeChoice ?? this.themeChoice,
+        hideCgpa: hideCgpa ?? this.hideCgpa,
+        biometricLockEnabled: biometricLockEnabled ?? this.biometricLockEnabled,
+        classReminderMinutes: classReminderMinutes ?? this.classReminderMinutes,
+        classRemindersEnabled:
+            classRemindersEnabled ?? this.classRemindersEnabled,
+        backgroundSyncHours: backgroundSyncHours ?? this.backgroundSyncHours,
+        hiddenSubjectCodes: hiddenSubjectCodes ?? this.hiddenSubjectCodes,
+        attendanceSort: attendanceSort ?? this.attendanceSort,
+        remoteBundleUrl: remoteBundleUrl ?? this.remoteBundleUrl,
+        portalId: portalId ?? this.portalId,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'targetAttendance': targetAttendance,
+        'themeChoice': themeChoice.name,
+        'hideCgpa': hideCgpa,
+        'biometricLockEnabled': biometricLockEnabled,
+        'classReminderMinutes': classReminderMinutes,
+        'classRemindersEnabled': classRemindersEnabled,
+        'backgroundSyncHours': backgroundSyncHours,
+        'hiddenSubjectCodes': hiddenSubjectCodes.toList(),
+        'attendanceSort': attendanceSort,
+        'remoteBundleUrl': remoteBundleUrl,
+        'portalId': portalId,
+      };
+
+  factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
+        targetAttendance: (j['targetAttendance'] as num?)?.toDouble() ?? 75.0,
+        themeChoice: AppThemeChoice.values.firstWhere(
+          (e) => e.name == j['themeChoice'],
+          orElse: () => AppThemeChoice.system,
+        ),
+        hideCgpa: j['hideCgpa'] as bool? ?? false,
+        biometricLockEnabled: j['biometricLockEnabled'] as bool? ?? false,
+        classReminderMinutes: (j['classReminderMinutes'] as num?)?.toInt() ?? 10,
+        classRemindersEnabled: j['classRemindersEnabled'] as bool? ?? true,
+        backgroundSyncHours: (j['backgroundSyncHours'] as num?)?.toInt() ?? 6,
+        hiddenSubjectCodes: (j['hiddenSubjectCodes'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toSet(),
+        attendanceSort: j['attendanceSort'] as String? ?? 'lowest',
+        remoteBundleUrl: j['remoteBundleUrl'] as String? ?? '',
+        portalId: j['portalId'] as String? ?? 'cuims_demo',
+      );
+}

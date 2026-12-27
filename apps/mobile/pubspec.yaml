@@ -1,0 +1,49 @@
+name: cu_pulse
+description: CU Pulse — Clean, privacy-first, offline-first Academic Manager for Chandigarh University.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  fl_chart: ^0.70.2
+  flutter_local_notifications: ^19.0.0
+  flutter_riverpod: ^2.6.1
+  flutter_secure_storage: ^9.2.4
+  go_router: ^14.8.1
+  home_widget: ^0.7.0+1
+  intl: ^0.20.2
+  local_auth: ^2.3.0
+  local_db:
+    path: ../../packages/local_db
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  pdf: ^3.11.3
+  portal_engine:
+    path: ../../packages/portal_engine
+  printing: ^5.14.2
+  qr_flutter: ^4.1.0
+  share_plus: ^10.1.4
+  sqlite3_flutter_libs: ^0.5.32
+  timezone: ^0.10.0
+  url_launcher: ^6.3.1
+  workmanager: ^0.10.0
+
+dependency_overrides:
+  # pdf 3.12 caps archive <4.1.0 while image 4.11 calls ZLibDecoder.decodeLazy (added in archive 4.1+).
+  # Keeping image 4.5.4 aligns cleanly with archive 4.0.9 and xml 6.x.
+  image: 4.5.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/cuims_bundle.json
