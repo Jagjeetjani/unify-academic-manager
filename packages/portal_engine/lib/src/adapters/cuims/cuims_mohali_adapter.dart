@@ -10,12 +10,18 @@ import 'cuims_parsers.dart';
 /// Live adapter for Chandigarh University Mohali (`https://students.cuchd.in`).
 /// Strictly HTTPS-only, FIFO-serialized, rate-paced, and selector-driven via [PortalBundle].
 class CuimsMohaliAdapter implements PortalAdapter {
+  static const String pinnedHost = 'students.cuchd.in';
+  static const Set<String> pinnedHosts = {pinnedHost};
+
   CuimsMohaliAdapter({
     PortalBundle? bundle,
     PortalTransport? transport,
   })  : bundle = bundle ?? PortalBundle.cuimsDefault(),
         _transport = transport ??
-            PortalTransport(bundle: bundle ?? PortalBundle.cuimsDefault()) {
+            PortalTransport(
+              bundle: bundle ?? PortalBundle.cuimsDefault(),
+              allowedHosts: pinnedHosts,
+            ) {
     _parsers = CuimsParsers(this.bundle);
   }
 

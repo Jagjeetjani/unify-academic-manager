@@ -95,15 +95,17 @@ class _LenientCookieInterceptor extends Interceptor {
   }
 }
 
-/// Hardened HTTPS-only Dio transport with lenient cookie jar, pacing, and FIFO queue.
-/// Never bypasses TLS certificate verification.
+/// Hardened HTTPS-only Dio transport with lenient cookie jar, optional host
+/// allowlist pinning, pacing, and FIFO queue. Never bypasses TLS verification.
 class PortalTransport {
   PortalTransport({
     required this.bundle,
     LenientCookieJar? cookieJar,
     Dio? dio,
+    Set<String>? allowedHosts,
     bool allowInsecureLocalhostForTests = false,
   })  : _cookieJar = cookieJar ?? LenientCookieJar(),
+        _allowedHosts = allowedHosts?.map((h) => h.toLowerCase()).toSet(),
         _allowInsecureLocalhostForTests = allowInsecureLocalhostForTests,
         _pacer = Pacer(
           minDelayMs: bundle.pacing.minDelayMs,
@@ -129,24 +131,33 @@ class PortalTransport {
   final LenientCookieJar _cookieJar;
   final Dio _dio;
   final Pacer _pacer;
+  final Set<String>? _allowedHosts;
   final OperationQueue queue = OperationQueue();
   final bool _allowInsecureLocalhostForTests;
 
   LenientCookieJar get cookieJar => _cookieJar;
+  Set<String>? get allowedHosts =>
+      _allowedHosts == null ? null : Set.unmodifiable(_allowedHosts);
 
   bool _isAllowedUri(Uri uri) {
-    if (uri.scheme == 'https') return true;
+    final host = uri.host.toLowerCase();
     if (_allowInsecureLocalhostForTests &&
         uri.scheme == 'http' &&
-        (uri.host == 'localhost' || uri.host == '127.0.0.1')) {
+        (host == 'localhost' || host == '127.0.0.1')) {
       return true;
     }
-    return false;
+    if (uri.scheme != 'https') return false;
+    if (_allowedHosts != null && !_allowedHosts.contains(host)) {
+      return false;
+    }
+    return true;
   }
 
   Uri _resolve(String pathOrUrl) {
     final parsed = Uri.parse(pathOrUrl);
-    return parsed.hasScheme ? parsed : Uri.parse(bundle.baseUrl).resolveUri(parsed);
+    if (parsed.hasScheme) return parsed;
+    final base = Uri.parse(bundle.baseUrl);
+    return base.resolveUri(parsed);
   }
 
   Future<PortalResult<PortalHttpResponse>> _followGet(

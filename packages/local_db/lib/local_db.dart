@@ -1,4 +1,4 @@
-library local_db;
+library;
 
 export 'src/crypto/field_cipher.dart';
 export 'src/diff/snapshot_diff_engine.dart';

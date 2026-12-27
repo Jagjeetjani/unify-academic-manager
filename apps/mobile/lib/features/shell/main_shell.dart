@@ -4,13 +4,49 @@ import 'package:go_router/go_router.dart';
 import '../../core/state/app_controller.dart';
 import '../onboarding/biometric_lock_overlay.dart';
 
-class MainShell extends ConsumerWidget {
+class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MainShell> createState() => _MainShellState();
+}
+
+class _MainShellState extends ConsumerState<MainShell> with WidgetsBindingObserver {
+  static const Duration _lockGraceWindow = Duration(seconds: 15);
+  DateTime? _pausedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _pausedAt = DateTime.now();
+    } else if (state == AppLifecycleState.resumed && _pausedAt != null) {
+      final elapsed = DateTime.now().difference(_pausedAt!);
+      _pausedAt = null;
+      final appState = ref.read(appControllerProvider);
+      if (elapsed >= _lockGraceWindow &&
+          appState.preferences.biometricLockEnabled &&
+          appState.hasSession) {
+        ref.read(appControllerProvider.notifier).setUnlocked(false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
     if (!state.isUnlocked) {
       return const BiometricLockOverlay();
@@ -21,14 +57,14 @@ class MainShell extends ConsumerWidget {
       body: Column(
         children: [
           if (state.isSyncing) const LinearProgressIndicator(minHeight: 2.5),
-          Expanded(child: navigationShell),
+          Expanded(child: widget.navigationShell),
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: navigationShell.currentIndex,
-        onDestinationSelected: (idx) => navigationShell.goBranch(
+        selectedIndex: widget.navigationShell.currentIndex,
+        onDestinationSelected: (idx) => widget.navigationShell.goBranch(
           idx,
-          initialLocation: idx == navigationShell.currentIndex,
+          initialLocation: idx == widget.navigationShell.currentIndex,
         ),
         destinations: [
           const NavigationDestination(

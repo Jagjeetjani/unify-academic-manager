@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:local_db/local_db.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../app/theme.dart';
@@ -9,6 +10,33 @@ import '../../core/widgets/shared_widgets.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
+
+  Future<bool> _confirmAction(
+    BuildContext context, {
+    required String title,
+    required String body,
+    required String confirmLabel,
+  }) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: CuPalette.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
 
   Future<void> _exportBackup(BuildContext context, WidgetRef ref) async {
     final ctrl = TextEditingController();
@@ -86,7 +114,20 @@ class SettingsPage extends ConsumerWidget {
                   secondary: const Icon(Icons.fingerprint_rounded),
                   title: const Text('App Lock'),
                   value: prefs.biometricLockEnabled,
-                  onChanged: (v) => ctrl.updatePreferences(prefs.copyWith(biometricLockEnabled: v)),
+                  onChanged: (v) async {
+                    if (v) {
+                      final supported = await LocalAuthentication().isDeviceSupported();
+                      if (!supported && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Set up a phone PIN or biometric lock in device settings first.'),
+                          ),
+                        );
+                        return;
+                      }
+                    }
+                    await ctrl.updatePreferences(prefs.copyWith(biometricLockEnabled: v));
+                  },
                 ),
                 const Divider(height: 1),
                 SwitchListTile(
@@ -163,6 +204,13 @@ class SettingsPage extends ConsumerWidget {
                   leading: const Icon(Icons.logout_rounded, color: CuPalette.danger),
                   title: const Text('Sign out', style: TextStyle(color: CuPalette.danger)),
                   onTap: () async {
+                    final ok = await _confirmAction(
+                      context,
+                      title: 'Sign out?',
+                      body: 'Clears cached academic snapshots and alerts from this device.',
+                      confirmLabel: 'Sign out',
+                    );
+                    if (!ok) return;
                     await ctrl.signOut(wipeLocalData: false);
                     if (context.mounted) context.go('/onboarding');
                   },
@@ -173,6 +221,13 @@ class SettingsPage extends ConsumerWidget {
                   leading: const Icon(Icons.delete_forever_outlined, color: CuPalette.danger),
                   title: const Text('Reset Data', style: TextStyle(color: CuPalette.danger)),
                   onTap: () async {
+                    final ok = await _confirmAction(
+                      context,
+                      title: 'Reset all data?',
+                      body: 'Deletes all cached snapshots, alerts, tasks, and settings.',
+                      confirmLabel: 'Reset',
+                    );
+                    if (!ok) return;
                     await ctrl.signOut(wipeLocalData: true);
                     if (context.mounted) context.go('/onboarding');
                   },

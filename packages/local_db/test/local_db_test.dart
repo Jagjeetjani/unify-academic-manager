@@ -108,24 +108,50 @@ void main() {
       final loaded = await db.loadSnapshot('cuims_mohali');
       expect(loaded?.attendance.first.delivered, 21);
 
-      db.upsertTask(
+      await db.upsertTask(
         const PlannerTask(
           id: 't1',
           title: 'OS Assignment 2',
           kind: 'Assignment',
+          details: 'Chapter 4 virtual memory problems',
           subjectCode: 'OS',
           dueDateIso: '2027-01-05',
           createdAtIso: '2026-12-27T10:00:00Z',
         ),
       );
-      expect(db.listTasks(), hasLength(1));
+      final rawTitle = db.rawTaskTitleForTest('t1') ?? '';
+      expect(rawTitle, isNot(contains('OS Assignment 2')));
+      expect(FieldCipher.looksEncrypted(rawTitle), isTrue);
+      final tasks = await db.listTasks();
+      expect(tasks, hasLength(1));
+      expect(tasks.first.title, 'OS Assignment 2');
+      expect(tasks.first.details, 'Chapter 4 virtual memory problems');
+
+      // Legacy plaintext rows remain readable without migration crash.
+      db.insertLegacyPlaintextTaskForTest(
+        const PlannerTask(
+          id: 'legacy_1',
+          title: 'Legacy Plaintext Task',
+          kind: 'Note',
+          createdAtIso: '2026-12-01T10:00:00Z',
+        ),
+      );
+      final mixed = await db.listTasks();
+      expect(mixed.any((t) => t.title == 'Legacy Plaintext Task'), isTrue);
+
       db.deleteTask('t1');
-      expect(db.listTasks(), isEmpty);
+      db.deleteTask('legacy_1');
+      expect(await db.listTasks(), isEmpty);
 
       db.savePreferences(const AppPreferences(targetAttendance: 80, hideCgpa: true));
       final p = db.loadPreferences();
       expect(p.targetAttendance, 80);
       expect(p.hideCgpa, isTrue);
+
+      db.clearAccountData();
+      expect(await db.loadSnapshot('cuims_mohali'), isNull);
+      expect(await db.listAlerts(), isEmpty);
+      expect(db.readNoticeIds(), isEmpty);
     });
   });
 }

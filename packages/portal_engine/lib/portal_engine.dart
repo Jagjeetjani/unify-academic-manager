@@ -1,4 +1,4 @@
-library portal_engine;
+library;
 
 export 'src/models/academic_models.dart';
 export 'src/core/portal_result.dart';

@@ -95,7 +95,7 @@ class AcademicDatabase {
     );
 
     if (alerts.isNotEmpty) {
-      addAlerts(alerts);
+      await addAlerts(alerts);
     }
     return alerts;
   }
@@ -163,7 +163,11 @@ class AcademicDatabase {
 
   // --- Offline Planner (Homework / Assignments / Notes / Reminders) ---
 
-  void upsertTask(PlannerTask task) {
+  Future<void> upsertTask(PlannerTask task) async {
+    final encTitle = await _cipher.encryptText(task.title);
+    final encDetails = task.details.isEmpty
+        ? ''
+        : await _cipher.encryptText(task.details);
     _db.execute(
       '''
       INSERT INTO planner_tasks
@@ -179,6 +183,95 @@ class AcademicDatabase {
       ''',
       [
         task.id,
+        encTitle,
+        task.kind,
+        encDetails,
+        task.subjectCode,
+        task.dueDateIso,
+        task.isCompleted ? 1 : 0,
+        task.createdAtIso,
+      ],
+    );
+  }
+
+  Future<List<PlannerTask>> listTasks() async {
+    final rows = _db.select(
+      "SELECT * FROM planner_tasks ORDER BY is_completed ASC, COALESCE(due_date_iso, '9999') ASC, created_at_iso DESC;",
+    );
+    final out = <PlannerTask>[];
+    for (final r in rows) {
+      final rawTitle = r['title'] as String;
+      final rawDetails = r['details'] as String;
+      out.add(
+        PlannerTask(
+          id: r['id'] as String,
+          title: await _cipher.decryptOrPlaintext(rawTitle),
+          kind: r['kind'] as String,
+          details: rawDetails.isEmpty
+              ? ''
+              : await _cipher.decryptOrPlaintext(rawDetails),
+          subjectCode: r['subject_code'] as String,
+          dueDateIso: r['due_date_iso'] as String?,
+          isCompleted: (r['is_completed'] as int) == 1,
+          createdAtIso: r['created_at_iso'] as String,
+        ),
+      );
+    }
+    return out;
+  }
+
+  void deleteTask(String id) {
+    _db.execute('DELETE FROM planner_tasks WHERE id = ?;', [id]);
+  }
+
+  // --- Delta Change Alerts ---
+
+  Future<void> addAlerts(List<ChangeAlert> alerts) async {
+    for (final a in alerts) {
+      final encTitle = await _cipher.encryptText(a.title);
+      final encBody = await _cipher.encryptText(a.body);
+      _db.execute(
+        '''
+        INSERT OR REPLACE INTO change_alerts
+          (id, category, title, body, created_at_iso, is_read)
+        VALUES (?, ?, ?, ?, ?, ?);
+        ''',
+        [a.id, a.category, encTitle, encBody, a.createdAtIso, a.isRead ? 1 : 0],
+      );
+    }
+  }
+
+  Future<List<ChangeAlert>> listAlerts({int limit = 60}) async {
+    final rows = _db.select(
+      'SELECT * FROM change_alerts ORDER BY created_at_iso DESC LIMIT ?;',
+      [limit],
+    );
+    final out = <ChangeAlert>[];
+    for (final r in rows) {
+      out.add(
+        ChangeAlert(
+          id: r['id'] as String,
+          category: r['category'] as String,
+          title: await _cipher.decryptOrPlaintext(r['title'] as String),
+          body: await _cipher.decryptOrPlaintext(r['body'] as String),
+          createdAtIso: r['created_at_iso'] as String,
+          isRead: (r['is_read'] as int) == 1,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// Inserts a raw row without encrypting (exposed solely for legacy migration tests).
+  void insertLegacyPlaintextTaskForTest(PlannerTask task) {
+    _db.execute(
+      '''
+      INSERT INTO planner_tasks
+        (id, title, kind, details, subject_code, due_date_iso, is_completed, created_at_iso)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+      ''',
+      [
+        task.id,
         task.title,
         task.kind,
         task.details,
@@ -190,62 +283,9 @@ class AcademicDatabase {
     );
   }
 
-  List<PlannerTask> listTasks() {
-    final rows = _db.select(
-      "SELECT * FROM planner_tasks ORDER BY is_completed ASC, COALESCE(due_date_iso, '9999') ASC, created_at_iso DESC;",
-    );
-    return rows
-        .map(
-          (r) => PlannerTask(
-            id: r['id'] as String,
-            title: r['title'] as String,
-            kind: r['kind'] as String,
-            details: r['details'] as String,
-            subjectCode: r['subject_code'] as String,
-            dueDateIso: r['due_date_iso'] as String?,
-            isCompleted: (r['is_completed'] as int) == 1,
-            createdAtIso: r['created_at_iso'] as String,
-          ),
-        )
-        .toList();
-  }
-
-  void deleteTask(String id) {
-    _db.execute('DELETE FROM planner_tasks WHERE id = ?;', [id]);
-  }
-
-  // --- Delta Change Alerts ---
-
-  void addAlerts(List<ChangeAlert> alerts) {
-    for (final a in alerts) {
-      _db.execute(
-        '''
-        INSERT OR REPLACE INTO change_alerts
-          (id, category, title, body, created_at_iso, is_read)
-        VALUES (?, ?, ?, ?, ?, ?);
-        ''',
-        [a.id, a.category, a.title, a.body, a.createdAtIso, a.isRead ? 1 : 0],
-      );
-    }
-  }
-
-  List<ChangeAlert> listAlerts({int limit = 60}) {
-    final rows = _db.select(
-      'SELECT * FROM change_alerts ORDER BY created_at_iso DESC LIMIT ?;',
-      [limit],
-    );
-    return rows
-        .map(
-          (r) => ChangeAlert(
-            id: r['id'] as String,
-            category: r['category'] as String,
-            title: r['title'] as String,
-            body: r['body'] as String,
-            createdAtIso: r['created_at_iso'] as String,
-            isRead: (r['is_read'] as int) == 1,
-          ),
-        )
-        .toList();
+  String? rawTaskTitleForTest(String id) {
+    final rows = _db.select('SELECT title FROM planner_tasks WHERE id = ?;', [id]);
+    return rows.isEmpty ? null : rows.first['title'] as String;
   }
 
   int unreadAlertCount() {
@@ -307,10 +347,11 @@ class AcademicDatabase {
     required String portalId,
   }) async {
     final snap = await loadSnapshot(portalId);
+    final tasks = await listTasks();
     final payload = jsonEncode({
       'exportedAt': DateTime.now().toIso8601String(),
       'preferences': loadPreferences().toJson(),
-      'tasks': listTasks().map((t) => t.toJson()).toList(),
+      'tasks': tasks.map((t) => t.toJson()).toList(),
       'snapshot': snap?.toJson(),
     });
     return FieldCipher.encryptBackup(
@@ -336,16 +377,23 @@ class AcademicDatabase {
     if (tasksRaw is List<dynamic>) {
       for (final item in tasksRaw) {
         if (item is Map<String, dynamic>) {
-          upsertTask(PlannerTask.fromJson(item));
+          await upsertTask(PlannerTask.fromJson(item));
         }
       }
     }
   }
 
-  void wipeAll() {
+  /// Clears student-scoped cached records on sign-out so the next account on
+  /// a shared device never inherits previous snapshots, alerts, or read state.
+  void clearAccountData() {
     _db.execute('DELETE FROM encrypted_snapshots;');
-    _db.execute('DELETE FROM planner_tasks;');
     _db.execute('DELETE FROM change_alerts;');
     _db.execute('DELETE FROM read_notices;');
+  }
+
+  void wipeAll() {
+    clearAccountData();
+    _db.execute('DELETE FROM planner_tasks;');
+    _db.execute('DELETE FROM app_preferences;');
   }
 }

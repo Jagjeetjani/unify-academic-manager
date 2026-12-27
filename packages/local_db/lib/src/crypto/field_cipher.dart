@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 
-/// Authenticated AES-256-GCM encryption for local snapshots and passphrase-protected
-/// `.cuabak` backup files (PBKDF2-HMAC-SHA256 key derivation). Zero hardcoded keys.
+/// Authenticated AES-256-GCM encryption for local DB fields/snapshots and
+/// passphrase-protected `.cuabak` backup files (PBKDF2-HMAC-SHA256 in Isolate.run).
+/// Zero hardcoded keys.
 class FieldCipher {
   FieldCipher(Uint8List keyBytes)
       : assert(keyBytes.length == 32, 'AES-256 key must be 32 bytes'),
@@ -20,6 +22,11 @@ class FieldCipher {
 
   static String encodeKey(Uint8List key) => base64Encode(key);
   static Uint8List decodeKey(String encoded) => base64Decode(encoded);
+
+  static bool looksEncrypted(String value) {
+    final trimmed = value.trim();
+    return trimmed.startsWith('{"v":1,"n":"') && trimmed.contains('"t":"');
+  }
 
   Future<String> encryptText(String plaintext) async {
     final nonce = _aesGcm.newNonce();
@@ -47,7 +54,18 @@ class FieldCipher {
     return utf8.decode(clear);
   }
 
-  /// Creates a portable passphrase-encrypted `.cuabak` backup string.
+  /// Decrypts [stored] if it is an AES-256-GCM envelope; otherwise returns
+  /// plaintext as-is to migrate legacy unencrypted rows seamlessly.
+  Future<String> decryptOrPlaintext(String stored) async {
+    if (!looksEncrypted(stored)) return stored;
+    try {
+      return await decryptText(stored);
+    } on FormatException {
+      return stored;
+    }
+  }
+
+  /// Creates a portable passphrase-encrypted `.cuabak` backup string in a background isolate.
   static Future<String> encryptBackup({
     required String plaintextJson,
     required String passphrase,
@@ -56,11 +74,39 @@ class FieldCipher {
     if (passphrase.trim().length < 6) {
       throw ArgumentError('Backup passphrase must be at least 6 characters.');
     }
+    return Isolate.run(
+      () => _encryptBackupSync(
+        plaintextJson: plaintextJson,
+        passphrase: passphrase,
+        iterations: iterations,
+      ),
+    );
+  }
+
+  /// Decrypts and authenticates a `.cuabak` backup envelope in a background isolate.
+  static Future<String> decryptBackup({
+    required String backupEnvelope,
+    required String passphrase,
+  }) async {
+    return Isolate.run(
+      () => _decryptBackupSync(
+        backupEnvelope: backupEnvelope,
+        passphrase: passphrase,
+      ),
+    );
+  }
+
+  static Future<String> _encryptBackupSync({
+    required String plaintextJson,
+    required String passphrase,
+    required int iterations,
+  }) async {
+    final aes = AesGcm.with256bits();
     final rng = Random.secure();
     final salt = Uint8List.fromList(List.generate(16, (_) => rng.nextInt(256)));
     final key = await _deriveKey(passphrase, salt, iterations);
-    final nonce = _aesGcm.newNonce();
-    final box = await _aesGcm.encrypt(
+    final nonce = aes.newNonce();
+    final box = await aes.encrypt(
       utf8.encode(plaintextJson),
       secretKey: key,
       nonce: nonce,
@@ -77,8 +123,7 @@ class FieldCipher {
     });
   }
 
-  /// Decrypts and authenticates a `.cuabak` backup envelope.
-  static Future<String> decryptBackup({
+  static Future<String> _decryptBackupSync({
     required String backupEnvelope,
     required String passphrase,
   }) async {
@@ -94,7 +139,7 @@ class FieldCipher {
       nonce: base64Decode(map['nonce'] as String),
       mac: Mac(base64Decode(map['tag'] as String)),
     );
-    final clear = await _aesGcm.decrypt(box, secretKey: key);
+    final clear = await AesGcm.with256bits().decrypt(box, secretKey: key);
     return utf8.decode(clear);
   }
 

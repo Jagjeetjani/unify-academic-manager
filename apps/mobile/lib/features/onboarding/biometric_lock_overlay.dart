@@ -14,6 +14,7 @@ class BiometricLockOverlay extends ConsumerStatefulWidget {
 class _BiometricLockOverlayState extends ConsumerState<BiometricLockOverlay> {
   final LocalAuthentication _auth = LocalAuthentication();
   String _error = '';
+  bool _busy = false;
 
   @override
   void initState() {
@@ -22,23 +23,36 @@ class _BiometricLockOverlayState extends ConsumerState<BiometricLockOverlay> {
   }
 
   Future<void> _unlock() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
     try {
       final supported = await _auth.isDeviceSupported();
       if (!supported) {
-        ref.read(appControllerProvider.notifier).setUnlocked(true);
+        // Device genuinely has no screen lock / biometric hardware configured.
+        if (mounted) {
+          ref.read(appControllerProvider.notifier).setUnlocked(true);
+        }
         return;
       }
       final ok = await _auth.authenticate(
-        localizedReason: 'Unlock CU Pulse to view your academic records',
+        localizedReason: 'Unlock CU Pulse',
         options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
       );
+      if (!mounted) return;
       if (ok) {
         ref.read(appControllerProvider.notifier).setUnlocked(true);
       } else {
-        setState(() => _error = 'Authentication cancelled.');
+        setState(() => _error = 'Authentication cancelled. Tap Unlock to retry.');
       }
     } catch (e) {
-      setState(() => _error = 'Unable to authenticate: $e');
+      // Never silently unlock on unexpected auth errors.
+      if (!mounted) return;
+      setState(() => _error = 'Lock verification failed. Tap Unlock to retry.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -65,21 +79,25 @@ class _BiometricLockOverlayState extends ConsumerState<BiometricLockOverlay> {
                         fontWeight: FontWeight.w800,
                       ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  _error.isEmpty ? 'Verify your identity to continue.' : _error,
-                  style: TextStyle(
-                    color: _error.isEmpty
-                        ? Theme.of(context).colorScheme.onSurfaceVariant
-                        : CuPalette.danger,
+                if (_error.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _error,
+                    style: const TextStyle(color: CuPalette.danger, fontSize: 13),
+                    textAlign: TextAlign.center,
                   ),
-                  textAlign: TextAlign.center,
-                ),
+                ],
                 const SizedBox(height: 22),
                 FilledButton.icon(
-                  onPressed: _unlock,
-                  icon: const Icon(Icons.lock_open_rounded),
-                  label: const Text('Unlock'),
+                  onPressed: _busy ? null : _unlock,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.lock_open_rounded),
+                  label: Text(_busy ? 'Verifying...' : 'Unlock'),
                 ),
               ],
             ),

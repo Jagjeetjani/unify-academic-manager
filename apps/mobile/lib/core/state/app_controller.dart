@@ -98,6 +98,11 @@ class AppController extends StateNotifier<AppState> {
   final PortalRegistry _registry;
   PortalAdapter? _activeAdapter;
 
+  /// Optional Cloudflare Pages Ed25519 public key (Base64) & detached signature URL.
+  /// Leave empty until remote bundle hosting + keypair provisioning is live.
+  static const String kPinnedBundlePublicKeyBase64 = '';
+  static const String kPinnedBundleSignatureUrl = '';
+
   static PortalRegistry _defaultRegistry() => PortalRegistry()
     ..register('cuims_mohali', (b) => CuimsMohaliAdapter(bundle: b))
     ..register('cuims_demo', (b) => DemoPortalAdapter(bundle: b));
@@ -120,10 +125,18 @@ class AppController extends StateNotifier<AppState> {
 
       final prefs = _db!.loadPreferences();
       if (prefs.remoteBundleUrl.startsWith('https://')) {
-        bundle = await RemoteBundleLoader().fetchOrFallback(
+        final bundleRes = await RemoteBundleLoader().fetch(
           bundleUrl: prefs.remoteBundleUrl,
           fallback: bundle,
+          signatureUrl: kPinnedBundleSignatureUrl.isEmpty
+              ? null
+              : kPinnedBundleSignatureUrl,
+          ed25519PublicKeyBase64: kPinnedBundlePublicKeyBase64.isEmpty
+              ? null
+              : kPinnedBundlePublicKeyBase64,
+          allowedBaseUrlHosts: CuimsMohaliAdapter.pinnedHosts,
         );
+        bundle = bundleRes.bundle;
       }
 
       final savedSnap = await _db!.loadSnapshot(prefs.portalId);
@@ -133,14 +146,17 @@ class AppController extends StateNotifier<AppState> {
       await NotificationService.instance.initialize();
       await BackgroundSyncService.initialize();
 
+      final loadedAlerts = await _db!.listAlerts();
+      final loadedTasks = await _db!.listTasks();
+
       state = state.copyWith(
         isInitialized: true,
         isUnlocked: !prefs.biometricLockEnabled || savedSnap == null,
         bundle: bundle,
         snapshot: savedSnap,
         preferences: prefs,
-        alerts: _db!.listAlerts(),
-        tasks: _db!.listTasks(),
+        alerts: loadedAlerts,
+        tasks: loadedTasks,
         readNoticeIds: _db!.readNoticeIds(),
         savedUid: savedCreds?.$1 ?? savedSnap?.profile.uid ?? '',
       );
@@ -186,12 +202,14 @@ class AppController extends StateNotifier<AppState> {
       }
       final snap = res.dataOrNull!;
       await _db?.saveSnapshot(snap);
+      final alerts = await _db?.listAlerts() ?? const [];
+      final tasks = await _db?.listTasks() ?? const [];
       state = state.copyWith(
         isSyncing: false,
         snapshot: snap,
         savedUid: snap.profile.uid,
-        alerts: _db?.listAlerts() ?? const [],
-        tasks: _db?.listTasks() ?? const [],
+        alerts: alerts,
+        tasks: tasks,
       );
       // Fire-and-forget platform hooks so entering dashboard is instant.
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
@@ -273,12 +291,13 @@ class AppController extends StateNotifier<AppState> {
       }
       final snap = res.dataOrNull!;
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
+      final alerts = await _db?.listAlerts() ?? const [];
       state = state.copyWith(
         isSyncing: false,
         snapshot: snap,
         syncStage: '',
         syncProgress: 1.0,
-        alerts: _db?.listAlerts() ?? const [],
+        alerts: alerts,
       );
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
       unawaited(
@@ -330,19 +349,19 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> upsertTask(PlannerTask task) async {
-    _db?.upsertTask(task);
+    await _db?.upsertTask(task);
     await NotificationService.instance.scheduleTaskReminder(task);
-    state = state.copyWith(tasks: _db?.listTasks() ?? state.tasks);
+    state = state.copyWith(tasks: await _db?.listTasks() ?? state.tasks);
   }
 
-  void deleteTask(String id) {
+  Future<void> deleteTask(String id) async {
     _db?.deleteTask(id);
-    state = state.copyWith(tasks: _db?.listTasks() ?? state.tasks);
+    state = state.copyWith(tasks: await _db?.listTasks() ?? state.tasks);
   }
 
-  void markAllAlertsRead() {
+  Future<void> markAllAlertsRead() async {
     _db?.markAllAlertsRead();
-    state = state.copyWith(alerts: _db?.listAlerts() ?? const []);
+    state = state.copyWith(alerts: await _db?.listAlerts() ?? const []);
   }
 
   void markNoticeRead(String noticeId) {
@@ -350,15 +369,25 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(readNoticeIds: _db?.readNoticeIds() ?? const {});
   }
 
-  Future<bool> refreshRemoteBundle(String url) async {
+  Future<RemoteBundleFetchResult> refreshRemoteBundle(String url) async {
     final fallback = state.bundle ?? PortalBundle.cuimsDefault();
-    final fetched = await RemoteBundleLoader().fetchOrFallback(
+    final result = await RemoteBundleLoader().fetch(
       bundleUrl: url,
       fallback: fallback,
+      signatureUrl:
+          kPinnedBundleSignatureUrl.isEmpty ? null : kPinnedBundleSignatureUrl,
+      ed25519PublicKeyBase64: kPinnedBundlePublicKeyBase64.isEmpty
+          ? null
+          : kPinnedBundlePublicKeyBase64,
+      allowedBaseUrlHosts: CuimsMohaliAdapter.pinnedHosts,
     );
-    state = state.copyWith(bundle: fetched);
-    await updatePreferences(state.preferences.copyWith(remoteBundleUrl: url));
-    return fetched.bundleVersion >= fallback.bundleVersion && url.startsWith('https://');
+    if (!result.usedFallback) {
+      state = state.copyWith(bundle: result.bundle);
+      await updatePreferences(
+        state.preferences.copyWith(remoteBundleUrl: url.trim()),
+      );
+    }
+    return result;
   }
 
   Future<String> exportEncryptedBackup(String passphrase) async {
@@ -378,8 +407,8 @@ class AppController extends StateNotifier<AppState> {
     final prefs = _db!.loadPreferences();
     state = state.copyWith(
       preferences: prefs,
-      tasks: _db!.listTasks(),
-      alerts: _db!.listAlerts(),
+      tasks: await _db!.listTasks(),
+      alerts: await _db!.listAlerts(),
     );
   }
 
@@ -388,12 +417,18 @@ class AppController extends StateNotifier<AppState> {
     await _creds.clearCuimsCredentials();
     if (wipeLocalData) {
       _db?.wipeAll();
+    } else {
+      // Always clear account-scoped snapshots, alerts, and notice read states
+      // so the next student signing in never sees the previous student's data.
+      _db?.clearAccountData();
     }
     state = state.copyWith(
       clearSnapshot: true,
       clearError: true,
       isUnlocked: true,
-      alerts: wipeLocalData ? const [] : state.alerts,
+      preferences: wipeLocalData ? const AppPreferences() : state.preferences,
+      alerts: const [],
+      readNoticeIds: const {},
       tasks: wipeLocalData ? const [] : state.tasks,
       savedUid: '',
     );

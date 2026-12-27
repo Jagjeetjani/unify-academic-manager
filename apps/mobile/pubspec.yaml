@@ -9,7 +9,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  cupertino_icons: ^1.0.8
   fl_chart: ^0.70.2
   flutter_local_notifications: ^19.0.0
   flutter_riverpod: ^2.6.1

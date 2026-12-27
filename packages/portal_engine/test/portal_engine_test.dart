@@ -234,16 +234,42 @@ void main() {
       expect(jar.cookieHeaderFor(uri), isEmpty);
     });
 
-    test('PortalTransport blocks insecure http:// portal calls', () async {
-      final transport = PortalTransport(bundle: PortalBundle.cuimsDefault());
-      final res = await transport.get('http://students.cuchd.in/Login.aspx');
-      expect(res.isErr, isTrue);
-      expect(res.failureOrNull!.code, PortalErrorCode.insecureConnection);
+    test('PortalTransport blocks insecure http:// and non-allowlisted hosts', () async {
+      final transport = PortalTransport(
+        bundle: PortalBundle.cuimsDefault(),
+        allowedHosts: CuimsMohaliAdapter.pinnedHosts,
+      );
+      final httpRes = await transport.get('http://students.cuchd.in/Login.aspx');
+      expect(httpRes.isErr, isTrue);
+      expect(httpRes.failureOrNull!.code, PortalErrorCode.insecureConnection);
+
+      final evilRes = await transport.get('https://evil.example.com/Login.aspx');
+      expect(evilRes.isErr, isTrue);
+      expect(evilRes.failureOrNull!.code, PortalErrorCode.insecureConnection);
+
+      final evilPost = await transport.postForm(
+        'https://phish.cuchd.in.evil.com/Login.aspx',
+        {'txtUserId': 'test'},
+      );
+      expect(evilPost.isErr, isTrue);
+      expect(evilPost.failureOrNull!.code, PortalErrorCode.insecureConnection);
+
       expect(
-        await transport.getBytes('http://example.com/a.png').then((r) => r.isErr),
+        await transport.getBytes('https://other.example.com/a.png').then((r) => r.isErr),
         isTrue,
       );
       expect(Uint8List(0), isEmpty);
+    });
+
+    test('RemoteBundleLoader.fetch reports failure truthfully on invalid URL', () async {
+      final res = await RemoteBundleLoader().fetch(
+        bundleUrl: 'http://example.com/bundle.json',
+        fallback: PortalBundle.cuimsDefault(),
+        allowedBaseUrlHosts: CuimsMohaliAdapter.pinnedHosts,
+      );
+      expect(res.didUpdate, isFalse);
+      expect(res.usedFallback, isTrue);
+      expect(res.error, isNotNull);
     });
   });
 
