@@ -108,50 +108,7 @@ class AcademicDatabase {
     if (rows.isEmpty) return null;
     final raw = await _cipher.decryptText(rows.first['cipher_json'] as String);
     final j = jsonDecode(raw) as Map<String, dynamic>;
-    final feeRaw = j['feeSummary'];
-    final hostelRaw = j['hostel'];
-    return AcademicSnapshot(
-      portalId: j['portalId'] as String? ?? portalId,
-      fetchedAt:
-          DateTime.tryParse(j['fetchedAt'] as String? ?? '') ?? DateTime.now(),
-      profile: StudentProfile.fromJson(j['profile'] as Map<String, dynamic>),
-      attendance: (j['attendance'] as List<dynamic>? ?? [])
-          .map((e) => SubjectAttendance.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      lectures: (j['lectures'] as List<dynamic>? ?? [])
-          .map((e) => LectureEntry.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      timetable: (j['timetable'] as List<dynamic>? ?? [])
-          .map((e) => TimetableSlot.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      marks: (j['marks'] as List<dynamic>? ?? [])
-          .map((e) => SubjectMarks.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      results: (j['results'] as List<dynamic>? ?? [])
-          .map((e) => SemesterResult.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      dateSheet: (j['dateSheet'] as List<dynamic>? ?? [])
-          .map((e) => ExamScheduleEntry.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      courses: (j['courses'] as List<dynamic>? ?? [])
-          .map((e) => CourseInfo.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      feeSummary: feeRaw is Map<String, dynamic>
-          ? FeeSummary.fromJson(feeRaw)
-          : null,
-      leaves: (j['leaves'] as List<dynamic>? ?? [])
-          .map((e) => LeaveRecord.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      hostel: hostelRaw is Map<String, dynamic>
-          ? HostelInfo.fromJson(hostelRaw)
-          : null,
-      notices: (j['notices'] as List<dynamic>? ?? [])
-          .map((e) => NoticeItem.fromJson(e as Map<String, dynamic>))
-          .toList(),
-      moocCoordinators: (j['moocCoordinators'] as List<dynamic>? ?? [])
-          .map((e) => MoocCoordinator.fromJson(e as Map<String, dynamic>))
-          .toList(),
-    );
+    return AcademicSnapshot.fromJson(j, fallbackPortalId: portalId);
   }
 
   void deleteSnapshot(String portalId) {
@@ -348,10 +305,24 @@ class AcademicDatabase {
   }) async {
     final snap = await loadSnapshot(portalId);
     final tasks = await listTasks();
+    final alerts = await listAlerts(limit: 200);
+    final readNotices = readNoticeIds().toList();
     final payload = jsonEncode({
       'exportedAt': DateTime.now().toIso8601String(),
+      'portalId': portalId,
       'preferences': loadPreferences().toJson(),
       'tasks': tasks.map((t) => t.toJson()).toList(),
+      'change_alerts': alerts
+          .map((a) => {
+                'id': a.id,
+                'category': a.category,
+                'title': a.title,
+                'body': a.body,
+                'createdAtIso': a.createdAtIso,
+                'isRead': a.isRead,
+              })
+          .toList(),
+      'read_notices': readNotices,
       'snapshot': snap?.toJson(),
     });
     return FieldCipher.encryptBackup(
@@ -360,6 +331,8 @@ class AcademicDatabase {
     );
   }
 
+  /// Restores snapshot, read_notices, change_alerts, tasks, and preferences
+  /// atomically inside a single SQLite transaction.
   Future<void> importEncryptedBackup({
     required String backupEnvelope,
     required String passphrase,
@@ -369,17 +342,147 @@ class AcademicDatabase {
       passphrase: passphrase,
     );
     final map = jsonDecode(raw) as Map<String, dynamic>;
+    final fallbackPortalId = map['portalId'] as String? ?? 'cuims_mohali';
+
     final prefsRaw = map['preferences'];
-    if (prefsRaw is Map<String, dynamic>) {
-      savePreferences(AppPreferences.fromJson(prefsRaw));
+    final prefs = prefsRaw is Map<String, dynamic>
+        ? AppPreferences.fromJson(prefsRaw)
+        : null;
+
+    // Pre-encrypt all sensitive rows before opening the synchronous transaction.
+    String? snapPortalId;
+    String? snapFetchedAtIso;
+    String? snapEncrypted;
+    final snapRaw = map['snapshot'];
+    if (snapRaw is Map<String, dynamic>) {
+      final snap = AcademicSnapshot.fromJson(
+        snapRaw,
+        fallbackPortalId: prefs?.portalId ?? fallbackPortalId,
+      );
+      snapPortalId = snap.portalId;
+      snapFetchedAtIso = snap.fetchedAt.toIso8601String();
+      snapEncrypted = await _cipher.encryptText(snap.toJsonString());
     }
+
+    final encTasks = <({
+      PlannerTask task,
+      String title,
+      String details,
+    })>[];
     final tasksRaw = map['tasks'];
     if (tasksRaw is List<dynamic>) {
       for (final item in tasksRaw) {
         if (item is Map<String, dynamic>) {
-          await upsertTask(PlannerTask.fromJson(item));
+          final task = PlannerTask.fromJson(item);
+          encTasks.add((
+            task: task,
+            title: await _cipher.encryptText(task.title),
+            details: task.details.isEmpty
+                ? ''
+                : await _cipher.encryptText(task.details),
+          ));
         }
       }
+    }
+
+    final encAlerts = <({
+      String id,
+      String category,
+      String title,
+      String body,
+      String createdAtIso,
+      int isRead,
+    })>[];
+    final alertsRaw = map['change_alerts'];
+    if (alertsRaw is List<dynamic>) {
+      for (final item in alertsRaw) {
+        if (item is Map<String, dynamic>) {
+          encAlerts.add((
+            id: item['id'] as String? ?? '',
+            category: item['category'] as String? ?? 'Notice',
+            title: await _cipher.encryptText(item['title'] as String? ?? ''),
+            body: await _cipher.encryptText(item['body'] as String? ?? ''),
+            createdAtIso: item['createdAtIso'] as String? ??
+                DateTime.now().toIso8601String(),
+            isRead: (item['isRead'] as bool? ?? false) ? 1 : 0,
+          ));
+        }
+      }
+    }
+
+    final readNotices = (map['read_notices'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
+
+    _db.execute('BEGIN IMMEDIATE;');
+    try {
+      if (prefs != null) {
+        savePreferences(prefs);
+      }
+      if (snapPortalId != null &&
+          snapFetchedAtIso != null &&
+          snapEncrypted != null) {
+        _db.execute(
+          '''
+          INSERT INTO encrypted_snapshots (portal_id, fetched_at_iso, cipher_json)
+          VALUES (?, ?, ?)
+          ON CONFLICT(portal_id) DO UPDATE SET
+            fetched_at_iso = excluded.fetched_at_iso,
+            cipher_json = excluded.cipher_json;
+          ''',
+          [snapPortalId, snapFetchedAtIso, snapEncrypted],
+        );
+      }
+      if (tasksRaw is List<dynamic>) {
+        _db.execute('DELETE FROM planner_tasks;');
+        for (final t in encTasks) {
+          _db.execute(
+            '''
+            INSERT INTO planner_tasks
+              (id, title, kind, details, subject_code, due_date_iso, is_completed, created_at_iso)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            ''',
+            [
+              t.task.id,
+              t.title,
+              t.task.kind,
+              t.details,
+              t.task.subjectCode,
+              t.task.dueDateIso,
+              t.task.isCompleted ? 1 : 0,
+              t.task.createdAtIso,
+            ],
+          );
+        }
+      }
+      if (alertsRaw is List<dynamic>) {
+        _db.execute('DELETE FROM change_alerts;');
+        for (final a in encAlerts) {
+          if (a.id.isEmpty) continue;
+          _db.execute(
+            '''
+            INSERT INTO change_alerts
+              (id, category, title, body, created_at_iso, is_read)
+            VALUES (?, ?, ?, ?, ?, ?);
+            ''',
+            [a.id, a.category, a.title, a.body, a.createdAtIso, a.isRead],
+          );
+        }
+      }
+      if (map.containsKey('read_notices')) {
+        _db.execute('DELETE FROM read_notices;');
+        for (final id in readNotices) {
+          _db.execute(
+            'INSERT OR IGNORE INTO read_notices (notice_id) VALUES (?);',
+            [id],
+          );
+        }
+      }
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
     }
   }
 

@@ -471,13 +471,14 @@ class DemoPortalAdapter implements PortalAdapter {
 
   @override
   Future<PortalResult<AcademicSnapshot>> fetchFullSnapshot({
+    AcademicSnapshot? previousSnapshot,
     SyncProgressCallback? onProgress,
   }) async {
-    onProgress?.call('Loading CU demo profile...', 0.2);
+    onProgress?.call('Loading CU demo profile...', 1, 3);
     await Future<void>.delayed(const Duration(milliseconds: 120));
-    onProgress?.call('Loading attendance & timetable...', 0.6);
+    onProgress?.call('Loading attendance & timetable...', 2, 3);
     await Future<void>.delayed(const Duration(milliseconds: 120));
-    onProgress?.call('Preparing analytics...', 1.0);
+    onProgress?.call('Preparing analytics...', 3, 3);
     return PortalOk(
       AcademicSnapshot(
         portalId: portalId,

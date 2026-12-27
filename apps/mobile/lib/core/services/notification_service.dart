@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
@@ -9,32 +11,61 @@ class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
 
+  static const MethodChannel _systemChannel =
+      MethodChannel('com.cupulse.academics/system');
+
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+
+  void _log(String msg, Object err) {
+    if (kDebugMode) {
+      debugPrint('[NotificationService] $msg: $err');
+    }
+  }
 
   Future<void> initialize() async {
     if (_initialized) return;
     try {
       tz_data.initializeTimeZones();
+      var tzName = 'Asia/Kolkata';
+      try {
+        final nativeTz =
+            await _systemChannel.invokeMethod<String>('getLocalTimezone');
+        if (nativeTz != null && nativeTz.trim().isNotEmpty) {
+          tzName = nativeTz.trim();
+        }
+      } catch (e) {
+        _log('Timezone channel unavailable, defaulting to Asia/Kolkata', e);
+      }
+      try {
+        tz.setLocalLocation(tz.getLocation(tzName));
+      } catch (e) {
+        _log('Unknown timezone "$tzName", falling back to Asia/Kolkata', e);
+        tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
+      }
+
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       const darwinInit = DarwinInitializationSettings();
       await _plugin.initialize(
         const InitializationSettings(android: androidInit, iOS: darwinInit),
       );
       _initialized = true;
-    } catch (_) {
-      // Safe no-op in headless/test runs.
+    } catch (e) {
+      _log('initialize failed', e);
     }
   }
 
-  Future<void> requestPermission() async {
+  Future<bool> requestPermission() async {
     try {
-      await _plugin
-          .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>()
-          ?.requestNotificationsPermission();
-    } catch (_) {}
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      final granted = await androidImpl?.requestNotificationsPermission();
+      return granted ?? true;
+    } catch (e) {
+      _log('requestPermission failed', e);
+      return false;
+    }
   }
 
   Future<void> showDeltaAlerts(List<ChangeAlert> alerts) async {
@@ -57,7 +88,9 @@ class NotificationService {
         : 'CU Pulse • Academic Updates';
     try {
       await _plugin.show(1001, title, summary, details);
-    } catch (_) {}
+    } catch (e) {
+      _log('showDeltaAlerts failed', e);
+    }
   }
 
   Future<void> scheduleNextClassReminders({
@@ -67,9 +100,12 @@ class NotificationService {
   }) async {
     if (!_initialized) return;
     try {
-      // Cancel previously scheduled class reminders (IDs 2000..2099)
-      for (var id = 2000; id < 2060; id++) {
-        await _plugin.cancel(id);
+      // Cancel all previously scheduled class reminders (IDs 2000..99999) without a 60-slot cap.
+      final pending = await _plugin.pendingNotificationRequests();
+      for (final req in pending) {
+        if (req.id >= 2000 && req.id < 100000) {
+          await _plugin.cancel(req.id);
+        }
       }
       if (!enabled || timetable.isEmpty) return;
 
@@ -96,7 +132,6 @@ class NotificationService {
       final now = tz.TZDateTime.now(tz.local);
       var id = 2000;
       for (final slot in timetable) {
-        if (id >= 2060) break;
         final targetWd = dayMap[slot.dayOfWeek];
         if (targetWd == null) continue;
         final daysAhead = (targetWd - now.weekday + 7) % 7;
@@ -122,14 +157,60 @@ class NotificationService {
           details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+          payload: 'class:${slot.dayOfWeek}:${slot.subjectCode}:${slot.startTime}',
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      _log('scheduleNextClassReminders failed', e);
+    }
+  }
+
+  /// Deterministic 31-bit FNV-1a notification ID mapped into [100000, 2100000000).
+  static int taskBaseNotificationId(String taskId) {
+    var hash = 0x811c9dc5;
+    for (final unit in taskId.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return 100000 + (hash % 2000000000);
+  }
+
+  Future<int> _resolveTaskNotificationId(String taskId) async {
+    final payload = 'task:$taskId';
+    final pending = await _plugin.pendingNotificationRequests();
+    for (final req in pending) {
+      if (req.payload == payload) return req.id;
+    }
+    final used = pending.map((r) => r.id).toSet();
+    var candidate = taskBaseNotificationId(taskId);
+    while (used.contains(candidate)) {
+      candidate = 100000 + ((candidate - 100000 + 1) % 2000000000);
+    }
+    return candidate;
+  }
+
+  Future<void> cancelTaskReminder(String taskId) async {
+    if (!_initialized) return;
+    try {
+      final payload = 'task:$taskId';
+      final pending = await _plugin.pendingNotificationRequests();
+      for (final req in pending) {
+        if (req.payload == payload) {
+          await _plugin.cancel(req.id);
+        }
+      }
+    } catch (e) {
+      _log('cancelTaskReminder failed', e);
+    }
   }
 
   Future<void> scheduleTaskReminder(PlannerTask task) async {
-    if (!_initialized || task.dueDateIso == null) return;
+    if (!_initialized) return;
     try {
+      if (task.isCompleted || task.dueDateIso == null) {
+        await cancelTaskReminder(task.id);
+        return;
+      }
       final parsed = DateTime.tryParse(task.dueDateIso!);
       if (parsed == null) return;
       final scheduled = tz.TZDateTime(
@@ -140,9 +221,13 @@ class NotificationService {
         9,
         0,
       );
-      if (scheduled.isBefore(tz.TZDateTime.now(tz.local))) return;
+      if (scheduled.isBefore(tz.TZDateTime.now(tz.local))) {
+        await cancelTaskReminder(task.id);
+        return;
+      }
+      final id = await _resolveTaskNotificationId(task.id);
       await _plugin.zonedSchedule(
-        3000 + (task.id.hashCode.abs() % 900),
+        id,
         'Due today: ${task.title}',
         '${task.kind}${task.subjectCode.isNotEmpty ? " • ${task.subjectCode}" : ""}',
         scheduled,
@@ -156,7 +241,10 @@ class NotificationService {
           iOS: DarwinNotificationDetails(),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: 'task:${task.id}',
       );
-    } catch (_) {}
+    } catch (e) {
+      _log('scheduleTaskReminder failed', e);
+    }
   }
 }

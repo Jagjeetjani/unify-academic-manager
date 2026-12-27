@@ -153,5 +153,96 @@ void main() {
       expect(await db.listAlerts(), isEmpty);
       expect(db.readNoticeIds(), isEmpty);
     });
+
+    test('round-trips full .cuabak export -> wipe -> import atomically', () async {
+      final db = AcademicDatabase.openInMemory(
+        FieldCipher(FieldCipher.generateRandomKey()),
+      );
+      addTearDown(db.close);
+
+      final snap = AcademicSnapshot(
+        portalId: 'cuims_mohali',
+        fetchedAt: DateTime(2026, 12, 26),
+        profile: const StudentProfile(uid: '23BCS999', name: 'Riya Kapoor'),
+        attendance: const [
+          SubjectAttendance(
+            subjectCode: '23CSH-312',
+            subjectName: 'Operating Systems',
+            delivered: 30,
+            attended: 26,
+          ),
+        ],
+        notices: const [
+          NoticeItem(
+            id: 'n42',
+            title: 'Exam Form',
+            body: 'Submit before Friday',
+            date: '2026-12-26',
+            category: 'Important',
+          ),
+        ],
+      );
+      await db.saveSnapshot(snap);
+      await db.addAlerts(const [
+        ChangeAlert(
+          id: 'a1',
+          category: 'Attendance',
+          title: 'OS updated',
+          body: '26/30',
+          createdAtIso: '2026-12-26T09:00:00Z',
+          isRead: false,
+        ),
+      ]);
+      db.markNoticeRead('n42');
+      await db.upsertTask(
+        const PlannerTask(
+          id: 'task_9',
+          title: 'Submit OS Lab',
+          kind: 'Assignment',
+          details: 'Include paging screenshots',
+          subjectCode: '23CSH-312',
+          dueDateIso: '2027-01-12',
+          createdAtIso: '2026-12-26T10:00:00Z',
+        ),
+      );
+      db.savePreferences(
+        const AppPreferences(
+          portalId: 'cuims_mohali',
+          targetAttendance: 82,
+          hideCgpa: true,
+        ),
+      );
+
+      final envelope = await db.exportEncryptedBackup(
+        passphrase: 'backup-secret-password',
+        portalId: 'cuims_mohali',
+      );
+
+      db.wipeAll();
+      expect(await db.loadSnapshot('cuims_mohali'), isNull);
+      expect(await db.listTasks(), isEmpty);
+      expect(await db.listAlerts(), isEmpty);
+      expect(db.readNoticeIds(), isEmpty);
+      expect(db.loadPreferences().targetAttendance, 75);
+
+      await db.importEncryptedBackup(
+        backupEnvelope: envelope,
+        passphrase: 'backup-secret-password',
+      );
+
+      final restoredSnap = await db.loadSnapshot('cuims_mohali');
+      expect(restoredSnap?.profile.name, 'Riya Kapoor');
+      expect(restoredSnap?.attendance.first.effectiveAttended, 26);
+      final restoredTasks = await db.listTasks();
+      expect(restoredTasks, hasLength(1));
+      expect(restoredTasks.first.title, 'Submit OS Lab');
+      expect(restoredTasks.first.details, 'Include paging screenshots');
+      final restoredAlerts = await db.listAlerts();
+      expect(restoredAlerts, hasLength(1));
+      expect(restoredAlerts.first.title, 'OS updated');
+      expect(db.readNoticeIds(), contains('n42'));
+      expect(db.loadPreferences().targetAttendance, 82);
+      expect(db.loadPreferences().hideCgpa, isTrue);
+    });
   });
 }

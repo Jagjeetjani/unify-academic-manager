@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:portal_engine/portal_engine.dart';
 
@@ -23,8 +24,10 @@ class WidgetSyncService {
       }
       await HomeWidget.saveWidgetData<String>(timetableKey, jsonEncode(grouped));
       await HomeWidget.updateWidget(androidName: androidWidgetName);
-    } catch (_) {
-      // Widget plugins are no-ops on desktop/unit-test environments.
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[WidgetSyncService] pushTimetable skipped: $e');
+      }
     }
   }
 }

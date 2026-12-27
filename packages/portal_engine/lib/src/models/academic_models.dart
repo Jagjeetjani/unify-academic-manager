@@ -801,6 +801,7 @@ class AcademicSnapshot {
     this.hostel,
     this.notices = const [],
     this.moocCoordinators = const [],
+    this.syncWarnings = const [],
   });
 
   final String portalId;
@@ -818,6 +819,95 @@ class AcademicSnapshot {
   final HostelInfo? hostel;
   final List<NoticeItem> notices;
   final List<MoocCoordinator> moocCoordinators;
+  /// Non-fatal warnings recorded during a partial sync (not persisted in JSON).
+  final List<String> syncWarnings;
+
+  AcademicSnapshot copyWith({
+    String? portalId,
+    DateTime? fetchedAt,
+    StudentProfile? profile,
+    List<SubjectAttendance>? attendance,
+    List<LectureEntry>? lectures,
+    List<TimetableSlot>? timetable,
+    List<SubjectMarks>? marks,
+    List<SemesterResult>? results,
+    List<ExamScheduleEntry>? dateSheet,
+    List<CourseInfo>? courses,
+    FeeSummary? feeSummary,
+    List<LeaveRecord>? leaves,
+    HostelInfo? hostel,
+    List<NoticeItem>? notices,
+    List<MoocCoordinator>? moocCoordinators,
+    List<String>? syncWarnings,
+  }) =>
+      AcademicSnapshot(
+        portalId: portalId ?? this.portalId,
+        fetchedAt: fetchedAt ?? this.fetchedAt,
+        profile: profile ?? this.profile,
+        attendance: attendance ?? this.attendance,
+        lectures: lectures ?? this.lectures,
+        timetable: timetable ?? this.timetable,
+        marks: marks ?? this.marks,
+        results: results ?? this.results,
+        dateSheet: dateSheet ?? this.dateSheet,
+        courses: courses ?? this.courses,
+        feeSummary: feeSummary ?? this.feeSummary,
+        leaves: leaves ?? this.leaves,
+        hostel: hostel ?? this.hostel,
+        notices: notices ?? this.notices,
+        moocCoordinators: moocCoordinators ?? this.moocCoordinators,
+        syncWarnings: syncWarnings ?? this.syncWarnings,
+      );
+
+  factory AcademicSnapshot.fromJson(
+    Map<String, dynamic> j, {
+    String fallbackPortalId = 'cuims_mohali',
+  }) {
+    final feeRaw = j['feeSummary'];
+    final hostelRaw = j['hostel'];
+    return AcademicSnapshot(
+      portalId: j['portalId'] as String? ?? fallbackPortalId,
+      fetchedAt:
+          DateTime.tryParse(j['fetchedAt'] as String? ?? '') ?? DateTime.now(),
+      profile: StudentProfile.fromJson(j['profile'] as Map<String, dynamic>),
+      attendance: (j['attendance'] as List<dynamic>? ?? [])
+          .map((e) => SubjectAttendance.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      lectures: (j['lectures'] as List<dynamic>? ?? [])
+          .map((e) => LectureEntry.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      timetable: (j['timetable'] as List<dynamic>? ?? [])
+          .map((e) => TimetableSlot.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      marks: (j['marks'] as List<dynamic>? ?? [])
+          .map((e) => SubjectMarks.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      results: (j['results'] as List<dynamic>? ?? [])
+          .map((e) => SemesterResult.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      dateSheet: (j['dateSheet'] as List<dynamic>? ?? [])
+          .map((e) => ExamScheduleEntry.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      courses: (j['courses'] as List<dynamic>? ?? [])
+          .map((e) => CourseInfo.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      feeSummary: feeRaw is Map<String, dynamic>
+          ? FeeSummary.fromJson(feeRaw)
+          : null,
+      leaves: (j['leaves'] as List<dynamic>? ?? [])
+          .map((e) => LeaveRecord.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      hostel: hostelRaw is Map<String, dynamic>
+          ? HostelInfo.fromJson(hostelRaw)
+          : null,
+      notices: (j['notices'] as List<dynamic>? ?? [])
+          .map((e) => NoticeItem.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      moocCoordinators: (j['moocCoordinators'] as List<dynamic>? ?? [])
+          .map((e) => MoocCoordinator.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
 
   double get overallAttendancePercentage {
     final totalDel = attendance.fold(0, (s, a) => s + a.delivered);

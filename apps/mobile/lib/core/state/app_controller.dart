@@ -18,6 +18,7 @@ class AppState {
     this.syncProgress = 0.0,
     this.isUnlocked = true,
     this.errorMessage,
+    this.syncWarnings = const [],
     this.bundle,
     this.snapshot,
     this.preferences = const AppPreferences(),
@@ -33,6 +34,7 @@ class AppState {
   final double syncProgress;
   final bool isUnlocked;
   final String? errorMessage;
+  final List<String> syncWarnings;
   final PortalBundle? bundle;
   final AcademicSnapshot? snapshot;
   final AppPreferences preferences;
@@ -57,6 +59,7 @@ class AppState {
     bool? isUnlocked,
     String? errorMessage,
     bool clearError = false,
+    List<String>? syncWarnings,
     PortalBundle? bundle,
     AcademicSnapshot? snapshot,
     bool clearSnapshot = false,
@@ -73,6 +76,7 @@ class AppState {
         syncProgress: syncProgress ?? this.syncProgress,
         isUnlocked: isUnlocked ?? this.isUnlocked,
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+        syncWarnings: syncWarnings ?? this.syncWarnings,
         bundle: bundle ?? this.bundle,
         snapshot: clearSnapshot ? null : (snapshot ?? this.snapshot),
         preferences: preferences ?? this.preferences,
@@ -97,6 +101,10 @@ class AppController extends StateNotifier<AppState> {
   final SecureCredentialsStore _creds;
   final PortalRegistry _registry;
   PortalAdapter? _activeAdapter;
+  final Map<String, DateTime> _lastRefreshByScope = {};
+  bool _permissionAskedThisRun = false;
+
+  static const Duration kManualRefreshCooldown = Duration(seconds: 60);
 
   /// Optional Cloudflare Pages Ed25519 public key (Base64) & detached signature URL.
   /// Leave empty until remote bundle hosting + keypair provisioning is live.
@@ -108,6 +116,43 @@ class AppController extends StateNotifier<AppState> {
     ..register('cuims_demo', (b) => DemoPortalAdapter(bundle: b));
 
   PortalRegistry get registry => _registry;
+
+  void dismissError() => state = state.copyWith(clearError: true);
+
+  void dismissSyncWarnings() => state = state.copyWith(syncWarnings: const []);
+
+  bool _checkCooldown(String scope) {
+    final last = _lastRefreshByScope[scope];
+    if (last == null) return true;
+    final elapsed = DateTime.now().difference(last);
+    if (elapsed >= kManualRefreshCooldown) return true;
+    final waitSecs = (kManualRefreshCooldown - elapsed).inSeconds.clamp(1, 60);
+    state = state.copyWith(
+      errorMessage: 'Recently synced. Please wait ${waitSecs}s before refreshing again.',
+    );
+    return false;
+  }
+
+  Future<void> _persistCookiesIfLive(PortalAdapter adapter) async {
+    if (adapter is CuimsMohaliAdapter) {
+      await _creds.saveSessionCookies(adapter.exportCookiesJson());
+    }
+  }
+
+  Future<void> _hydrateCookiesIfLive(PortalAdapter adapter) async {
+    if (adapter is CuimsMohaliAdapter) {
+      final raw = await _creds.readSessionCookies();
+      adapter.hydrateCookiesJson(raw);
+    }
+  }
+
+  Future<void> _maybeRequestNotificationPermissionOnce() async {
+    if (_permissionAskedThisRun) return;
+    _permissionAskedThisRun = true;
+    if (state.preferences.classRemindersEnabled && state.hasSession) {
+      await NotificationService.instance.requestPermission();
+    }
+  }
 
   Future<void> bootstrap() async {
     try {
@@ -142,6 +187,7 @@ class AppController extends StateNotifier<AppState> {
       final savedSnap = await _db!.loadSnapshot(prefs.portalId);
       final savedCreds = await _creds.readCuimsCredentials();
       _activeAdapter = _registry.create(prefs.portalId, bundle);
+      await _hydrateCookiesIfLive(_activeAdapter!);
 
       await NotificationService.instance.initialize();
       await BackgroundSyncService.initialize();
@@ -163,6 +209,7 @@ class AppController extends StateNotifier<AppState> {
 
       if (savedSnap != null) {
         unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
+        unawaited(_maybeRequestNotificationPermissionOnce());
       }
     } catch (e) {
       state = state.copyWith(
@@ -185,17 +232,22 @@ class AppController extends StateNotifier<AppState> {
       syncStage: 'Loading demo...',
       syncProgress: 0.3,
       clearError: true,
+      syncWarnings: const [],
     );
 
     try {
       final res = await _activeAdapter!.fetchFullSnapshot(
-        onProgress: (stage, prog) {
-          state = state.copyWith(syncStage: stage, syncProgress: prog);
+        onProgress: (stage, completed, total) {
+          state = state.copyWith(
+            syncStage: stage,
+            syncProgress: total > 0 ? completed / total : 0,
+          );
         },
       );
       if (res.isErr) {
         state = state.copyWith(
           isSyncing: false,
+          syncStage: '',
           errorMessage: res.failureOrNull?.message,
         );
         return;
@@ -206,13 +258,16 @@ class AppController extends StateNotifier<AppState> {
       final tasks = await _db?.listTasks() ?? const [];
       state = state.copyWith(
         isSyncing: false,
+        syncStage: '',
         snapshot: snap,
         savedUid: snap.profile.uid,
         alerts: alerts,
         tasks: tasks,
+        syncWarnings: const [],
       );
       // Fire-and-forget platform hooks so entering dashboard is instant.
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
+      unawaited(_maybeRequestNotificationPermissionOnce());
       unawaited(
         NotificationService.instance.scheduleNextClassReminders(
           timetable: snap.timetable,
@@ -221,7 +276,7 @@ class AppController extends StateNotifier<AppState> {
         ),
       );
     } catch (e) {
-      state = state.copyWith(isSyncing: false, errorMessage: '$e');
+      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
     }
   }
 
@@ -239,6 +294,7 @@ class AppController extends StateNotifier<AppState> {
       syncStage: 'Connecting to CUIMS...',
       syncProgress: 0.1,
       clearError: true,
+      syncWarnings: const [],
     );
 
     final loginRes = await adapter.login(
@@ -247,10 +303,11 @@ class AppController extends StateNotifier<AppState> {
     );
     if (loginRes.isErr) {
       final f = loginRes.failureOrNull!;
-      state = state.copyWith(isSyncing: false, errorMessage: f.message);
+      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: f.message);
       return loginRes;
     }
 
+    await _persistCookiesIfLive(adapter);
     if (rememberCredentials) {
       await _creds.saveCuimsCredentials(uid: uid, password: password);
     }
@@ -258,27 +315,38 @@ class AppController extends StateNotifier<AppState> {
     _db?.savePreferences(updatedPrefs);
     state = state.copyWith(preferences: updatedPrefs, savedUid: uid.trim());
 
-    await refreshSnapshot();
+    await refreshSnapshot(bypassCooldown: true);
     await BackgroundSyncService.schedule(updatedPrefs.backgroundSyncHours);
+    unawaited(_maybeRequestNotificationPermissionOnce());
     return const PortalOk(null);
   }
 
-  Future<void> refreshSnapshot() async {
+  Future<void> refreshSnapshot({bool bypassCooldown = false}) async {
+    if (!bypassCooldown && !_checkCooldown('full')) return;
+    _lastRefreshByScope['full'] = DateTime.now();
+
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
-    final adapter = _activeAdapter ?? _registry.create(state.preferences.portalId, bundle);
+    final adapter =
+        _activeAdapter ?? _registry.create(state.preferences.portalId, bundle);
     _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
 
     state = state.copyWith(
       isSyncing: true,
       syncStage: 'Refreshing academic data...',
-      syncProgress: 0.1,
+      syncProgress: 0.05,
       clearError: true,
+      syncWarnings: const [],
     );
 
     try {
       final res = await adapter.fetchFullSnapshot(
-        onProgress: (stage, prog) {
-          state = state.copyWith(syncStage: stage, syncProgress: prog);
+        previousSnapshot: state.snapshot,
+        onProgress: (stage, completed, total) {
+          state = state.copyWith(
+            syncStage: stage,
+            syncProgress: total > 0 ? completed / total : 0,
+          );
         },
       );
       if (res.isErr) {
@@ -289,6 +357,7 @@ class AppController extends StateNotifier<AppState> {
         );
         return;
       }
+      await _persistCookiesIfLive(adapter);
       final snap = res.dataOrNull!;
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
@@ -298,6 +367,7 @@ class AppController extends StateNotifier<AppState> {
         syncStage: '',
         syncProgress: 1.0,
         alerts: alerts,
+        syncWarnings: snap.syncWarnings,
       );
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
       unawaited(
@@ -316,6 +386,114 @@ class AppController extends StateNotifier<AppState> {
         syncStage: '',
         errorMessage: '$e',
       );
+    }
+  }
+
+  Future<void> refreshAttendance() => _refreshSection(
+        scope: 'attendance',
+        label: 'attendance',
+        run: (adapter, current) async {
+          final res = await adapter.fetchAttendance();
+          if (res.isErr) return PortalErr(res.failureOrNull!);
+          return PortalOk(current.copyWith(
+            attendance: res.dataOrNull!,
+            fetchedAt: DateTime.now(),
+          ));
+        },
+      );
+
+  Future<void> refreshTimetable() => _refreshSection(
+        scope: 'timetable',
+        label: 'timetable',
+        run: (adapter, current) async {
+          final res = await adapter.fetchTimetable();
+          if (res.isErr) return PortalErr(res.failureOrNull!);
+          final next = current.copyWith(
+            timetable: res.dataOrNull!,
+            fetchedAt: DateTime.now(),
+          );
+          unawaited(WidgetSyncService.pushTimetable(next.timetable));
+          unawaited(
+            NotificationService.instance.scheduleNextClassReminders(
+              timetable: next.timetable,
+              minutesBefore: state.preferences.classReminderMinutes,
+              enabled: state.preferences.classRemindersEnabled,
+            ),
+          );
+          return PortalOk(next);
+        },
+      );
+
+  Future<void> refreshMarksAndResults() => _refreshSection(
+        scope: 'academics',
+        label: 'marks & results',
+        run: (adapter, current) async {
+          final marksRes = await adapter.fetchMarks();
+          final resultsRes = await adapter.fetchResults();
+          if (marksRes.isErr && resultsRes.isErr) {
+            return PortalErr(marksRes.failureOrNull!);
+          }
+          final warnings = <String>[
+            if (marksRes.isErr) 'Marks kept cached (${marksRes.failureOrNull?.message})',
+            if (resultsRes.isErr) 'Results kept cached (${resultsRes.failureOrNull?.message})',
+          ];
+          return PortalOk(current.copyWith(
+            marks: marksRes.dataOrNull ?? current.marks,
+            results: resultsRes.dataOrNull ?? current.results,
+            fetchedAt: DateTime.now(),
+            syncWarnings: warnings,
+          ));
+        },
+      );
+
+  Future<void> _refreshSection({
+    required String scope,
+    required String label,
+    required Future<PortalResult<AcademicSnapshot>> Function(
+      PortalAdapter adapter,
+      AcademicSnapshot current,
+    ) run,
+  }) async {
+    final current = state.snapshot;
+    if (current == null) return refreshSnapshot();
+    if (!_checkCooldown(scope)) return;
+    _lastRefreshByScope[scope] = DateTime.now();
+
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    final adapter =
+        _activeAdapter ?? _registry.create(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
+
+    state = state.copyWith(
+      isSyncing: true,
+      syncStage: 'Syncing $label...',
+      syncProgress: 0.4,
+      clearError: true,
+    );
+    try {
+      final res = await run(adapter, current);
+      if (res.isErr) {
+        state = state.copyWith(
+          isSyncing: false,
+          syncStage: '',
+          errorMessage: res.failureOrNull?.message,
+        );
+        return;
+      }
+      await _persistCookiesIfLive(adapter);
+      final updated = res.dataOrNull!;
+      await _db?.saveSnapshot(updated);
+      state = state.copyWith(
+        isSyncing: false,
+        syncStage: '',
+        syncProgress: 1.0,
+        snapshot: updated,
+        alerts: await _db?.listAlerts() ?? state.alerts,
+        syncWarnings: updated.syncWarnings,
+      );
+    } catch (e) {
+      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
     }
   }
 
@@ -356,6 +534,7 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> deleteTask(String id) async {
     _db?.deleteTask(id);
+    await NotificationService.instance.cancelTaskReminder(id);
     state = state.copyWith(tasks: await _db?.listTasks() ?? state.tasks);
   }
 
@@ -405,16 +584,24 @@ class AppController extends StateNotifier<AppState> {
       passphrase: passphrase,
     );
     final prefs = _db!.loadPreferences();
+    final restoredSnap = await _db!.loadSnapshot(prefs.portalId);
+    _activeAdapter = _registry.create(prefs.portalId, state.bundle ?? PortalBundle.cuimsDefault());
     state = state.copyWith(
       preferences: prefs,
+      snapshot: restoredSnap,
       tasks: await _db!.listTasks(),
       alerts: await _db!.listAlerts(),
+      readNoticeIds: _db!.readNoticeIds(),
+      savedUid: restoredSnap?.profile.uid ?? state.savedUid,
+      clearError: true,
     );
   }
 
   Future<void> signOut({bool wipeLocalData = false}) async {
     await _activeAdapter?.logout();
     await _creds.clearCuimsCredentials();
+    await _creds.clearSessionCookies();
+    _lastRefreshByScope.clear();
     if (wipeLocalData) {
       _db?.wipeAll();
     } else {
@@ -425,6 +612,7 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       clearSnapshot: true,
       clearError: true,
+      syncWarnings: const [],
       isUnlocked: true,
       preferences: wipeLocalData ? const AppPreferences() : state.preferences,
       alerts: const [],

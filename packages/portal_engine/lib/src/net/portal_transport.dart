@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import '../core/portal_bundle.dart';
@@ -19,14 +21,80 @@ class PortalHttpResponse {
   final Map<String, List<String>> headers;
 }
 
+class _StoredCookie {
+  const _StoredCookie({
+    required this.name,
+    required this.value,
+    required this.path,
+    this.expiresAtUtc,
+  });
+
+  final String name;
+  final String value;
+  final String path;
+  final DateTime? expiresAtUtc;
+
+  bool isExpired(DateTime nowUtc) =>
+      expiresAtUtc != null && !expiresAtUtc!.isAfter(nowUtc);
+
+  bool matchesPath(String requestPath) {
+    final normalizedReq = requestPath.isEmpty ? '/' : requestPath;
+    if (path == '/') return true;
+    if (normalizedReq == path) return true;
+    if (normalizedReq.startsWith(path)) {
+      return path.endsWith('/') || normalizedReq[path.length] == '/';
+    }
+    return false;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'value': value,
+        'path': path,
+        if (expiresAtUtc != null)
+          'expiresAtUtc': expiresAtUtc!.toIso8601String(),
+      };
+
+  static _StoredCookie? fromJson(Map<String, dynamic> j) {
+    final name = j['name'] as String?;
+    final value = j['value'] as String?;
+    if (name == null || name.isEmpty || value == null) return null;
+    final expRaw = j['expiresAtUtc'] as String?;
+    return _StoredCookie(
+      name: name,
+      value: value,
+      path: (j['path'] as String?)?.isNotEmpty == true
+          ? j['path'] as String
+          : '/',
+      expiresAtUtc: expRaw == null ? null : DateTime.tryParse(expRaw)?.toUtc(),
+    );
+  }
+}
+
 /// RFC-lenient cookie store needed because CUIMS issues cookie names containing `/`
 /// (e.g. `UIMSLoginCookie12/27/2026`), which causes `dart:io` Cookie parsing and
 /// `dio_cookie_manager` to throw `FormatException`.
+/// Supports host/path scoping, expiry pruning, and JSON serialization.
 class LenientCookieJar {
-  final Map<String, Map<String, String>> _byHost = {};
+  final Map<String, Map<String, _StoredCookie>> _byHost = {};
+
+  static String _defaultPath(String uriPath) {
+    if (uriPath.isEmpty || !uriPath.startsWith('/')) return '/';
+    final lastSlash = uriPath.lastIndexOf('/');
+    if (lastSlash <= 0) return '/';
+    return uriPath.substring(0, lastSlash);
+  }
+
+  void _pruneExpired(DateTime nowUtc) {
+    for (final entry in _byHost.entries.toList()) {
+      entry.value.removeWhere((_, c) => c.isExpired(nowUtc));
+      if (entry.value.isEmpty) _byHost.remove(entry.key);
+    }
+  }
 
   void saveFromHeaders(Uri uri, List<String>? setCookieHeaders) {
     if (setCookieHeaders == null || setCookieHeaders.isEmpty) return;
+    final nowUtc = DateTime.now().toUtc();
     final host = uri.host.toLowerCase();
     final jar = _byHost.putIfAbsent(host, () => {});
     for (final raw in setCookieHeaders) {
@@ -38,30 +106,112 @@ class LenientCookieJar {
       final name = kv.substring(0, eq).trim();
       final value = kv.substring(eq + 1).trim();
 
+      var path = _defaultPath(uri.path);
+      DateTime? expiresAtUtc;
       var deleted = value.isEmpty;
+
       for (final attr in parts.skip(1)) {
-        final low = attr.trim().toLowerCase();
+        final trimmed = attr.trim();
+        final low = trimmed.toLowerCase();
         if (low.startsWith('max-age=')) {
-          final secs = int.tryParse(low.substring(8).trim());
-          if (secs != null && secs <= 0) deleted = true;
+          final secs = int.tryParse(trimmed.substring(8).trim());
+          if (secs != null) {
+            if (secs <= 0) {
+              deleted = true;
+            } else {
+              expiresAtUtc = nowUtc.add(Duration(seconds: secs));
+            }
+          }
+        } else if (low.startsWith('expires=')) {
+          final expStr = trimmed.substring(8).trim();
+          try {
+            final parsed = HttpDate.parse(expStr).toUtc();
+            expiresAtUtc ??= parsed;
+            if (!parsed.isAfter(nowUtc)) deleted = true;
+          } catch (_) {
+            // Ignore malformed expires attribute; treat as session cookie.
+          }
+        } else if (low.startsWith('path=')) {
+          final p = trimmed.substring(5).trim();
+          if (p.startsWith('/')) path = p;
         }
       }
-      if (deleted) {
-        jar.remove(name);
+
+      final key = '$path|$name';
+      if (deleted || (expiresAtUtc != null && !expiresAtUtc.isAfter(nowUtc))) {
+        jar.remove(key);
       } else {
-        jar[name] = value;
+        jar[key] = _StoredCookie(
+          name: name,
+          value: value,
+          path: path,
+          expiresAtUtc: expiresAtUtc,
+        );
       }
     }
+    if (jar.isEmpty) _byHost.remove(host);
+  }
+
+  Map<String, String> cookiesFor(Uri uri) {
+    final nowUtc = DateTime.now().toUtc();
+    _pruneExpired(nowUtc);
+    final jar = _byHost[uri.host.toLowerCase()];
+    if (jar == null || jar.isEmpty) return const {};
+    // Longer path matches take precedence per RFC 6265 ordering.
+    final matches = jar.values.where((c) => c.matchesPath(uri.path)).toList()
+      ..sort((a, b) => a.path.length.compareTo(b.path.length));
+    final out = <String, String>{};
+    for (final c in matches) {
+      out[c.name] = c.value;
+    }
+    return Map<String, String>.unmodifiable(out);
   }
 
   String cookieHeaderFor(Uri uri) {
-    final jar = _byHost[uri.host.toLowerCase()];
-    if (jar == null || jar.isEmpty) return '';
-    return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    final cookies = cookiesFor(uri);
+    if (cookies.isEmpty) return '';
+    return cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }
 
-  Map<String, String> cookiesFor(Uri uri) =>
-      Map<String, String>.unmodifiable(_byHost[uri.host.toLowerCase()] ?? const {});
+  /// Serializes non-expired cookies with host/path/expiry metadata to JSON.
+  String toJsonString({DateTime? nowUtc}) {
+    final now = (nowUtc ?? DateTime.now()).toUtc();
+    _pruneExpired(now);
+    final map = <String, List<Map<String, dynamic>>>{};
+    for (final entry in _byHost.entries) {
+      final list = entry.value.values.map((c) => c.toJson()).toList();
+      if (list.isNotEmpty) map[entry.key] = list;
+    }
+    return jsonEncode({'v': 1, 'hosts': map});
+  }
+
+  /// Hydrates previously serialized cookies, skipping expired or invalid entries.
+  void loadFromJsonString(String raw, {DateTime? nowUtc}) {
+    if (raw.trim().isEmpty) return;
+    final now = (nowUtc ?? DateTime.now()).toUtc();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return;
+      final hosts = decoded['hosts'];
+      if (hosts is! Map<String, dynamic>) return;
+      _byHost.clear();
+      for (final entry in hosts.entries) {
+        final host = entry.key.toLowerCase();
+        final list = entry.value;
+        if (list is! List<dynamic>) continue;
+        final jar = <String, _StoredCookie>{};
+        for (final item in list) {
+          if (item is! Map<String, dynamic>) continue;
+          final cookie = _StoredCookie.fromJson(item);
+          if (cookie == null || cookie.isExpired(now)) continue;
+          jar['${cookie.path}|${cookie.name}'] = cookie;
+        }
+        if (jar.isNotEmpty) _byHost[host] = jar;
+      }
+    } catch (_) {
+      // Corrupt persisted cookie payloads are safely ignored.
+    }
+  }
 
   void clear() => _byHost.clear();
 }

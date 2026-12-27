@@ -19,6 +19,7 @@ class SecureCredentialsStore {
   static const _kDbKey = 'cupulse_db_aes256_key_v1';
   static const _kUid = 'cupulse_cuims_uid';
   static const _kPass = 'cupulse_cuims_pass';
+  static const _kCookies = 'cupulse_cuims_cookies_v1';
 
   Future<Uint8List> getOrCreateDatabaseKey() async {
     final existing = await _storage.read(key: _kDbKey);
@@ -51,5 +52,14 @@ class SecureCredentialsStore {
   Future<void> clearCuimsCredentials() async {
     await _storage.delete(key: _kUid);
     await _storage.delete(key: _kPass);
+    await _storage.delete(key: _kCookies);
   }
+
+  Future<void> saveSessionCookies(String cookiesJson) async {
+    await _storage.write(key: _kCookies, value: cookiesJson);
+  }
+
+  Future<String?> readSessionCookies() => _storage.read(key: _kCookies);
+
+  Future<void> clearSessionCookies() => _storage.delete(key: _kCookies);
 }

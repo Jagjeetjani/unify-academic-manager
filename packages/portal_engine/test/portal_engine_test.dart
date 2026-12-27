@@ -234,6 +234,44 @@ void main() {
       expect(jar.cookieHeaderFor(uri), isEmpty);
     });
 
+    test('LenientCookieJar serializes and hydrates with host/path/expiry scoping', () {
+      final jar = LenientCookieJar();
+      jar.saveFromHeaders(
+        Uri.parse('https://students.cuchd.in/app/Login.aspx'),
+        [
+          'ASP.NET_SessionId=sess1; Path=/; Max-Age=3600',
+          'Scoped=valA; Path=/app; Max-Age=3600',
+          'ShortLived=gone; Path=/; Max-Age=1',
+        ],
+      );
+      final serialized = jar.toJsonString();
+
+      final hydrated = LenientCookieJar();
+      hydrated.loadFromJsonString(serialized);
+      expect(
+        hydrated.cookieHeaderFor(Uri.parse('https://students.cuchd.in/app/home')),
+        contains('Scoped=valA'),
+      );
+      expect(
+        hydrated.cookieHeaderFor(Uri.parse('https://students.cuchd.in/other')),
+        isNot(contains('Scoped=valA')),
+      );
+      expect(
+        hydrated.cookieHeaderFor(Uri.parse('https://other.cuchd.in/app/home')),
+        isEmpty,
+      );
+
+      final laterJar = LenientCookieJar();
+      laterJar.loadFromJsonString(
+        serialized,
+        nowUtc: DateTime.now().toUtc().add(const Duration(seconds: 5)),
+      );
+      expect(
+        laterJar.cookieHeaderFor(Uri.parse('https://students.cuchd.in/app/home')),
+        isNot(contains('ShortLived=gone')),
+      );
+    });
+
     test('PortalTransport blocks insecure http:// and non-allowlisted hosts', () async {
       final transport = PortalTransport(
         bundle: PortalBundle.cuimsDefault(),

@@ -1,10 +1,14 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:local_db/local_db.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../app/theme.dart';
+import '../../core/services/notification_service.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 
@@ -39,40 +43,87 @@ class SettingsPage extends ConsumerWidget {
   }
 
   Future<void> _exportBackup(BuildContext context, WidgetRef ref) async {
-    final ctrl = TextEditingController();
     final pass = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Backup Passphrase'),
-        content: TextField(controller: ctrl, obscureText: true, decoration: const InputDecoration(labelText: 'Min 6 chars')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Export')),
-        ],
+      builder: (_) => const _PassphraseDialog(
+        title: 'Export Encrypted Backup',
+        confirmLabel: 'Export',
       ),
     );
-    ctrl.dispose();
-    if (pass == null || pass.trim().length < 6) return;
-    final env = await ref.read(appControllerProvider.notifier).exportEncryptedBackup(pass.trim());
-    await Share.share(env, subject: 'CU_Pulse_Backup.cuabak');
+    if (pass == null) return;
+    try {
+      final env = await ref
+          .read(appControllerProvider.notifier)
+          .exportEncryptedBackup(pass);
+      final dir = await getTemporaryDirectory();
+      final ts = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .split('.')
+          .first;
+      final file = File(p.join(dir.path, 'CU_Pulse_Backup_$ts.cuabak'));
+      await file.writeAsString(env);
+      await Share.shareXFiles(
+        [XFile(file.path, mimeType: 'application/octet-stream')],
+        subject: 'CU Pulse Encrypted Backup (.cuabak)',
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Encrypted backup exported.')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Export failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
+    final res = await showDialog<({String envelope, String passphrase})>(
+      context: context,
+      builder: (_) => const _RestoreBackupDialog(),
+    );
+    if (res == null) return;
+    try {
+      await ref
+          .read(appControllerProvider.notifier)
+          .importEncryptedBackup(res.envelope, res.passphrase);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Backup restored successfully.')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not restore backup. Check passphrase or file content.'),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _editBundle(BuildContext context, WidgetRef ref, String current) async {
-    final ctrl = TextEditingController(text: current);
     final url = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Config URL'),
-        content: TextField(controller: ctrl, decoration: const InputDecoration(hintText: 'https://.../cuims_bundle.json')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Update')),
-        ],
-      ),
+      builder: (_) => _BundleUrlDialog(initialUrl: current),
     );
-    ctrl.dispose();
-    if (url == null || url.isEmpty) return;
-    await ref.read(appControllerProvider.notifier).refreshRemoteBundle(url);
+    if (url == null) return;
+    final res = await ref.read(appControllerProvider.notifier).refreshRemoteBundle(url);
+    if (!context.mounted) return;
+    if (res.usedFallback) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.error ?? 'Failed to load remote bundle.')),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Updated to bundle v${res.bundle.bundleVersion}.')),
+      );
+    }
   }
 
   @override
@@ -143,7 +194,22 @@ class SettingsPage extends ConsumerWidget {
                   secondary: const Icon(Icons.alarm_outlined),
                   title: const Text('Class Reminders'),
                   value: prefs.classRemindersEnabled,
-                  onChanged: (v) => ctrl.updatePreferences(prefs.copyWith(classRemindersEnabled: v)),
+                  onChanged: (v) async {
+                    if (v) {
+                      final granted =
+                          await NotificationService.instance.requestPermission();
+                      if (!granted && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Enable notifications in Android Settings to receive class reminders.'),
+                          ),
+                        );
+                      }
+                    }
+                    await ctrl.updatePreferences(
+                      prefs.copyWith(classRemindersEnabled: v),
+                    );
+                  },
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -188,8 +254,15 @@ class SettingsPage extends ConsumerWidget {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.enhanced_encryption_outlined),
-                  title: const Text('Export Backup'),
+                  title: const Text('Export Backup (.cuabak)'),
                   onTap: () => _exportBackup(context, ref),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.restore_rounded),
+                  title: const Text('Restore Backup'),
+                  onTap: () => _restoreBackup(context, ref),
                 ),
                 const Divider(height: 1),
                 ListTile(
@@ -235,8 +308,197 @@ class SettingsPage extends ConsumerWidget {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          Text(
+            'Independent student-built tool. Not affiliated with Chandigarh University.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
         ],
       ),
     );
   }
+}
+
+class _PassphraseDialog extends StatefulWidget {
+  const _PassphraseDialog({required this.title, required this.confirmLabel});
+  final String title;
+  final String confirmLabel;
+
+  @override
+  State<_PassphraseDialog> createState() => _PassphraseDialogState();
+}
+
+class _PassphraseDialogState extends State<_PassphraseDialog> {
+  final _ctrl = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final val = _ctrl.text.trim();
+    if (val.length < 6) {
+      setState(() => _error = 'Enter at least 6 characters.');
+      return;
+    }
+    Navigator.pop(context, val);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(widget.title),
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: _ctrl,
+            obscureText: true,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'Passphrase',
+              hintText: 'Min 6 characters',
+              errorText: _error,
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
+        ],
+      );
+}
+
+class _RestoreBackupDialog extends StatefulWidget {
+  const _RestoreBackupDialog();
+
+  @override
+  State<_RestoreBackupDialog> createState() => _RestoreBackupDialogState();
+}
+
+class _RestoreBackupDialogState extends State<_RestoreBackupDialog> {
+  final _payloadCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _payloadCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final env = _payloadCtrl.text.trim();
+    final pass = _passCtrl.text.trim();
+    if (env.isEmpty) {
+      setState(() => _error = 'Paste your .cuabak backup content.');
+      return;
+    }
+    if (pass.length < 6) {
+      setState(() => _error = 'Passphrase must be at least 6 characters.');
+      return;
+    }
+    Navigator.pop(context, (envelope: env, passphrase: pass));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Restore Backup'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _payloadCtrl,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: '.cuabak content',
+                  hintText: 'Paste exported backup JSON envelope',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _passCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'Passphrase',
+                  hintText: 'Min 6 characters',
+                  errorText: _error,
+                ),
+                onSubmitted: (_) => _submit(),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(onPressed: _submit, child: const Text('Restore')),
+        ],
+      );
+}
+
+class _BundleUrlDialog extends StatefulWidget {
+  const _BundleUrlDialog({required this.initialUrl});
+  final String initialUrl;
+
+  @override
+  State<_BundleUrlDialog> createState() => _BundleUrlDialogState();
+}
+
+class _BundleUrlDialogState extends State<_BundleUrlDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialUrl);
+  String? _error;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final url = _ctrl.text.trim();
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      setState(() => _error = 'Enter a valid https:// URL.');
+      return;
+    }
+    Navigator.pop(context, url);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Remote Bundle URL'),
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: _ctrl,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              hintText: 'https://.../cuims_bundle.json',
+              errorText: _error,
+            ),
+            onSubmitted: (_) => _submit(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(onPressed: _submit, child: const Text('Update')),
+        ],
+      );
 }

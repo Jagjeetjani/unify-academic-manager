@@ -43,6 +43,14 @@ class CuimsMohaliAdapter implements PortalAdapter {
   @override
   PortalCapabilities get capabilities => const PortalCapabilities();
 
+  String exportCookiesJson() => _transport.cookieJar.toJsonString();
+
+  void hydrateCookiesJson(String? raw) {
+    if (raw != null && raw.isNotEmpty) {
+      _transport.cookieJar.loadFromJsonString(raw);
+    }
+  }
+
   @override
   Future<PortalResult<void>> login(
     PortalCredentials credentials, {
@@ -81,13 +89,34 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
     if (step2Res.isErr) return PortalErr(step2Res.failureOrNull!);
     var step2Uri = step2Res.dataOrNull!.finalUri;
-    var doc2 = WebFormsHelper.parseHtml(step2Res.dataOrNull!.body);
+    final step2Body = step2Res.dataOrNull!.body;
+    final step2Lower = step2Body.toLowerCase();
+    var doc2 = WebFormsHelper.parseHtml(step2Body);
 
-    // Step 3: Solve CAPTCHA (up to 3 attempts) & submit password
+    // Step 3: Explicit Step 2 invalid-UID detection before requesting CAPTCHA
     final captchaImgSel = bundle.selector('captchaImage', '#imgCaptcha');
     final passField = bundle.selector('loginPassword', 'txtLoginPassword');
     final captchaField = bundle.selector('loginCaptchaInput', 'txtcaptcha');
     final loginBtn = bundle.selector('loginSubmitButton', 'btnLogin');
+
+    final hasPasswordInput = doc2.querySelector('input[name="$passField"]') != null ||
+        doc2.querySelector('#$passField') != null;
+    final hasCaptchaImg = doc2.querySelector(captchaImgSel) != null;
+    final uidRejected = step2Lower.contains('invalid user') ||
+        step2Lower.contains('invalid uid') ||
+        step2Lower.contains('user not found') ||
+        step2Lower.contains('does not exist') ||
+        step2Lower.contains('not registered') ||
+        step2Lower.contains('incorrect user') ||
+        step2Lower.contains('invalid login');
+    if (uidRejected || (!hasPasswordInput && !hasCaptchaImg)) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.invalidCredentials,
+          message: 'CUIMS UID not recognized. Check your UID and try again.',
+        ),
+      );
+    }
 
     for (var attempt = 1; attempt <= 3; attempt++) {
       final imgEl = doc2.querySelector(captchaImgSel);
@@ -114,6 +143,13 @@ class CuimsMohaliAdapter implements PortalAdapter {
             imageBytes: bytesRes.dataOrNull!,
             attempt: attempt,
             previousRejected: attempt > 1,
+            onReload: () async {
+              final refreshed = await _transport.getBytes(
+                imgUrl,
+                headers: {'Referer': step2Uri.toString()},
+              );
+              return refreshed.dataOrNull;
+            },
           ),
         );
         if (solved == null || solved.trim().isEmpty) {
@@ -346,44 +382,182 @@ class CuimsMohaliAdapter implements PortalAdapter {
 
   @override
   Future<PortalResult<AcademicSnapshot>> fetchFullSnapshot({
+    AcademicSnapshot? previousSnapshot,
     SyncProgressCallback? onProgress,
   }) async {
-    onProgress?.call('Fetching student profile...', 0.08);
-    final profileRes = await fetchProfile();
-    if (profileRes.isErr) return PortalErr(profileRes.failureOrNull!);
+    const total = 11;
+    final warnings = <String>[];
 
-    onProgress?.call('Syncing attendance...', 0.22);
-    final attendance = (await fetchAttendance()).dataOrNull ?? const [];
+    Future<PortalResult<T>> guardSection<T>(
+      String label,
+      int step,
+      Future<PortalResult<T>> Function() loader,
+    ) async {
+      onProgress?.call('Syncing $label ($step/$total)...', step - 1, total);
+      try {
+        return await loader();
+      } catch (e) {
+        return PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.parseError,
+            message: 'Failed parsing $label: $e',
+          ),
+        );
+      }
+    }
 
-    onProgress?.call('Syncing timetable...', 0.36);
-    final timetable = (await fetchTimetable()).dataOrNull ?? const [];
+    final profileRes = await guardSection('profile', 1, fetchProfile);
+    if (profileRes.isErr &&
+        profileRes.failureOrNull!.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(profileRes.failureOrNull!);
+    }
+    final profile = profileRes.dataOrNull ?? previousSnapshot?.profile;
+    if (profile == null) {
+      return PortalErr(profileRes.failureOrNull!);
+    }
+    if (profileRes.isErr) {
+      warnings.add('Profile kept cached (${profileRes.failureOrNull!.message})');
+    }
 
-    onProgress?.call('Syncing internal marks...', 0.48);
-    final marks = (await fetchMarks()).dataOrNull ?? const [];
+    T keepOr<T>(
+      String label,
+      PortalResult<T> res,
+      T? previous,
+      T fallback,
+    ) {
+      if (res.isOk) return res.dataOrNull as T;
+      final msg = res.failureOrNull?.message ?? 'sync failed';
+      warnings.add(previous != null ? '$label kept cached ($msg)' : '$label unavailable ($msg)');
+      return previous ?? fallback;
+    }
 
-    onProgress?.call('Syncing results...', 0.60);
-    final results = (await fetchResults()).dataOrNull ?? const [];
+    final attendanceRes = await guardSection('attendance', 2, fetchAttendance);
+    if (attendanceRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(attendanceRes.failureOrNull!);
+    }
+    final attendance = keepOr(
+      'Attendance',
+      attendanceRes,
+      previousSnapshot?.attendance,
+      const <SubjectAttendance>[],
+    );
 
-    onProgress?.call('Syncing date sheet & courses...', 0.72);
-    final dateSheet = (await fetchDateSheet()).dataOrNull ?? const [];
-    final courses = (await fetchCourses()).dataOrNull ?? const [];
+    final timetableRes = await guardSection('timetable', 3, fetchTimetable);
+    if (timetableRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(timetableRes.failureOrNull!);
+    }
+    final timetable = keepOr(
+      'Timetable',
+      timetableRes,
+      previousSnapshot?.timetable,
+      const <TimetableSlot>[],
+    );
 
-    onProgress?.call('Syncing fees, hostel & leaves...', 0.84);
-    final fees = (await fetchFeeStatements()).dataOrNull;
-    final hostel = (await fetchHostelDetails()).dataOrNull;
-    final leaves = (await fetchLeaves()).dataOrNull ?? const [];
+    final marksRes = await guardSection('marks', 4, fetchMarks);
+    if (marksRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(marksRes.failureOrNull!);
+    }
+    final marks = keepOr(
+      'Marks',
+      marksRes,
+      previousSnapshot?.marks,
+      const <SubjectMarks>[],
+    );
 
-    onProgress?.call('Syncing notices & MOOCs...', 0.94);
-    final notices = (await fetchNotices()).dataOrNull ?? const [];
-    final moocs = (await fetchMoocCoordinators()).dataOrNull ?? const [];
+    final resultsRes = await guardSection('results', 5, fetchResults);
+    if (resultsRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(resultsRes.failureOrNull!);
+    }
+    final results = keepOr(
+      'Results',
+      resultsRes,
+      previousSnapshot?.results,
+      const <SemesterResult>[],
+    );
 
-    onProgress?.call('Done', 1.0);
+    final dateSheetRes = await guardSection('date sheet', 6, fetchDateSheet);
+    if (dateSheetRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(dateSheetRes.failureOrNull!);
+    }
+    final dateSheet = keepOr(
+      'Date sheet',
+      dateSheetRes,
+      previousSnapshot?.dateSheet,
+      const <ExamScheduleEntry>[],
+    );
+
+    final coursesRes = await guardSection('courses', 7, fetchCourses);
+    if (coursesRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(coursesRes.failureOrNull!);
+    }
+    final courses = keepOr(
+      'Courses',
+      coursesRes,
+      previousSnapshot?.courses,
+      const <CourseInfo>[],
+    );
+
+    final feesRes = await guardSection('fees', 8, fetchFeeStatements);
+    if (feesRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(feesRes.failureOrNull!);
+    }
+    final fees = feesRes.isOk
+        ? feesRes.dataOrNull
+        : () {
+            warnings.add(
+              previousSnapshot?.feeSummary != null
+                  ? 'Fees kept cached (${feesRes.failureOrNull?.message ?? "error"})'
+                  : 'Fees unavailable (${feesRes.failureOrNull?.message ?? "error"})',
+            );
+            return previousSnapshot?.feeSummary;
+          }();
+
+    final hostelRes = await guardSection('hostel', 9, fetchHostelDetails);
+    if (hostelRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(hostelRes.failureOrNull!);
+    }
+    final hostel = hostelRes.isOk
+        ? hostelRes.dataOrNull
+        : () {
+            warnings.add(
+              previousSnapshot?.hostel != null
+                  ? 'Hostel kept cached (${hostelRes.failureOrNull?.message ?? "error"})'
+                  : 'Hostel unavailable (${hostelRes.failureOrNull?.message ?? "error"})',
+            );
+            return previousSnapshot?.hostel;
+          }();
+
+    final leavesRes = await guardSection('leaves', 10, fetchLeaves);
+    final leaves = keepOr(
+      'Leaves',
+      leavesRes,
+      previousSnapshot?.leaves,
+      const <LeaveRecord>[],
+    );
+
+    final noticesRes = await guardSection('notices & MOOCs', 11, fetchNotices);
+    final notices = keepOr(
+      'Notices',
+      noticesRes,
+      previousSnapshot?.notices,
+      const <NoticeItem>[],
+    );
+    final moocsRes = await fetchMoocCoordinators();
+    final moocs = keepOr(
+      'MOOCs',
+      moocsRes,
+      previousSnapshot?.moocCoordinators,
+      const <MoocCoordinator>[],
+    );
+
+    onProgress?.call('Done', total, total);
     return PortalOk(
       AcademicSnapshot(
         portalId: portalId,
         fetchedAt: DateTime.now(),
-        profile: profileRes.dataOrNull!,
+        profile: profile,
         attendance: attendance,
+        lectures: previousSnapshot?.lectures ?? const [],
         timetable: timetable,
         marks: marks,
         results: results,
@@ -394,6 +568,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
         hostel: hostel,
         notices: notices,
         moocCoordinators: moocs,
+        syncWarnings: warnings,
       ),
     );
   }

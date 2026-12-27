@@ -15,11 +15,14 @@ class CaptchaChallenge {
     required this.imageBytes,
     this.attempt = 1,
     this.previousRejected = false,
+    this.onReload,
   });
 
   final Uint8List imageBytes;
   final int attempt;
   final bool previousRejected;
+  /// Optional in-place CAPTCHA image reload callback (preserves Step 2 state).
+  final Future<Uint8List?> Function()? onReload;
 }
 
 /// Pluggable CAPTCHA solver (on-device OCR, manual dialog, or hybrid).
@@ -28,7 +31,7 @@ abstract interface class CaptchaSolver {
 }
 
 /// Progress callback emitted during full portal sync.
-typedef SyncProgressCallback = void Function(String stage, double progress);
+typedef SyncProgressCallback = void Function(String stage, int completed, int total);
 
 /// Strategy contract for university portals (CUIMS Mohali today; CULKO / CGC / Generic later).
 abstract interface class PortalAdapter {
@@ -63,6 +66,7 @@ abstract interface class PortalAdapter {
   Future<PortalResult<List<MoocCoordinator>>> fetchMoocCoordinators();
 
   Future<PortalResult<AcademicSnapshot>> fetchFullSnapshot({
+    AcademicSnapshot? previousSnapshot,
     SyncProgressCallback? onProgress,
   });
 }
