@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// Canonical student profile across any university portal.
 class StudentProfile {
@@ -786,6 +787,26 @@ class MoocCoordinator {
         phone: j['phone'] as String? ?? '',
         platform: j['platform'] as String? ?? 'NPTEL / SWAYAM',
       );
+}
+
+/// Transient rotating barcode token returned by `/frmStudentHostelMessEntry.aspx/GetBarcode`
+/// + `/Barcode.ashx`. Strictly memory-only; NEVER persist to SQLite or log files.
+class MessBarcodeToken {
+  const MessBarcodeToken({
+    required this.code,
+    required this.validSeconds,
+    required this.sessionExpired,
+    required this.fetchedAtUtc,
+    required this.imageBytes,
+    this.isDemo = false,
+  });
+
+  final String code;
+  final int validSeconds;
+  final bool sessionExpired;
+  final DateTime fetchedAtUtc;
+  final Uint8List imageBytes;
+  final bool isDemo;
 }
 
 /// Complete snapshot returned by a full portal sync.

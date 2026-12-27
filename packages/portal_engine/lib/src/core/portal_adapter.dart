@@ -92,6 +92,7 @@ abstract interface class PortalAdapter {
   Future<PortalResult<HostelInfo>> fetchHostelDetails();
   Future<PortalResult<List<NoticeItem>>> fetchNotices();
   Future<PortalResult<List<MoocCoordinator>>> fetchMoocCoordinators();
+  Future<PortalResult<MessBarcodeToken>> fetchMessBarcode();
 
   Future<PortalResult<AcademicSnapshot>> fetchFullSnapshot({
     AcademicSnapshot? previousSnapshot,

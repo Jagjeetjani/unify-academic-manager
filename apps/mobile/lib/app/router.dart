@@ -6,6 +6,7 @@ import '../features/academics/academics_page.dart';
 import '../features/attendance/attendance_page.dart';
 import '../features/attendance/subject_detail_page.dart';
 import '../features/campus/campus_pages.dart';
+import '../features/campus/mess_barcode_page.dart';
 import '../features/campus/more_hub_page.dart';
 import '../features/dashboard/dashboard_page.dart';
 import '../features/onboarding/login_page.dart';
@@ -64,6 +65,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/courses', builder: (_, __) => const CoursesPage()),
       GoRoute(path: '/fees', builder: (_, __) => const FeesPage()),
       GoRoute(path: '/hostel', builder: (_, __) => const HostelMessPage()),
+      GoRoute(path: '/mess-barcode', builder: (_, __) => const MessBarcodePage()),
       GoRoute(path: '/profile', builder: (_, __) => const ProfileIdCardPage()),
       GoRoute(path: '/notices', builder: (_, __) => const NoticesPage()),
       GoRoute(path: '/leaves', builder: (_, __) => const LeavesPage()),

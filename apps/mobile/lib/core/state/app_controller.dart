@@ -573,6 +573,16 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(alerts: await _db?.listAlerts() ?? const []);
   }
 
+  /// Fetches a live rotating mess meal barcode strictly in memory (never cached/logged).
+  Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() async {
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    final adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
+    return adapter.fetchMessBarcode();
+  }
+
   /// Lazily loads date-wise lecture history for a single subject via `GetFullReport`
   /// and caches it inside the encrypted snapshot.
   Future<void> loadSubjectLectures(String subjectCode) async {

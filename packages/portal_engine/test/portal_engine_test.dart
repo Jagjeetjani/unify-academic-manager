@@ -561,5 +561,14 @@ void main() {
       expect(WebFormsHelper.detectImageExtension([0xFF, 0xD8, 0xFF, 0xE0]), 'jpg');
       expect(WebFormsHelper.detectImageExtension([0x89, 0x50, 0x4E, 0x47]), 'png');
     });
+
+    test('DemoPortalAdapter.fetchMessBarcode returns transient demo token', () async {
+      final res = await DemoPortalAdapter().fetchMessBarcode();
+      expect(res.isOk, isTrue);
+      final token = res.dataOrNull!;
+      expect(token.isDemo, isTrue);
+      expect(token.sessionExpired, isFalse);
+      expect(token.validSeconds, 12);
+    });
   });
 }

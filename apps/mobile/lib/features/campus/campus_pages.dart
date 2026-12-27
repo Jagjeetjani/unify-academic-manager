@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -265,6 +266,28 @@ class HostelMessPage extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          SurfaceCard(
+            color: CuPalette.warning.withValues(alpha: 0.12),
+            borderColor: CuPalette.warning.withValues(alpha: 0.35),
+            onTap: () => context.push('/mess-barcode'),
+            child: const Row(
+              children: [
+                Icon(Icons.qr_code_2_rounded, color: CuPalette.warning, size: 28),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Live Mess Meal Code', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                      Text('Auto-refreshing high-contrast barcode', style: TextStyle(fontSize: 12)),
+                    ],
+                  ),
+                ),
+                Icon(Icons.arrow_forward_ios_rounded, size: 14),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
           if (hostel != null && hostel.isAllocated)
             SurfaceCard(
               child: Column(

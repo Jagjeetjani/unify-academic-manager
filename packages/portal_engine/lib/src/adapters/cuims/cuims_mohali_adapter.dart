@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import '../../core/portal_adapter.dart';
 import '../../core/portal_bundle.dart';
@@ -1137,6 +1138,78 @@ class CuimsMohaliAdapter implements PortalAdapter {
       'moocs.html',
       () => _parsers.parseMoocCoordinators(htmlRes.dataOrNull!),
       (list) => list.length,
+    );
+  }
+
+  /// Fetches a live rotating hostel mess meal barcode token (`GetBarcode` + `Barcode.ashx`).
+  /// Strictly memory-only: never writes tokens or barcode images to disk/debug captures.
+  @override
+  Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() async {
+    final messPath = bundle.endpoint('messBarcode', '/frmStudentHostelMessEntry.aspx');
+    final messUrl = Uri.parse(bundle.baseUrl).resolve(messPath).toString();
+    final wmRes = await postWebMethod(
+      '$messPath/GetBarcode',
+      const {},
+      referer: messUrl,
+      emptyBody: true,
+    );
+    if (wmRes.isErr) return PortalErr(wmRes.failureOrNull!);
+
+    Map<String, dynamic> d;
+    try {
+      final decoded = jsonDecode(wmRes.dataOrNull!) as Map<String, dynamic>;
+      final inner = decoded['d'];
+      if (inner is Map<String, dynamic>) {
+        d = inner;
+      } else if (inner is String) {
+        d = jsonDecode(inner) as Map<String, dynamic>;
+      } else {
+        throw const FormatException('Unexpected GetBarcode payload.');
+      }
+    } catch (e) {
+      return PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.parseError,
+          message: 'Could not parse mess barcode response: $e',
+        ),
+      );
+    }
+
+    final expired = d['sessionExpired'] as bool? ?? false;
+    if (expired) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.sessionExpired,
+          message: 'Session expired. Sign in again to refresh your mess barcode.',
+        ),
+      );
+    }
+
+    final code = (d['code'] ?? '').toString().trim();
+    if (code.isEmpty) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.parseError,
+          message: 'Mess barcode token was empty.',
+        ),
+      );
+    }
+    final validSeconds = ((d['validSeconds'] as num?)?.toInt() ?? 12).clamp(5, 60);
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final imgRes = await _transport.getBytes(
+      '/Barcode.ashx?code=${Uri.encodeQueryComponent(code)}&t=$ts',
+      headers: {'Referer': messUrl},
+    );
+    if (imgRes.isErr) return PortalErr(imgRes.failureOrNull!);
+
+    return PortalOk(
+      MessBarcodeToken(
+        code: code,
+        validSeconds: validSeconds,
+        sessionExpired: false,
+        fetchedAtUtc: DateTime.now().toUtc(),
+        imageBytes: imgRes.dataOrNull!,
+      ),
     );
   }
 

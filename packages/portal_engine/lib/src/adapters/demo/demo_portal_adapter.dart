@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import '../../core/portal_adapter.dart';
 import '../../core/portal_bundle.dart';
 import '../../core/portal_capabilities.dart';
@@ -478,6 +479,21 @@ class DemoPortalAdapter implements PortalAdapter {
   @override
   Future<PortalResult<List<MoocCoordinator>>> fetchMoocCoordinators() async =>
       PortalOk(_moocs);
+
+  @override
+  Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() async {
+    final now = DateTime.now().toUtc();
+    return PortalOk(
+      MessBarcodeToken(
+        code: 'DEMO-${now.millisecondsSinceEpoch % 1000000}',
+        validSeconds: 12,
+        sessionExpired: false,
+        fetchedAtUtc: now,
+        imageBytes: Uint8List(0),
+        isDemo: true,
+      ),
+    );
+  }
 
   @override
   Future<PortalResult<AcademicSnapshot>> fetchFullSnapshot({

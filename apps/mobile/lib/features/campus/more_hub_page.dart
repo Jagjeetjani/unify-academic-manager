@@ -21,6 +21,7 @@ class MoreHubPage extends ConsumerWidget {
       (Icons.badge_outlined, 'ID & Mentor', CuPalette.brand, '/profile', 0),
       (Icons.receipt_long_outlined, 'Fees', CuPalette.safe, '/fees', 0),
       (Icons.restaurant_menu_rounded, 'Hostel & Mess', CuPalette.warning, '/hostel', 0),
+      (Icons.qr_code_2_rounded, 'Mess Code', CuPalette.warning, '/mess-barcode', 0),
       (Icons.time_to_leave_outlined, 'Leaves', CuPalette.tutorial, '/leaves', 0),
       (Icons.notifications_outlined, 'Notices', CuPalette.danger, '/notices', unread),
       (Icons.public_rounded, 'MOOCs & SWC', CuPalette.info, '/moocs', 0),

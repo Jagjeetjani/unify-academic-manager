@@ -197,12 +197,15 @@ class DashboardPage extends ConsumerWidget {
             ),
             const SizedBox(height: 14),
 
-            // 4 Minimal Action Tiles
+            // 4 Minimal Action Tiles (+ Mess Code tile when hostel is allocated)
             Row(
               children: [
                 Expanded(child: _MiniTile(Icons.auto_graph_rounded, 'Predict', CuPalette.info, () => context.push('/predictor'))),
                 const SizedBox(width: 8),
-                Expanded(child: _MiniTile(Icons.badge_outlined, 'ID', CuPalette.brand, () => context.push('/profile'))),
+                if (snap.hostel?.isAllocated == true)
+                  Expanded(child: _MiniTile(Icons.qr_code_2_rounded, 'Mess', CuPalette.warning, () => context.push('/mess-barcode')))
+                else
+                  Expanded(child: _MiniTile(Icons.badge_outlined, 'ID', CuPalette.brand, () => context.push('/profile'))),
                 const SizedBox(width: 8),
                 Expanded(child: _MiniTile(Icons.event_note_outlined, 'Exams', CuPalette.warning, () => context.push('/datesheet'))),
                 const SizedBox(width: 8),
