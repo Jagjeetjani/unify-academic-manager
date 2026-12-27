@@ -45,7 +45,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val queue = ArrayDeque<() -> Unit>()
+    private val queue = ArrayDeque<(() -> Unit) -> Unit>()
     private var busy = false
 
     private var webView: WebView? = null
