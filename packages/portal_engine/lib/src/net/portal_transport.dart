@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import '../core/portal_bundle.dart';
 import '../core/portal_result.dart';
 import 'operation_queue.dart';
@@ -49,6 +50,7 @@ class PortalHttpTrace {
     required this.sentHeaderNames,
     this.responseHeaders = const {},
     this.menuLinkCount,
+    this.remoteIp,
   });
 
   final String requestedPath;
@@ -62,6 +64,8 @@ class PortalHttpTrace {
   /// Safe non-sensitive response headers only (never `set-cookie` values).
   final Map<String, String> responseHeaders;
   final int? menuLinkCount;
+  /// Public server A-record IP pinned for this session (never client IP).
+  final String? remoteIp;
 
   Map<String, dynamic> toJson() => {
         'requestedPath': requestedPath,
@@ -74,6 +78,7 @@ class PortalHttpTrace {
         'sentHeaders': sentHeaderNames,
         if (responseHeaders.isNotEmpty) 'responseHeaders': responseHeaders,
         if (menuLinkCount != null) 'menuLinkCount': menuLinkCount,
+        if (remoteIp != null && remoteIp!.isNotEmpty) 'remoteIp': remoteIp,
       };
 }
 
@@ -401,6 +406,10 @@ class PortalTransport {
           minDelayMs: bundle.pacing.minDelayMs,
           jitterMs: bundle.pacing.jitterMs,
         ),
+        _pagePacer = Pacer(
+          minDelayMs: bundle.pacing.pageMinDelayMs,
+          jitterMs: bundle.pacing.pageJitterMs,
+        ),
         _dio = dio ??
             Dio(
               BaseOptions(
@@ -414,6 +423,9 @@ class PortalTransport {
                 validateStatus: (status) => status != null && status < 500,
               ),
             ) {
+    if (dio == null) {
+      _configurePinnedHttpClient(_dio);
+    }
     _dio.interceptors.add(_LenientCookieInterceptor(_cookieJar));
   }
 
@@ -421,9 +433,79 @@ class PortalTransport {
   final LenientCookieJar _cookieJar;
   final Dio _dio;
   final Pacer _pacer;
+  final Pacer _pagePacer;
   final Set<String>? _allowedHosts;
   final OperationQueue queue = OperationQueue();
   final bool _allowInsecureLocalhostForTests;
+  final Map<String, InternetAddress> _pinnedIps = {};
+  String? _lastRemoteIp;
+
+  /// Returns the currently pinned server A-record IP for [host], if resolved.
+  String? pinnedIpFor(String host) => _pinnedIps[host.toLowerCase()]?.address;
+
+  /// Pins DNS resolution to the first resolved A-record per host for the lifetime
+  /// of a session so multi-homed IIS portals (e.g. `students.cuchd.in`) never
+  /// bounce a session mid-sync between separate nodes. Strictly preserves TLS SNI
+  /// and OS certificate verification (zero `badCertificateCallback` bypasses).
+  void _configurePinnedHttpClient(Dio dio) {
+    dio.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        client.connectionTimeout =
+            Duration(seconds: bundle.pacing.timeoutSeconds);
+        client.connectionFactory = (Uri uri, String? proxyHost, int? proxyPort) async {
+          if (proxyHost != null && proxyHost.isNotEmpty) {
+            return Socket.startConnect(proxyHost, proxyPort ?? 80);
+          }
+          final hostKey = uri.host.toLowerCase();
+          var targetIp = _pinnedIps[hostKey];
+          if (targetIp == null) {
+            final parsedLiteral = InternetAddress.tryParse(uri.host);
+            if (parsedLiteral != null) {
+              targetIp = parsedLiteral;
+            } else {
+              var addrs = await InternetAddress.lookup(
+                uri.host,
+                type: InternetAddressType.IPv4,
+              );
+              if (addrs.isEmpty) {
+                addrs = await InternetAddress.lookup(uri.host);
+              }
+              targetIp = addrs.first;
+            }
+            _pinnedIps[hostKey] = targetIp;
+          }
+          _lastRemoteIp = targetIp.address;
+          final port = uri.hasPort
+              ? uri.port
+              : (uri.scheme == 'https' ? 443 : 80);
+          if (uri.scheme == 'https') {
+            Socket? raw;
+            var cancelled = false;
+            final secured = () async {
+              raw = await Socket.connect(
+                targetIp!,
+                port,
+                timeout: Duration(seconds: bundle.pacing.timeoutSeconds),
+              );
+              if (cancelled) {
+                raw?.destroy();
+                throw const SocketException('Connection cancelled');
+              }
+              // Preserves TLS SNI & strict certificate validation for uri.host.
+              return SecureSocket.secure(raw!, host: uri.host);
+            }();
+            return ConnectionTask.fromSocket(secured, () {
+              cancelled = true;
+              raw?.destroy();
+            });
+          }
+          return Socket.startConnect(targetIp, port);
+        };
+        return client;
+      },
+    );
+  }
 
   LenientCookieJar get cookieJar => _cookieJar;
   Set<String>? get allowedHosts =>
@@ -634,6 +716,7 @@ class PortalTransport {
               sentRefererPath: sentReferer,
               sentHeaderNames: sentHeaderNames,
               responseHeaders: pickSafeResponseHeaders(res.headers.map),
+              remoteIp: _lastRemoteIp ?? pinnedIpFor(origin.host),
             ),
           ));
         }
@@ -659,6 +742,7 @@ class PortalTransport {
           sentRefererPath: sentReferer,
           sentHeaderNames: sentHeaderNames,
           responseHeaders: pickSafeResponseHeaders(res.headers.map),
+          remoteIp: _lastRemoteIp ?? pinnedIpFor(origin.host),
         ),
       ));
     }
@@ -674,6 +758,7 @@ class PortalTransport {
     String pathOrUrl, {
     Map<String, String>? headers,
     bool usePacing = true,
+    bool isPageNavigation = false,
   }) {
     return queue.run(() async {
       final uri = _resolve(pathOrUrl);
@@ -686,7 +771,13 @@ class PortalTransport {
         );
       }
       return _executeWithRetry(() async {
-        if (usePacing) await _pacer.pace();
+        if (usePacing) {
+          if (isPageNavigation) {
+            await _pagePacer.pace();
+          } else {
+            await _pacer.pace();
+          }
+        }
         final r = await _followGet(uri, headers: headers);
         if (r.isErr) throw r.failureOrNull!;
         return r.dataOrNull!;
@@ -786,6 +877,7 @@ class PortalTransport {
             sentRefererPath: sentReferer,
             sentHeaderNames: sentHeaderNames,
             responseHeaders: pickSafeResponseHeaders(res.headers.map),
+            remoteIp: _lastRemoteIp ?? pinnedIpFor(uri.host),
           ),
         );
       });
@@ -852,6 +944,7 @@ class PortalTransport {
               ...mergedHeaders.keys,
             ])..sort(),
             responseHeaders: pickSafeResponseHeaders(res.headers.map),
+            remoteIp: _lastRemoteIp ?? pinnedIpFor(uri.host),
           ),
         );
       });
@@ -902,6 +995,7 @@ class PortalTransport {
           ),
           sentHeaderNames: imgHeaders.keys.toList()..sort(),
           responseHeaders: pickSafeResponseHeaders(res.headers.map),
+          remoteIp: _lastRemoteIp ?? pinnedIpFor(uri.host),
         ));
         final bytes = res.data;
         if (bytes == null || bytes.isEmpty) {
@@ -919,7 +1013,11 @@ class PortalTransport {
     });
   }
 
-  Future<void> clearCookies() async => _cookieJar.clear();
+  Future<void> clearCookies() async {
+    _cookieJar.clear();
+    _pinnedIps.clear();
+    _lastRemoteIp = null;
+  }
 
   Future<PortalResult<PortalHttpResponse>> _executeWithRetry(
     Future<PortalHttpResponse> Function() fn,

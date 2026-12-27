@@ -17,6 +17,18 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
   final Map<String, String> _whatIfGrades = {};
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final ctrl = ref.read(appControllerProvider.notifier);
+      await ctrl.ensureSectionLoaded('results');
+      if (!mounted) return;
+      await ctrl.ensureSectionLoaded('marks');
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
     final snap = state.snapshot;

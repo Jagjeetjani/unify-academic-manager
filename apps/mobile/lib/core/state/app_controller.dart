@@ -110,6 +110,7 @@ class AppController extends StateNotifier<AppState> {
   final DebugCaptureService _debugCapture = DebugCaptureService();
   PortalAdapter? _activeAdapter;
   final Map<String, DateTime> _lastRefreshByScope = {};
+  final Set<String> _loadingSections = {};
   bool _permissionAskedThisRun = false;
 
   static const Duration kManualRefreshCooldown = Duration(seconds: 60);
@@ -371,15 +372,25 @@ class AppController extends StateNotifier<AppState> {
     );
 
     try {
-      final res = await adapter.fetchFullSnapshot(
-        previousSnapshot: state.snapshot,
-        onProgress: (stage, completed, total) {
-          state = state.copyWith(
-            syncStage: stage,
-            syncProgress: total > 0 ? completed / total : 0,
-          );
-        },
-      );
+      final res = adapter is CuimsMohaliAdapter
+          ? await adapter.fetchCoreSnapshot(
+              previousSnapshot: state.snapshot,
+              onProgress: (stage, completed, total) {
+                state = state.copyWith(
+                  syncStage: stage,
+                  syncProgress: total > 0 ? completed / total : 0,
+                );
+              },
+            )
+          : await adapter.fetchFullSnapshot(
+              previousSnapshot: state.snapshot,
+              onProgress: (stage, completed, total) {
+                state = state.copyWith(
+                  syncStage: stage,
+                  syncProgress: total > 0 ? completed / total : 0,
+                );
+              },
+            );
       if (res.isErr) {
         state = state.copyWith(
           isSyncing: false,
@@ -417,6 +428,204 @@ class AppController extends StateNotifier<AppState> {
         syncStage: '',
         errorMessage: '$e',
       );
+    }
+  }
+
+  /// Runs a full slow-pace sync across all 10+ CUIMS tabs (used by "Sync All Tabs"
+  /// and the debug-only "Run Slow-Pace All-Tabs Probe" in Settings).
+  Future<PortalResult<AcademicSnapshot>> refreshFullAllTabs({
+    bool bypassCooldown = false,
+    bool resetDebugProbe = false,
+  }) async {
+    if (!bypassCooldown && !_checkCooldown('full_all')) {
+      return PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.cancelled,
+          message: state.errorMessage ?? 'Please wait before syncing again.',
+        ),
+      );
+    }
+    _lastRefreshByScope['full_all'] = DateTime.now();
+
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    if (kDebugMode && resetDebugProbe) {
+      await _debugCapture.resetSession();
+      _activeAdapter = _createLiveAdapter(bundle);
+    }
+    final adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
+
+    state = state.copyWith(
+      isSyncing: true,
+      syncStage: 'Syncing all tabs (slow pace)...',
+      syncProgress: 0.05,
+      clearError: true,
+      syncWarnings: const [],
+    );
+    try {
+      final res = await adapter.fetchFullSnapshot(
+        previousSnapshot: state.snapshot,
+        onProgress: (stage, completed, total) {
+          state = state.copyWith(
+            syncStage: stage,
+            syncProgress: total > 0 ? completed / total : 0,
+          );
+        },
+      );
+      if (res.isErr) {
+        state = state.copyWith(
+          isSyncing: false,
+          syncStage: '',
+          errorMessage: res.failureOrNull?.message,
+        );
+        return res;
+      }
+      await _persistCookiesIfLive(adapter);
+      final snap = res.dataOrNull!;
+      final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
+      final alerts = await _db?.listAlerts() ?? const [];
+      state = state.copyWith(
+        isSyncing: false,
+        syncStage: '',
+        syncProgress: 1.0,
+        snapshot: snap,
+        alerts: alerts,
+        syncWarnings: snap.syncWarnings,
+      );
+      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
+      if (newAlerts.isNotEmpty) {
+        unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
+      }
+      return res;
+    } catch (e) {
+      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
+      return PortalErr(
+        PortalFailure(code: PortalErrorCode.networkError, message: '$e'),
+      );
+    }
+  }
+
+  /// Lazily loads a single tab on first visit if not yet cached in live mode.
+  Future<void> ensureSectionLoaded(String section) async {
+    final snap = state.snapshot;
+    if (snap == null || state.isDemoMode || state.isSyncing) return;
+    if (_loadingSections.contains(section)) return;
+    final alreadyHasData = switch (section) {
+      'marks' => snap.marks.isNotEmpty,
+      'results' => snap.results.isNotEmpty,
+      'dateSheet' => snap.dateSheet.isNotEmpty,
+      'courses' => snap.courses.isNotEmpty,
+      'fees' => snap.feeSummary != null,
+      'hostel' => snap.hostel != null,
+      'leaves' => snap.leaves.isNotEmpty,
+      'moocs' => snap.moocCoordinators.isNotEmpty,
+      _ => true,
+    };
+    if (alreadyHasData) return;
+    _loadingSections.add(section);
+    try {
+      await refreshSectionNow(section, bypassCooldown: true);
+    } finally {
+      _loadingSections.remove(section);
+    }
+  }
+
+  Future<void> refreshSectionNow(
+    String section, {
+    bool bypassCooldown = false,
+  }) async {
+    final current = state.snapshot;
+    if (current == null) return;
+    if (!bypassCooldown && !_checkCooldown(section)) return;
+    _lastRefreshByScope[section] = DateTime.now();
+
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    final adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
+
+    state = state.copyWith(
+      isSyncing: true,
+      syncStage: 'Syncing $section...',
+      syncProgress: 0.4,
+      clearError: true,
+    );
+    try {
+      final PortalResult<AcademicSnapshot> res = await switch (section) {
+        'marks' => () async {
+            final r = await adapter.fetchMarks();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(marks: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'results' => () async {
+            final r = await adapter.fetchResults();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(results: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'dateSheet' => () async {
+            final r = await adapter.fetchDateSheet();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(dateSheet: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'courses' => () async {
+            final r = await adapter.fetchCourses();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(courses: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'fees' => () async {
+            final r = await adapter.fetchFeeStatements();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(feeSummary: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'hostel' => () async {
+            final r = await adapter.fetchHostelDetails();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(hostel: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'leaves' => () async {
+            final r = await adapter.fetchLeaves();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(leaves: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'moocs' => () async {
+            final r = await adapter.fetchMoocCoordinators();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(moocCoordinators: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        _ => Future.value(PortalOk(current)),
+      };
+
+      if (res.isErr) {
+        state = state.copyWith(
+          isSyncing: false,
+          syncStage: '',
+          errorMessage: res.failureOrNull?.message,
+        );
+        return;
+      }
+      await _persistCookiesIfLive(adapter);
+      final updated = res.dataOrNull!;
+      await _db?.saveSnapshot(updated);
+      state = state.copyWith(
+        isSyncing: false,
+        syncStage: '',
+        syncProgress: 1.0,
+        snapshot: updated,
+        alerts: await _db?.listAlerts() ?? state.alerts,
+      );
+    } catch (e) {
+      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
     }
   }
 

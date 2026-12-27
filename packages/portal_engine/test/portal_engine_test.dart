@@ -860,5 +860,39 @@ void main() {
         '/Login.aspx',
       );
     });
+
+    test('single-IP connectionFactory pins remoteIp & OCR threshold tuned to 0.72', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        req.response.statusCode = 200;
+        req.response.write('ok');
+        await req.response.close();
+      });
+
+      final bundle = PortalBundle(
+        bundleVersion: 6,
+        portalId: 'test',
+        baseUrl: 'http://127.0.0.1:${server.port}',
+        headers: const {'Accept': 'text/html'},
+        pacing: const PacingConfig(minDelayMs: 0, jitterMs: 0),
+        endpoints: const {},
+        selectors: const {},
+      );
+      final transport = PortalTransport(
+        bundle: bundle,
+        allowInsecureLocalhostForTests: true,
+      );
+      final res = await transport.get('/hello', isPageNavigation: true);
+      expect(res.isOk, isTrue);
+      expect(transport.pinnedIpFor('127.0.0.1'), '127.0.0.1');
+      expect(res.dataOrNull?.trace?.remoteIp, '127.0.0.1');
+      await transport.clearCookies();
+      expect(transport.pinnedIpFor('127.0.0.1'), isNull);
+
+      expect(CuimsCaptchaOcr.defaultAutoSubmitThreshold, 0.72);
+      expect(PortalBundle.cuimsDefault().pacing.pageMinDelayMs, 4200);
+      expect(PortalBundle.cuimsDefault().pacing.minDelayMs, 450);
+    });
   });
 }

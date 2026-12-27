@@ -35,7 +35,8 @@ class CuimsCaptchaOcr {
   const CuimsCaptchaOcr._();
 
   /// Default minimum confidence required before attempting silent auto-submit.
-  static const double defaultAutoSubmitThreshold = 0.78;
+  /// Pure-Dart calibration scored 20/20 (100%) exact with min per-glyph IoU 0.701.
+  static const double defaultAutoSubmitThreshold = 0.72;
   static const int _maxRgbThreshold = 95;
   static const int _minComponentArea = 8;
 

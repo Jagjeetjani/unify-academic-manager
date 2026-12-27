@@ -21,6 +21,35 @@ Future<void> _openExternal(BuildContext context, String url) async {
   await launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
+// Helper for automatic one-shot on-demand section fetch on first visit when empty.
+class _LazySection extends ConsumerStatefulWidget {
+  const _LazySection({required this.section, required this.child});
+  final String section;
+  final Widget child;
+
+  @override
+  ConsumerState<_LazySection> createState() => _LazySectionState();
+}
+
+class _LazySectionState extends ConsumerState<_LazySection> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(appControllerProvider.notifier).ensureSectionLoaded(widget.section);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => RefreshIndicator(
+        onRefresh: () =>
+            ref.read(appControllerProvider.notifier).refreshSectionNow(widget.section),
+        child: widget.child,
+      );
+}
+
 // 1. Exam Date Sheet
 class DateSheetPage extends ConsumerWidget {
   const DateSheetPage({super.key});
@@ -43,13 +72,21 @@ class DateSheetPage extends ConsumerWidget {
             ),
         ],
       ),
-      body: exams.isEmpty
-          ? const EmptyHint(
-              icon: Icons.event_note_outlined,
-              title: 'No exam schedule yet',
-              subtitle: 'Your CUIMS date sheet will appear here when released.',
-            )
-          : ListView.separated(
+      body: _LazySection(
+        section: 'dateSheet',
+        child: exams.isEmpty
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [
+                  SizedBox(height: 120),
+                  EmptyHint(
+                    icon: Icons.event_note_outlined,
+                    title: 'No exam schedule yet',
+                    subtitle: 'Pull to refresh to check CUIMS date sheet.',
+                  ),
+                ],
+              )
+            : ListView.separated(
               padding: const EdgeInsets.all(16),
               itemCount: exams.length,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -88,6 +125,7 @@ class DateSheetPage extends ConsumerWidget {
                 );
               },
             ),
+      ),
     );
   }
 }
@@ -102,13 +140,21 @@ class CoursesPage extends ConsumerWidget {
     final totalCredits = courses.fold(0.0, (s, c) => s + c.credits);
     return Scaffold(
       appBar: AppBar(title: const Text('Courses & Plans')),
-      body: courses.isEmpty
-          ? const EmptyHint(
-              icon: Icons.menu_book_rounded,
-              title: 'No courses loaded',
-              subtitle: 'Sync with CUIMS to view enrolled courses and syllabus.',
-            )
-          : ListView(
+      body: _LazySection(
+        section: 'courses',
+        child: courses.isEmpty
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [
+                  SizedBox(height: 120),
+                  EmptyHint(
+                    icon: Icons.menu_book_rounded,
+                    title: 'No courses loaded',
+                    subtitle: 'Pull to refresh to view enrolled courses and syllabus.',
+                  ),
+                ],
+              )
+            : ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 SurfaceCard(
@@ -145,6 +191,7 @@ class CoursesPage extends ConsumerWidget {
                     )),
               ],
             ),
+      ),
     );
   }
 }
@@ -160,13 +207,21 @@ class FeesPage extends ConsumerWidget {
     final fmt = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
     return Scaffold(
       appBar: AppBar(title: const Text('Fee Statements')),
-      body: fees == null || snap == null
-          ? const EmptyHint(
-              icon: Icons.receipt_long_outlined,
-              title: 'No fee records',
-              subtitle: 'Sync with CUIMS to check dues and download receipts.',
-            )
-          : ListView(
+      body: _LazySection(
+        section: 'fees',
+        child: fees == null || snap == null
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [
+                  SizedBox(height: 120),
+                  EmptyHint(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'No fee records',
+                    subtitle: 'Pull to refresh to check dues and receipts.',
+                  ),
+                ],
+              )
+            : ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 SurfaceCard(
@@ -225,6 +280,7 @@ class FeesPage extends ConsumerWidget {
                     )),
               ],
             ),
+      ),
     );
   }
 }
@@ -263,7 +319,9 @@ class HostelMessPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Hostel & Mess Menu')),
-      body: ListView(
+      body: _LazySection(
+        section: 'hostel',
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           SurfaceCard(
@@ -358,6 +416,7 @@ class HostelMessPage extends ConsumerWidget {
             );
           }),
         ],
+        ),
       ),
     );
   }
@@ -743,7 +802,9 @@ class LeavesPage extends ConsumerWidget {
           ),
         ],
       ),
-      body: ListView(
+      body: _LazySection(
+        section: 'leaves',
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           SurfaceCard(
@@ -801,6 +862,7 @@ class LeavesPage extends ConsumerWidget {
               );
             }),
         ],
+        ),
       ),
     );
   }
@@ -818,7 +880,9 @@ class MoocsSwcPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(title: const Text('MOOCs & SWC')),
-      body: ListView(
+      body: _LazySection(
+        section: 'moocs',
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           SurfaceCard(
@@ -864,6 +928,7 @@ class MoocsSwcPage extends ConsumerWidget {
                 ),
               )),
         ],
+        ),
       ),
     );
   }

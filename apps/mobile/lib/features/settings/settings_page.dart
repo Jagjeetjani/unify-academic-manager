@@ -261,6 +261,28 @@ class SettingsPage extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             child: Column(
               children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.sync_lock_outlined),
+                  title: const Text('Sync All Tabs'),
+                  subtitle: const Text('Gentle 4.2s page pacing for full offline cache'),
+                  onTap: state.isSyncing
+                      ? null
+                      : () async {
+                          final res = await ctrl.refreshFullAllTabs(bypassCooldown: true);
+                          if (!context.mounted) return;
+                          final warns = res.dataOrNull?.syncWarnings.length ?? 0;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                res.isOk
+                                    ? 'All tabs synced${warns > 0 ? " ($warns warning(s))" : ""}.'
+                                    : (res.failureOrNull?.message ?? 'Sync failed.'),
+                              ),
+                            ),
+                          );
+                        },
+                ),
                 if (kDebugMode) ...[
                   const Divider(height: 1),
                   SwitchListTile(
@@ -271,6 +293,34 @@ class SettingsPage extends ConsumerWidget {
                     value: state.debugCaptureEnabled,
                     onChanged: ctrl.setDebugCaptureEnabled,
                   ),
+                  if (!state.isDemoMode && state.hasSession) ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.troubleshoot_outlined),
+                      title: const Text('Run Slow-Pace All-Tabs Probe'),
+                      subtitle: const Text('DEBUG ONLY • single-IP + 4.2s pacing capture'),
+                      onTap: state.isSyncing
+                          ? null
+                          : () async {
+                              final res = await ctrl.refreshFullAllTabs(
+                                bypassCooldown: true,
+                                resetDebugProbe: true,
+                              );
+                              if (!context.mounted) return;
+                              final warns = res.dataOrNull?.syncWarnings.length ?? 0;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    res.isOk
+                                        ? 'Probe finished ($warns warning(s)). Run pull script.'
+                                        : (res.failureOrNull?.message ?? 'Probe failed.'),
+                                  ),
+                                ),
+                              );
+                            },
+                    ),
+                  ],
                 ],
                 const Divider(height: 1),
                 ListTile(

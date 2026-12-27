@@ -39,6 +39,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
   String _attendanceSession = '';
   String _inferredSemester = '';
   bool _homeVisited = false;
+  bool _recoveryAttemptedThisSync = false;
   String _cachedHomeHtml = '';
   String _lastPageUrl = '';
   final Map<String, String> _dynamicMenuHrefs = {};
@@ -750,6 +751,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     var res = await _transport.get(
       endpointPath,
       headers: {'Referer': refererUrl},
+      isPageNavigation: true,
     );
     if (res.isErr) {
       if (captureFile != null) {
@@ -761,24 +763,55 @@ class CuimsMohaliAdapter implements PortalAdapter {
     }
     var data = res.dataOrNull!;
     var errored = WebFormsHelper.isErrorPage(data.body, finalUri: data.finalUri);
+    var expired = WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri);
+    var menuZero = !expired && !errored && _countMenuLinks(data.body) == 0;
+    bool? recoveredViaLanding;
     var retried = false;
 
-    // Single adaptive cooldown retry if CUIMS temporarily throttled to /error.html.
-    if (errored && !WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri)) {
-      retried = true;
-      await Future<void>.delayed(const Duration(milliseconds: 3500));
-      final retryRes = await _transport.get(
-        endpointPath,
-        headers: {'Referer': _homeUrl},
-      );
-      if (retryRes.isOk) {
-        res = retryRes;
-        data = retryRes.dataOrNull!;
-        errored = WebFormsHelper.isErrorPage(data.body, finalUri: data.finalUri);
+    // One-shot LandingPage recovery handshake if menu dropped or CUIMS returned
+    // /error.html while CUBITMessages confirms the ASP.NET session is still valid.
+    if ((errored || menuZero) &&
+        !expired &&
+        !_recoveryAttemptedThisSync &&
+        endpointKey != 'studentHome') {
+      _recoveryAttemptedThisSync = true;
+      final sessionAlive = await _isSessionAliveFast();
+      if (sessionAlive) {
+        retried = true;
+        await Future<void>.delayed(const Duration(milliseconds: 4000));
+        final landingRes = await _transport.get(
+          bundle.endpoint('landing', '/LandingPage.aspx'),
+          headers: {'Referer': _homeUrl},
+          isPageNavigation: true,
+        );
+        if (landingRes.isOk &&
+            !WebFormsHelper.isLoginPage(
+              landingRes.dataOrNull!.body,
+              finalUri: landingRes.dataOrNull!.finalUri,
+            )) {
+          await _completeLandingHandshake(
+            landingRes.dataOrNull!.finalUri,
+            landingRes.dataOrNull!.body,
+          );
+        }
+        final retryRes = await _transport.get(
+          endpointPath,
+          headers: {'Referer': _homeUrl},
+          isPageNavigation: true,
+        );
+        if (retryRes.isOk) {
+          res = retryRes;
+          data = retryRes.dataOrNull!;
+          errored = WebFormsHelper.isErrorPage(data.body, finalUri: data.finalUri);
+          expired = WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri);
+          recoveredViaLanding =
+              !errored && !expired && _countMenuLinks(data.body) > 0;
+        } else {
+          recoveredViaLanding = false;
+        }
       }
     }
 
-    final expired = WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri);
     if (!expired && !errored && data.statusCode < 400) {
       _lastPageUrl = data.finalUri.toString();
     }
@@ -786,6 +819,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
       final traceJson = _traceWithMenuCount(data.trace, data.body);
       if (retried && traceJson != null) {
         traceJson['retriedAfterError'] = true;
+      }
+      if (recoveredViaLanding != null && traceJson != null) {
+        traceJson['recoveredViaLanding'] = recoveredViaLanding;
       }
       await debugCapture?.saveHtml(
         captureFile,
@@ -795,8 +831,10 @@ class CuimsMohaliAdapter implements PortalAdapter {
         warning: expired
             ? 'Redirected to login page (session expired)'
             : (errored
-                ? 'Redirected to CUIMS error.html${retried ? " (after 3.5s retry)" : ""}'
-                : (retried ? 'Recovered after 3.5s error.html cooldown retry' : null)),
+                ? 'Redirected to CUIMS error.html${recoveredViaLanding == false ? " (recovery failed)" : ""}'
+                : (recoveredViaLanding == true
+                    ? 'Recovered via LandingPage handshake'
+                    : null)),
         httpTrace: traceJson,
       );
     }
@@ -818,6 +856,23 @@ class CuimsMohaliAdapter implements PortalAdapter {
       );
     }
     return PortalOk(data.body);
+  }
+
+  Future<bool> _isSessionAliveFast() async {
+    final wmRes = await _transport.postJson(
+      '/StudentHome.aspx/CUBITMessages',
+      const {'Type': 'c'},
+      headers: _homeRefererHeaders,
+    );
+    if (wmRes.isOk) {
+      final d = wmRes.dataOrNull!;
+      if (d.statusCode == 200 &&
+          d.body.contains('"d"') &&
+          !WebFormsHelper.isLoginPage(d.body, finalUri: d.finalUri)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<PortalResult<T>> _parseWithCapture<T>(
@@ -1359,11 +1414,138 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
   }
 
+  /// Fast core daily-driver sync (3-step login/refresh):
+  /// 1. `StudentHome` WebMethods (`DisplaySubjectDetails`, `DisplayAnnouncements`, `DisplayStudentMyMessages`)
+  /// 2. `Attendance` (`?type=...` + `GetReport` JSON)
+  /// 3. `Timetable` (`frmMyTimeTable.aspx`)
+  /// 4. `Profile` (`frmStudentProfile.aspx` — skipped when already cached for the same UID)
+  /// Preserves all other cached tabs untouched for on-demand loading.
+  Future<PortalResult<AcademicSnapshot>> fetchCoreSnapshot({
+    AcademicSnapshot? previousSnapshot,
+    SyncProgressCallback? onProgress,
+  }) async {
+    _recoveryAttemptedThisSync = false;
+    const total = 4;
+    final warnings = <String>[];
+
+    onProgress?.call('Initializing CUIMS session (1/$total)...', 0, total);
+    final homeInit = await _ensureHomeVisited();
+    if (homeInit.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(homeInit.failureOrNull!);
+    }
+
+    List<SubjectAttendance> homeFallbackAttendance = const [];
+    final subjRes = await postWebMethod(
+      '/StudentHome.aspx/DisplaySubjectDetails',
+      const {},
+      captureFile: 'subject_details_webmethod.json',
+    );
+    if (subjRes.isOk) {
+      try {
+        final parsedSubj = _parsers.parseSubjectDetailsWebMethod(subjRes.dataOrNull!);
+        if (_inferredSemester.isEmpty && parsedSubj.semester.isNotEmpty) {
+          _inferredSemester = parsedSubj.semester;
+        }
+        homeFallbackAttendance = parsedSubj.subjects;
+        await debugCapture?.updateMeta('subject_details_webmethod.json', {
+          'parsedCount': parsedSubj.subjects.length,
+        });
+      } catch (_) {}
+    }
+
+    onProgress?.call('Syncing attendance (2/$total)...', 1, total);
+    final attendanceRes = await fetchAttendance();
+    if (attendanceRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(attendanceRes.failureOrNull!);
+    }
+    var attendance = attendanceRes.dataOrNull ?? previousSnapshot?.attendance ?? const [];
+    if (attendanceRes.isErr) {
+      warnings.add(
+        previousSnapshot?.attendance.isNotEmpty == true
+            ? 'Attendance kept cached (${attendanceRes.failureOrNull?.message})'
+            : 'Attendance unavailable (${attendanceRes.failureOrNull?.message})',
+      );
+    }
+    if (attendance.isEmpty && homeFallbackAttendance.isNotEmpty) {
+      attendance = homeFallbackAttendance;
+    }
+
+    onProgress?.call('Syncing timetable (3/$total)...', 2, total);
+    final timetableRes = await fetchTimetable();
+    if (timetableRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(timetableRes.failureOrNull!);
+    }
+    final timetable = timetableRes.dataOrNull ?? previousSnapshot?.timetable ?? const [];
+    if (timetableRes.isErr) {
+      warnings.add(
+        previousSnapshot?.timetable.isNotEmpty == true
+            ? 'Timetable kept cached (${timetableRes.failureOrNull?.message})'
+            : 'Timetable unavailable (${timetableRes.failureOrNull?.message})',
+      );
+    }
+
+    onProgress?.call('Syncing profile & notices (4/$total)...', 3, total);
+    StudentProfile? profile = previousSnapshot?.profile;
+    final hasCachedProfile = profile != null &&
+        profile.name.isNotEmpty &&
+        (_lastUid.isEmpty || profile.uid.toUpperCase() == _lastUid.toUpperCase());
+    if (!hasCachedProfile) {
+      final profileRes = await fetchProfile();
+      if (profileRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+        return PortalErr(profileRes.failureOrNull!);
+      }
+      if (profileRes.isOk) {
+        profile = profileRes.dataOrNull;
+      } else {
+        warnings.add('Profile unavailable (${profileRes.failureOrNull?.message})');
+      }
+    }
+    profile ??= StudentProfile(uid: _lastUid, name: _lastUid);
+    final semNum = int.tryParse(profile.semester.replaceAll(RegExp(r'[^\d]'), '')) ?? 0;
+    if (semNum <= 0) {
+      if (_inferredSemester.isNotEmpty) {
+        profile = profile.copyWith(semester: _inferredSemester);
+      } else if (previousSnapshot?.results.isNotEmpty == true) {
+        final maxSem = previousSnapshot!.results
+            .map((r) => int.tryParse(r.semester.replaceAll(RegExp(r'[^\d]'), '')) ?? 0)
+            .fold<int>(0, (a, b) => a > b ? a : b);
+        if (maxSem > 0) profile = profile.copyWith(semester: '${maxSem + 1}');
+      }
+    }
+
+    final noticesRes = await fetchNotices();
+    final notices = noticesRes.dataOrNull ?? previousSnapshot?.notices ?? const [];
+
+    await debugCapture?.flushSummary();
+    onProgress?.call('Done', total, total);
+    return PortalOk(
+      AcademicSnapshot(
+        portalId: portalId,
+        fetchedAt: DateTime.now(),
+        profile: profile,
+        attendance: attendance,
+        lectures: previousSnapshot?.lectures ?? const [],
+        timetable: timetable,
+        marks: previousSnapshot?.marks ?? const [],
+        results: previousSnapshot?.results ?? const [],
+        dateSheet: previousSnapshot?.dateSheet ?? const [],
+        courses: previousSnapshot?.courses ?? const [],
+        feeSummary: previousSnapshot?.feeSummary,
+        leaves: previousSnapshot?.leaves ?? const [],
+        hostel: previousSnapshot?.hostel,
+        notices: notices,
+        moocCoordinators: previousSnapshot?.moocCoordinators ?? const [],
+        syncWarnings: warnings,
+      ),
+    );
+  }
+
   @override
   Future<PortalResult<AcademicSnapshot>> fetchFullSnapshot({
     AcademicSnapshot? previousSnapshot,
     SyncProgressCallback? onProgress,
   }) async {
+    _recoveryAttemptedThisSync = false;
     const total = 11;
     final warnings = <String>[];
 
