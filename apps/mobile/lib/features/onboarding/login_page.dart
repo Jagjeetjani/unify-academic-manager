@@ -64,10 +64,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    final state = ref.read(appControllerProvider);
+    final ocrAllowed = state.preferences.autoSolveCaptcha &&
+        (state.bundle?.ocrEnabled ?? true);
     final res = await ref.read(appControllerProvider.notifier).signInCuims(
           uid: _uidCtrl.text.trim(),
           password: _passCtrl.text,
-          captchaSolver: DialogCaptchaSolver(context),
+          captchaSolver: HybridCaptchaSolver(context, ocrEnabled: ocrAllowed),
         );
     if (!mounted) return;
     if (res.isOk) {

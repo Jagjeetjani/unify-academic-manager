@@ -1,10 +1,11 @@
 {
-  "bundleVersion": 4,
+  "bundleVersion": 5,
   "portalId": "cuims_mohali",
   "baseUrl": "https://students.cuchd.in",
-  "updatedAt": "2026-12-27T17:30:00Z",
+  "updatedAt": "2026-12-27T18:10:00Z",
   "minSupportedAppVersion": "1.0.0",
   "maintenanceMessage": null,
+  "ocrEnabled": true,
   "headers": {
     "User-Agent": "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",

@@ -184,6 +184,15 @@ class SettingsPage extends ConsumerWidget {
                 const Divider(height: 1),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.auto_fix_high_outlined),
+                  title: const Text('Auto-solve CAPTCHA (Offline OCR)'),
+                  value: prefs.autoSolveCaptcha,
+                  onChanged: (v) =>
+                      ctrl.updatePreferences(prefs.copyWith(autoSolveCaptcha: v)),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.visibility_off_outlined),
                   title: const Text('Hide CGPA'),
                   value: prefs.hideCgpa,

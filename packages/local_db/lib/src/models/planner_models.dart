@@ -94,6 +94,7 @@ class AppPreferences {
     this.attendanceSort = 'lowest', // lowest, highest, alpha
     this.remoteBundleUrl = '',
     this.portalId = 'cuims_demo',
+    this.autoSolveCaptcha = true,
   });
 
   final double targetAttendance;
@@ -107,6 +108,7 @@ class AppPreferences {
   final String attendanceSort;
   final String remoteBundleUrl;
   final String portalId;
+  final bool autoSolveCaptcha;
 
   AppPreferences copyWith({
     double? targetAttendance,
@@ -120,6 +122,7 @@ class AppPreferences {
     String? attendanceSort,
     String? remoteBundleUrl,
     String? portalId,
+    bool? autoSolveCaptcha,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -134,6 +137,7 @@ class AppPreferences {
         attendanceSort: attendanceSort ?? this.attendanceSort,
         remoteBundleUrl: remoteBundleUrl ?? this.remoteBundleUrl,
         portalId: portalId ?? this.portalId,
+        autoSolveCaptcha: autoSolveCaptcha ?? this.autoSolveCaptcha,
       );
 
   Map<String, dynamic> toJson() => {
@@ -148,6 +152,7 @@ class AppPreferences {
         'attendanceSort': attendanceSort,
         'remoteBundleUrl': remoteBundleUrl,
         'portalId': portalId,
+        'autoSolveCaptcha': autoSolveCaptcha,
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -167,5 +172,6 @@ class AppPreferences {
         attendanceSort: j['attendanceSort'] as String? ?? 'lowest',
         remoteBundleUrl: j['remoteBundleUrl'] as String? ?? '',
         portalId: j['portalId'] as String? ?? 'cuims_demo',
+        autoSolveCaptcha: j['autoSolveCaptcha'] as bool? ?? true,
       );
 }

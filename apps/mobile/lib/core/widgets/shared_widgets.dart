@@ -286,8 +286,15 @@ class EmptyHint extends StatelessWidget {
 
 /// Interactive Flutter dialog acting as the pluggable [CaptchaSolver].
 class DialogCaptchaSolver implements CaptchaSolver {
-  DialogCaptchaSolver(this.context);
+  DialogCaptchaSolver(
+    this.context, {
+    this.initialText = '',
+    this.ocrHint,
+  });
+
   final BuildContext context;
+  final String initialText;
+  final String? ocrHint;
 
   @override
   Future<String?> solve(CaptchaChallenge challenge) async {
@@ -295,21 +302,76 @@ class DialogCaptchaSolver implements CaptchaSolver {
     return showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _CaptchaDialog(challenge: challenge),
+      builder: (_) => _CaptchaDialog(
+        challenge: challenge,
+        initialText: initialText,
+        ocrHint: ocrHint,
+      ),
     );
   }
 }
 
+/// Pure-Dart offline OCR solver with strict 2-attempt silent auto-submit cap
+/// and pre-filled manual dialog fallback (respecting remote [ocrEnabled] kill-switch).
+class HybridCaptchaSolver implements CaptchaSolver {
+  HybridCaptchaSolver(
+    this.context, {
+    required this.ocrEnabled,
+    this.autoSubmitThreshold = CuimsCaptchaOcr.defaultAutoSubmitThreshold,
+    this.maxSilentAttempts = 2,
+  });
+
+  final BuildContext context;
+  final bool ocrEnabled;
+  final double autoSubmitThreshold;
+  final int maxSilentAttempts;
+
+  @override
+  Future<String?> solve(CaptchaChallenge challenge) async {
+    var guess = '';
+    String? hint;
+
+    if (ocrEnabled) {
+      final result = CuimsCaptchaOcr.solve(challenge.imageBytes);
+      if (!result.isEmpty) {
+        guess = result.text;
+        final pct = (result.confidence * 100).round();
+        if (result.confidence >= autoSubmitThreshold &&
+            result.text.length >= 4 &&
+            challenge.attempt <= maxSilentAttempts) {
+          return result.text;
+        }
+        hint = challenge.attempt > maxSilentAttempts
+            ? 'Auto-OCR paused — verify code ($pct% match)'
+            : 'Pre-filled offline guess ($pct% match) — please verify';
+      }
+    }
+
+    if (!context.mounted) return null;
+    return DialogCaptchaSolver(
+      context,
+      initialText: guess,
+      ocrHint: hint,
+    ).solve(challenge);
+  }
+}
+
 class _CaptchaDialog extends StatefulWidget {
-  const _CaptchaDialog({required this.challenge});
+  const _CaptchaDialog({
+    required this.challenge,
+    this.initialText = '',
+    this.ocrHint,
+  });
   final CaptchaChallenge challenge;
+  final String initialText;
+  final String? ocrHint;
 
   @override
   State<_CaptchaDialog> createState() => _CaptchaDialogState();
 }
 
 class _CaptchaDialogState extends State<_CaptchaDialog> {
-  final _ctrl = TextEditingController();
+  late final _ctrl = TextEditingController(text: widget.initialText);
   late Uint8List _imageBytes = widget.challenge.imageBytes;
   bool _reloading = false;
   String? _reloadError;
@@ -331,9 +393,10 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
       final fresh = await reloadFn();
       if (!mounted) return;
       if (fresh != null && fresh.isNotEmpty) {
+        final nextGuess = widget.ocrHint != null ? CuimsCaptchaOcr.solve(fresh).text : '';
         setState(() {
           _imageBytes = fresh;
-          _ctrl.clear();
+          _ctrl.text = nextGuess;
         });
       } else {
         setState(() => _reloadError = 'Could not reload CAPTCHA.');
@@ -358,6 +421,18 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
                   child: Text(
                     'Previous code was rejected. Please try again.',
                     style: TextStyle(color: CuPalette.danger, fontSize: 13),
+                  ),
+                ),
+              if (widget.ocrHint != null && !widget.challenge.previousRejected)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    widget.ocrHint!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
                   ),
                 ),
               Row(

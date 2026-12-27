@@ -16,3 +16,4 @@ export 'src/adapters/demo/demo_portal_adapter.dart';
 export 'src/domain/attendance_predictor.dart';
 export 'src/domain/gpa_calculator.dart';
 export 'src/domain/ics_exporter.dart';
+export 'src/ocr/cuims_captcha_ocr.dart';

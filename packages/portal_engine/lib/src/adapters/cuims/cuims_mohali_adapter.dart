@@ -630,6 +630,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
               'warning': 'Invalid CAPTCHA',
             });
           }
+          final prevSrc = doc2.querySelector(captchaImgSel)?.attributes['src']?.trim();
           step2Uri = resData.finalUri;
           step2Html = body;
           doc2 = WebFormsHelper.parseHtml(body);
@@ -640,6 +641,14 @@ class CuimsMohaliAdapter implements PortalAdapter {
                 message: 'Invalid CAPTCHA (3 attempts).',
               ),
             );
+          }
+          // Guarantee a fresh CAPTCHA image via lnkupCaptcha if CUIMS returned the same src.
+          final nextSrc = doc2.querySelector(captchaImgSel)?.attributes['src']?.trim();
+          if (nextSrc == null || nextSrc.isEmpty || nextSrc == prevSrc) {
+            final reloaded = await _reloadCaptchaPostback(step2Uri, step2Html);
+            step2Uri = reloaded.step2Uri;
+            step2Html = reloaded.html;
+            doc2 = WebFormsHelper.parseHtml(step2Html);
           }
           continue;
         }

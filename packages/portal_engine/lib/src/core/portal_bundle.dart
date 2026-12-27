@@ -95,6 +95,7 @@ class PortalBundle {
     this.updatedAt = '',
     this.minSupportedAppVersion = '1.0.0',
     this.maintenanceMessage,
+    this.ocrEnabled = true,
     this.academicCalendar = const AcademicCalendarConfig(),
     this.messMenu = const [],
     this.messMenuLabel = '',
@@ -106,6 +107,8 @@ class PortalBundle {
   final String updatedAt;
   final String minSupportedAppVersion;
   final String? maintenanceMessage;
+  /// Remote kill-switch to disable offline CAPTCHA auto-OCR if font changes.
+  final bool ocrEnabled;
   final Map<String, String> headers;
   final PacingConfig pacing;
   final Map<String, String> endpoints;
@@ -138,6 +141,7 @@ class PortalBundle {
       updatedAt: j['updatedAt'] as String? ?? '',
       minSupportedAppVersion: j['minSupportedAppVersion'] as String? ?? '1.0.0',
       maintenanceMessage: j['maintenanceMessage'] as String?,
+      ocrEnabled: j['ocrEnabled'] as bool? ?? true,
       headers: (j['headers'] as Map<String, dynamic>? ?? const {})
           .map((k, v) => MapEntry(k, v.toString())),
       pacing: PacingConfig.fromJson(
@@ -157,9 +161,10 @@ class PortalBundle {
 
   /// Safe built-in fallback bundle for CU Mohali.
   factory PortalBundle.cuimsDefault() => const PortalBundle(
-        bundleVersion: 4,
+        bundleVersion: 5,
         portalId: 'cuims_mohali',
         baseUrl: 'https://students.cuchd.in',
+        ocrEnabled: true,
         headers: {
           'User-Agent':
               'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36',

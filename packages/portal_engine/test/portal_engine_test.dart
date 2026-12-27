@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
+import 'package:image/image.dart' as img;
 import 'package:portal_engine/portal_engine.dart';
+import 'package:portal_engine/src/ocr/cuims_captcha_templates.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -770,6 +772,62 @@ void main() {
       expect(captured['GET /img']?['sec-fetch-dest'], 'image');
       expect(captured['GET /img']?['sec-fetch-mode'], 'no-cors');
       expect(imgTrace?.cookieValueLengths, {'ASP.NET_SessionId': 17});
+    });
+
+    test('CuimsCaptchaOcr solves synthetic noisy-grid captchas & handles confusables/bad bytes safely', () {
+      Uint8List renderSynthetic(String text, {int spacing = 12}) {
+        final canvas = img.Image(width: 100, height: 30);
+        // Light cream background with colored noise grid lines (luma 160..240)
+        for (var y = 0; y < 30; y++) {
+          for (var x = 0; x < 100; x++) {
+            final isGrid = (x % 6 == 0) || (y % 6 == 0);
+            canvas.setPixelRgb(
+              x,
+              y,
+              isGrid ? 165 : 248,
+              isGrid ? 185 : 250,
+              isGrid ? 215 : 246,
+            );
+          }
+        }
+        var baseX = 3;
+        for (final ch in text.split('')) {
+          final idx = kCuimsCaptchaCharset.indexOf(ch);
+          final rows = kCuimsGlyphRows[idx];
+          for (var y = 0; y < kCuimsGlyphHeight; y++) {
+            final mask = rows[y];
+            for (var x = 0; x < kCuimsGlyphWidth; x++) {
+              if (((mask >> x) & 1) == 1) {
+                canvas.setPixelRgb(baseX + x, kCuimsRefTopY + y, 8, 8, 8);
+              }
+            }
+          }
+          baseX += spacing;
+        }
+        return Uint8List.fromList(img.encodeJpg(canvas, quality: 90));
+      }
+
+      final r1 = CuimsCaptchaOcr.solve(renderSynthetic('0O1l'));
+      expect(r1.text, '0O1l');
+      expect(r1.confidence, greaterThanOrEqualTo(0.85));
+
+      final r2 = CuimsCaptchaOcr.solve(renderSynthetic('I9Za'));
+      expect(r2.text, 'I9Za');
+      expect(r2.confidence, greaterThanOrEqualTo(0.85));
+
+      // Corrupt & empty inputs must not throw.
+      expect(CuimsCaptchaOcr.solve(Uint8List(0)).isEmpty, isTrue);
+      expect(CuimsCaptchaOcr.solve(Uint8List.fromList([1, 2, 3, 4])).isEmpty, isTrue);
+
+      // Bundle remote kill-switch defaults to true and parses false accurately.
+      expect(PortalBundle.cuimsDefault().ocrEnabled, isTrue);
+      final killed = PortalBundle.fromJson({
+        'bundleVersion': 5,
+        'portalId': 'cuims_mohali',
+        'baseUrl': 'https://students.cuchd.in',
+        'ocrEnabled': false,
+      });
+      expect(killed.ocrEnabled, isFalse);
     });
   });
 }
