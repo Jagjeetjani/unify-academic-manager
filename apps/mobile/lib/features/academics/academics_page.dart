@@ -52,20 +52,32 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
         ),
         body: TabBarView(
           children: [
-            _buildMarksTab(snap.marks, hideCgpa),
-            _buildResultsTab(snap, hideCgpa),
+            _buildMarksTab(snap.marks, hideCgpa, state.syncWarnings),
+            _buildResultsTab(snap, hideCgpa, state.syncWarnings),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildMarksTab(List<SubjectMarks> marks, bool blurred) {
+  Widget _buildMarksTab(
+    List<SubjectMarks> marks,
+    bool blurred,
+    List<String> warnings,
+  ) {
+    final marksWarn = warnings
+        .where((w) => w.toLowerCase().contains('marks'))
+        .firstOrNull;
     if (marks.isEmpty) {
-      return const EmptyHint(
+      return EmptyHint(
         icon: Icons.assessment_outlined,
-        title: 'No marks published',
-        subtitle: 'Internal MST/Quiz/Assignment marks will appear here.',
+        title: 'No marks loaded yet',
+        subtitle: marksWarn ?? 'Pull to refresh or tap below to fetch internal MST, quiz & assignment marks.',
+        action: OutlinedButton.icon(
+          onPressed: () => ref.read(appControllerProvider.notifier).refreshMarksAndResults(),
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Refresh'),
+        ),
       );
     }
     return ListView(
@@ -182,8 +194,27 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
     );
   }
 
-  Widget _buildResultsTab(AcademicSnapshot snap, bool blurred) {
+  Widget _buildResultsTab(
+    AcademicSnapshot snap,
+    bool blurred,
+    List<String> warnings,
+  ) {
     final results = snap.results;
+    final resWarn = warnings
+        .where((w) => w.toLowerCase().contains('result'))
+        .firstOrNull;
+    if (results.isEmpty && snap.courses.where((c) => c.credits > 0).isEmpty) {
+      return EmptyHint(
+        icon: Icons.school_outlined,
+        title: 'No results loaded yet',
+        subtitle: resWarn ?? 'Pull to refresh or tap below to sync semester grades & CGPA.',
+        action: OutlinedButton.icon(
+          onPressed: () => ref.read(appControllerProvider.notifier).refreshMarksAndResults(),
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Refresh'),
+        ),
+      );
+    }
     final simCourses = snap.courses.where((c) => c.credits > 0).toList();
     final simSubjects = simCourses
         .map((c) => SubjectGrade(
@@ -211,7 +242,9 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                   Text('Current CGPA', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
                   const SizedBox(height: 2),
                   Text(
-                    blurred ? '•.••' : snap.latestCgpa.toStringAsFixed(2),
+                    blurred
+                        ? '•.••'
+                        : (results.isEmpty ? '—' : snap.latestCgpa.toStringAsFixed(2)),
                     style: const TextStyle(
                       fontSize: 34,
                       fontWeight: FontWeight.w900,
@@ -227,7 +260,9 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                   Text('${results.length} Semester(s)', style: const TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
                   StatusPill(
-                    label: blurred ? 'Hidden' : 'Projected ${projCgpa.toStringAsFixed(2)}',
+                    label: blurred
+                        ? 'Hidden'
+                        : (simCourses.isEmpty ? '—' : 'Projected ${projCgpa.toStringAsFixed(2)}'),
                     color: CuPalette.safe,
                   ),
                 ],
@@ -235,6 +270,19 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
             ],
           ),
         ),
+        if (results.isEmpty) ...[
+          const SizedBox(height: 12),
+          EmptyHint(
+            icon: Icons.school_outlined,
+            title: 'No results loaded yet — pull to refresh',
+            subtitle: resWarn ?? 'Semester results will appear here once CUIMS responds.',
+            action: OutlinedButton.icon(
+              onPressed: () => ref.read(appControllerProvider.notifier).refreshMarksAndResults(),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Refresh'),
+            ),
+          ),
+        ],
 
         if (results.length >= 2 && !blurred) ...[
           const SectionHeader(title: 'SGPA / CGPA Trend'),
@@ -338,35 +386,37 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
           ),
         ],
 
-        const SectionHeader(title: 'Semester History'),
-        ...results.reversed.map((sem) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: SurfaceCard(
-                padding: const EdgeInsets.all(14),
-                child: ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(top: 6),
-                  title: Text('${sem.semester} • ${sem.session}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                    blurred
-                        ? 'SGPA •.••  |  CGPA •.••'
-                        : 'SGPA ${sem.sgpa.toStringAsFixed(2)}  |  CGPA ${sem.cgpa.toStringAsFixed(2)}  |  ${sem.totalCredits.toStringAsFixed(0)} cr',
+        if (results.isNotEmpty) ...[
+          const SectionHeader(title: 'Semester History'),
+          ...results.reversed.map((sem) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: SurfaceCard(
+                  padding: const EdgeInsets.all(14),
+                  child: ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: const EdgeInsets.only(top: 6),
+                    title: Text('${sem.semester} • ${sem.session}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      blurred
+                          ? 'SGPA •.••  |  CGPA •.••'
+                          : 'SGPA ${sem.sgpa.toStringAsFixed(2)}  |  CGPA ${sem.cgpa.toStringAsFixed(2)}  |  ${sem.totalCredits.toStringAsFixed(0)} cr',
+                    ),
+                    children: sem.subjects
+                        .map((sg) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(sg.subjectName),
+                              subtitle: Text('${sg.subjectCode} • ${sg.credits} credits'),
+                              trailing: StatusPill(
+                                label: blurred ? '•' : sg.grade,
+                                color: CuPalette.info,
+                              ),
+                            ))
+                        .toList(),
                   ),
-                  children: sem.subjects
-                      .map((sg) => ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(sg.subjectName),
-                            subtitle: Text('${sg.subjectCode} • ${sg.credits} credits'),
-                            trailing: StatusPill(
-                              label: blurred ? '•' : sg.grade,
-                              color: CuPalette.info,
-                            ),
-                          ))
-                      .toList(),
                 ),
-              ),
-            )),
+              )),
+        ],
       ],
     );
   }

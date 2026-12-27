@@ -447,7 +447,18 @@ class ProfileIdCardPage extends ConsumerWidget {
                                 const SizedBox(height: 3),
                                 Text(p.uid, style: const TextStyle(color: CuPalette.brandDark, fontSize: 14.5, fontWeight: FontWeight.w700)),
                                 const SizedBox(height: 4),
-                                Text('${p.section} • Sem ${p.semester}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                                Builder(builder: (_) {
+                                  final cleanSem = p.semester.trim();
+                                  final showSem = cleanSem.isNotEmpty && cleanSem != '0';
+                                  final parts = [
+                                    if (p.section.trim().isNotEmpty) p.section.trim(),
+                                    if (showSem) 'Sem $cleanSem',
+                                  ];
+                                  return Text(
+                                    parts.isEmpty ? '—' : parts.join(' • '),
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                  );
+                                }),
                                 if (p.validUpto.isNotEmpty)
                                   Text('Valid upto ${p.validUpto}', style: const TextStyle(color: Colors.white54, fontSize: 11)),
                               ],

@@ -37,10 +37,26 @@ class CuimsMohaliAdapter implements PortalAdapter {
   String _lastUid = '';
   String _attendanceEncryptedUid = '';
   String _attendanceSession = '';
+  String _inferredSemester = '';
   bool _homeVisited = false;
   String _cachedHomeHtml = '';
   String _lastPageUrl = '';
   final Map<String, String> _dynamicMenuHrefs = {};
+
+  static int _countMenuLinks(String html) =>
+      RegExp(r'''class\s*=\s*['"][^'"]*a-uims-nav[^'"]*['"]''', caseSensitive: false)
+          .allMatches(html)
+          .length;
+
+  Map<String, dynamic>? _traceWithMenuCount(
+    PortalHttpTrace? trace,
+    String html,
+  ) {
+    final json = trace?.toJson();
+    if (json == null) return null;
+    json['menuLinkCount'] = _countMenuLinks(html);
+    return json;
+  }
 
   String _endpointFor(String key, String fallback) =>
       _dynamicMenuHrefs[key] ?? bundle.endpoint(key, fallback);
@@ -341,14 +357,22 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
   }
 
-  /// Submits `bntNavigate` on `LandingPage.aspx` so the session lands on `/StudentHome.aspx`
-  /// before any module page is fetched.
+  /// Runs LandingPage's startup `ShowLandingPage` WebMethod and submits `bntNavigate`
+  /// so the session lands on `/StudentHome.aspx` matching Chrome's exact flow.
   Future<void> _completeLandingHandshake(Uri landingUri, String landingHtml) async {
     final doc = WebFormsHelper.parseHtml(landingHtml);
+    final isLanding = landingUri.path.toLowerCase().contains('landingpage.aspx');
+    if (isLanding) {
+      await _transport.postJson(
+        '/LandingPage.aspx/ShowLandingPage',
+        const {},
+        headers: {'Referer': landingUri.toString()},
+      );
+    }
     final navBtn = bundle.selector('landingNavigateButton', 'bntNavigate');
     final hasNavBtn = doc.querySelector('input[name="$navBtn"]') != null ||
         doc.querySelector('#$navBtn') != null;
-    if (landingUri.path.toLowerCase().contains('landingpage.aspx') && hasNavBtn) {
+    if (isLanding && hasNavBtn) {
       final navPayload = WebFormsHelper.extractHiddenFields(doc)
         ..[navBtn] = 'Go to Home Page';
       final navRes = await _transport.postForm(
@@ -366,7 +390,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
           statusCode: d.statusCode,
           finalUri: d.finalUri,
           html: d.body,
-          httpTrace: d.trace?.toJson(),
+          httpTrace: _traceWithMenuCount(d.trace, d.body),
         );
         if (!WebFormsHelper.isLoginPage(d.body, finalUri: d.finalUri) &&
             !WebFormsHelper.isErrorPage(d.body, finalUri: d.finalUri)) {
@@ -385,6 +409,13 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
     if (homeRes.isOk) {
       final d = homeRes.dataOrNull!;
+      await debugCapture?.saveHtml(
+        'step4_student_home.html',
+        statusCode: d.statusCode,
+        finalUri: d.finalUri,
+        html: d.body,
+        httpTrace: _traceWithMenuCount(d.trace, d.body),
+      );
       if (!WebFormsHelper.isLoginPage(d.body, finalUri: d.finalUri) &&
           !WebFormsHelper.isErrorPage(d.body, finalUri: d.finalUri)) {
         _homeVisited = true;
@@ -450,6 +481,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       _homeVisited = false;
       _cachedHomeHtml = '';
       _lastPageUrl = '';
+      _inferredSemester = '';
       _dynamicMenuHrefs.clear();
       _attendanceEncryptedUid = '';
       _attendanceSession = '';
@@ -687,6 +719,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     _homeVisited = false;
     _cachedHomeHtml = '';
     _lastPageUrl = '';
+    _inferredSemester = '';
     _dynamicMenuHrefs.clear();
     _attendanceEncryptedUid = '';
     _attendanceSession = '';
@@ -741,7 +774,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       _lastPageUrl = data.finalUri.toString();
     }
     if (captureFile != null) {
-      final traceJson = data.trace?.toJson();
+      final traceJson = _traceWithMenuCount(data.trace, data.body);
       if (retried && traceJson != null) {
         traceJson['retriedAfterError'] = true;
       }
@@ -875,6 +908,16 @@ class CuimsMohaliAdapter implements PortalAdapter {
         captureFile: 'attendance_getreport.json',
       );
       if (wmRes.isOk) {
+        // Capture semester from GetReport JSON if present (for StudentProfile fallback).
+        try {
+          final dec = jsonDecode(wmRes.dataOrNull!);
+          final d = dec is Map<String, dynamic> ? dec['d'] : dec;
+          final rows = d is String ? jsonDecode(d) : d;
+          if (rows is List && rows.isNotEmpty && rows.first is Map) {
+            final sem = (rows.first as Map)['Semester']?.toString().trim() ?? '';
+            if (sem.isNotEmpty && sem != '0') _inferredSemester = sem;
+          }
+        } catch (_) {}
         final parsed = await _parseWithCapture(
           'attendance_getreport.json',
           () => _parsers.parseAttendanceJson(wmRes.dataOrNull!),
@@ -1360,38 +1403,83 @@ class CuimsMohaliAdapter implements PortalAdapter {
       return previous ?? fallback;
     }
 
-    // Ensure StudentHome.aspx menu HTML has been loaded once (without calling
-    // DisplayAnnouncements / DisplayStudentMyMessages yet, which in Capture #2
-    // preceded the menu-content wipe on subsequent pages).
+    // Ensure StudentHome.aspx menu HTML has been loaded once, then fetch
+    // DisplaySubjectDetails as a fast fallback attendance table.
     onProgress?.call('Initializing CUIMS session (1/$total)...', 0, total);
     final homeInit = await _ensureHomeVisited();
     if (homeInit.failureOrNull?.code == PortalErrorCode.sessionExpired) {
       return PortalErr(homeInit.failureOrNull!);
     }
 
-    // Fetch proven-working SSR pages BEFORE experimental/query-param pages & WebMethods.
-    final profileRes = await guardSection('profile', 2, fetchProfile);
-    if (profileRes.isErr &&
-        profileRes.failureOrNull!.code == PortalErrorCode.sessionExpired) {
-      return PortalErr(profileRes.failureOrNull!);
-    }
-    final profile = profileRes.dataOrNull ?? previousSnapshot?.profile;
-    if (profile == null) {
-      return PortalErr(profileRes.failureOrNull!);
-    }
-    if (profileRes.isErr) {
-      warnings.add('Profile kept cached (${profileRes.failureOrNull!.message})');
+    List<SubjectAttendance> homeFallbackAttendance = const [];
+    final subjRes = await postWebMethod(
+      '/StudentHome.aspx/DisplaySubjectDetails',
+      const {},
+      captureFile: 'subject_details_webmethod.json',
+    );
+    if (subjRes.isOk) {
+      try {
+        final dec = jsonDecode(subjRes.dataOrNull!);
+        final rawD = dec is Map<String, dynamic> ? dec['d']?.toString() ?? '' : '';
+        if (rawD.isNotEmpty) {
+          final doc = WebFormsHelper.parseHtml(rawD);
+          final parsed = <SubjectAttendance>[];
+          for (final tr in doc.querySelectorAll('table tr').skip(1)) {
+            final cells = tr.querySelectorAll('td');
+            if (cells.length >= 3) {
+              final subj = WebFormsHelper.cleanText(cells[0].text);
+              final sem = WebFormsHelper.cleanText(cells[1].text);
+              final pct = double.tryParse(
+                    WebFormsHelper.cleanText(cells[2].text)
+                        .replaceAll(RegExp(r'[^\d.]'), ''),
+                  ) ??
+                  0;
+              if (subj.isNotEmpty) {
+                if (_inferredSemester.isEmpty && sem.isNotEmpty && sem != '0') {
+                  _inferredSemester = sem;
+                }
+                parsed.add(SubjectAttendance(
+                  subjectCode: subj.split(' ').first,
+                  subjectName: subj,
+                  delivered: 100,
+                  attended: pct.round(),
+                ));
+              }
+            }
+          }
+          homeFallbackAttendance = parsed;
+          await debugCapture?.updateMeta('subject_details_webmethod.json', {
+            'parsedCount': parsed.length,
+          });
+        }
+      } catch (_) {}
     }
 
-    final timetableRes = await guardSection('timetable', 3, fetchTimetable);
-    if (timetableRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
-      return PortalErr(timetableRes.failureOrNull!);
+    // Prioritize highest-value student tabs right after StudentHome.aspx:
+    // 1. attendance -> 2. results -> 3. marks -> 4. timetable -> 5. profile -> rest.
+    final attendanceRes = await guardSection('attendance', 2, fetchAttendance);
+    if (attendanceRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(attendanceRes.failureOrNull!);
     }
-    final timetable = keepOr(
-      'Timetable',
-      timetableRes,
-      previousSnapshot?.timetable,
-      const <TimetableSlot>[],
+    var attendance = keepOr(
+      'Attendance',
+      attendanceRes,
+      previousSnapshot?.attendance,
+      const <SubjectAttendance>[],
+    );
+    if (attendance.isEmpty && homeFallbackAttendance.isNotEmpty) {
+      attendance = homeFallbackAttendance;
+    }
+
+    final resultsRes = await guardSection('results', 3, fetchResults);
+    if (resultsRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(resultsRes.failureOrNull!);
+    }
+    final results = keepOr(
+      'Results',
+      resultsRes,
+      previousSnapshot?.results,
+      const <SemesterResult>[],
     );
 
     final marksRes = await guardSection('marks', 4, fetchMarks);
@@ -1405,27 +1493,48 @@ class CuimsMohaliAdapter implements PortalAdapter {
       const <SubjectMarks>[],
     );
 
-    final resultsRes = await guardSection('results', 5, fetchResults);
-    if (resultsRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
-      return PortalErr(resultsRes.failureOrNull!);
+    final timetableRes = await guardSection('timetable', 5, fetchTimetable);
+    if (timetableRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(timetableRes.failureOrNull!);
     }
-    final results = keepOr(
-      'Results',
-      resultsRes,
-      previousSnapshot?.results,
-      const <SemesterResult>[],
+    final timetable = keepOr(
+      'Timetable',
+      timetableRes,
+      previousSnapshot?.timetable,
+      const <TimetableSlot>[],
     );
 
-    final attendanceRes = await guardSection('attendance', 6, fetchAttendance);
-    if (attendanceRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
-      return PortalErr(attendanceRes.failureOrNull!);
+    final profileRes = await guardSection('profile', 6, fetchProfile);
+    if (profileRes.isErr &&
+        profileRes.failureOrNull!.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(profileRes.failureOrNull!);
     }
-    final attendance = keepOr(
-      'Attendance',
-      attendanceRes,
-      previousSnapshot?.attendance,
-      const <SubjectAttendance>[],
-    );
+    var profile = profileRes.dataOrNull ?? previousSnapshot?.profile;
+    if (profile == null) {
+      // Allow completing sync cleanly when cached profile is absent but UID is known.
+      if (results.isEmpty && attendance.isEmpty && timetable.isEmpty) {
+        return PortalErr(profileRes.failureOrNull!);
+      }
+      profile = StudentProfile(uid: _lastUid, name: _lastUid);
+      warnings.add('Profile unavailable (${profileRes.failureOrNull?.message ?? "error"})');
+    } else if (profileRes.isErr) {
+      warnings.add('Profile kept cached (${profileRes.failureOrNull!.message})');
+    }
+
+    // Never leave profile.semester blank/"0" when GetReport or Results know the semester.
+    final semNum = int.tryParse(profile.semester.replaceAll(RegExp(r'[^\d]'), '')) ?? 0;
+    if (semNum <= 0) {
+      if (_inferredSemester.isNotEmpty) {
+        profile = profile.copyWith(semester: _inferredSemester);
+      } else if (results.isNotEmpty) {
+        final maxSem = results
+            .map((r) => int.tryParse(r.semester.replaceAll(RegExp(r'[^\d]'), '')) ?? 0)
+            .fold<int>(0, (a, b) => a > b ? a : b);
+        if (maxSem > 0) {
+          profile = profile.copyWith(semester: '${maxSem + 1}');
+        }
+      }
+    }
 
     final dateSheetRes = await guardSection('date sheet', 7, fetchDateSheet);
     if (dateSheetRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {

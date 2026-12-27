@@ -47,6 +47,8 @@ class PortalHttpTrace {
     required this.receivedSetCookies,
     required this.sentRefererPath,
     required this.sentHeaderNames,
+    this.responseHeaders = const {},
+    this.menuLinkCount,
   });
 
   final String requestedPath;
@@ -57,6 +59,9 @@ class PortalHttpTrace {
   final List<PortalSetCookieMeta> receivedSetCookies;
   final String sentRefererPath;
   final List<String> sentHeaderNames;
+  /// Safe non-sensitive response headers only (never `set-cookie` values).
+  final Map<String, String> responseHeaders;
+  final int? menuLinkCount;
 
   Map<String, dynamic> toJson() => {
         'requestedPath': requestedPath,
@@ -67,6 +72,8 @@ class PortalHttpTrace {
             receivedSetCookies.map((c) => c.toJson()).toList(),
         if (sentRefererPath.isNotEmpty) 'sentReferer': sentRefererPath,
         'sentHeaders': sentHeaderNames,
+        if (responseHeaders.isNotEmpty) 'responseHeaders': responseHeaders,
+        if (menuLinkCount != null) 'menuLinkCount': menuLinkCount,
       };
 }
 
@@ -443,6 +450,35 @@ class PortalTransport {
     return base.resolveUri(parsed);
   }
 
+  static const Set<String> _safeResponseHeaderNames = {
+    'server',
+    'x-powered-by',
+    'x-aspnet-version',
+    'cache-control',
+    'connection',
+    'via',
+    'cf-ray',
+    'alt-svc',
+    'content-encoding',
+    'x-frame-options',
+    'arraffinity',
+    'date',
+  };
+
+  /// Copies only non-sensitive response header names/values (never `set-cookie`).
+  static Map<String, String> pickSafeResponseHeaders(
+    Map<String, List<String>> raw,
+  ) {
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final low = entry.key.toLowerCase();
+      if (_safeResponseHeaderNames.contains(low) && entry.value.isNotEmpty) {
+        out[low] = entry.value.join(', ');
+      }
+    }
+    return out;
+  }
+
   /// Formats a URI down to path + safe query keys (masking personal/long query values
   /// while preserving static route-mode `?type=` keys).
   static String scrubUriForTrace(Uri uri) {
@@ -597,6 +633,7 @@ class PortalTransport {
               receivedSetCookies: setCookies,
               sentRefererPath: sentReferer,
               sentHeaderNames: sentHeaderNames,
+              responseHeaders: pickSafeResponseHeaders(res.headers.map),
             ),
           ));
         }
@@ -621,6 +658,7 @@ class PortalTransport {
           receivedSetCookies: setCookies,
           sentRefererPath: sentReferer,
           sentHeaderNames: sentHeaderNames,
+          responseHeaders: pickSafeResponseHeaders(res.headers.map),
         ),
       ));
     }
@@ -747,6 +785,7 @@ class PortalTransport {
             receivedSetCookies: setCookies,
             sentRefererPath: sentReferer,
             sentHeaderNames: sentHeaderNames,
+            responseHeaders: pickSafeResponseHeaders(res.headers.map),
           ),
         );
       });
@@ -812,6 +851,7 @@ class PortalTransport {
               'Content-Type',
               ...mergedHeaders.keys,
             ])..sort(),
+            responseHeaders: pickSafeResponseHeaders(res.headers.map),
           ),
         );
       });
@@ -861,6 +901,7 @@ class PortalTransport {
             imgHeaders['Referer'] ?? imgHeaders['referer'],
           ),
           sentHeaderNames: imgHeaders.keys.toList()..sort(),
+          responseHeaders: pickSafeResponseHeaders(res.headers.map),
         ));
         final bytes = res.data;
         if (bytes == null || bytes.isEmpty) {

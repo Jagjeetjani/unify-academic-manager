@@ -49,6 +49,37 @@ class StudentProfile {
   final String photoBase64;
   final String validUpto;
 
+  StudentProfile copyWith({
+    String? semester,
+    String? section,
+    String? program,
+    String? branch,
+    String? batch,
+  }) =>
+      StudentProfile(
+        uid: uid,
+        name: name,
+        rollNo: rollNo,
+        registrationNo: registrationNo,
+        program: program ?? this.program,
+        branch: branch ?? this.branch,
+        section: section ?? this.section,
+        semester: semester ?? this.semester,
+        batch: batch ?? this.batch,
+        email: email,
+        phone: phone,
+        dateOfBirth: dateOfBirth,
+        bloodGroup: bloodGroup,
+        address: address,
+        mentorName: mentorName,
+        mentorEmail: mentorEmail,
+        mentorPhone: mentorPhone,
+        mentorCabin: mentorCabin,
+        photoUrl: photoUrl,
+        photoBase64: photoBase64,
+        validUpto: validUpto,
+      );
+
   Map<String, dynamic> toJson() => {
         'uid': uid,
         'name': name,

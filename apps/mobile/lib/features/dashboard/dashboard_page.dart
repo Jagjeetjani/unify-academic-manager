@@ -126,7 +126,7 @@ class DashboardPage extends ConsumerWidget {
                           runSpacing: 6,
                           children: [
                             StatusPill(
-                              label: 'CGPA ${state.preferences.hideCgpa ? "•••" : snap.latestCgpa.toStringAsFixed(2)}',
+                              label: 'CGPA ${state.preferences.hideCgpa ? "•••" : (snap.results.isEmpty ? "—" : snap.latestCgpa.toStringAsFixed(2))}',
                               color: CuPalette.info,
                             ),
                             StatusPill(
