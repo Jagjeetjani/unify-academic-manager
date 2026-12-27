@@ -19,6 +19,16 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   int _extraSkip = 0;
 
   @override
+  void initState() {
+    super.initState();
+    Future.microtask(
+      () => ref
+          .read(appControllerProvider.notifier)
+          .loadSubjectLectures(widget.subjectCode),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
     final snap = state.snapshot;

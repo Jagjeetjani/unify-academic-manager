@@ -573,6 +573,84 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(alerts: await _db?.listAlerts() ?? const []);
   }
 
+  /// Lazily loads date-wise lecture history for a single subject via `GetFullReport`
+  /// and caches it inside the encrypted snapshot.
+  Future<void> loadSubjectLectures(String subjectCode) async {
+    final current = state.snapshot;
+    if (current == null) return;
+    final subject = current.attendance
+        .where((a) => a.subjectCode == subjectCode)
+        .firstOrNull;
+    if (subject == null) return;
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    final adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
+    try {
+      final res = await adapter.fetchSubjectLectures(subject);
+      if (res.isErr) {
+        if (kDebugMode) {
+          debugPrint('[AppController] loadSubjectLectures skipped: ${res.failureOrNull?.message}');
+        }
+        return;
+      }
+      final fetched = res.dataOrNull!;
+      final merged = [
+        ...current.lectures.where((l) => l.subjectCode != subjectCode),
+        ...fetched,
+      ];
+      final updated = current.copyWith(lectures: merged);
+      await _db?.saveSnapshot(updated);
+      state = state.copyWith(snapshot: updated);
+    } catch (e) {
+      if (kDebugMode) debugPrint('[AppController] loadSubjectLectures error: $e');
+    }
+  }
+
+  /// Lazily loads Duty Leave history (~13s CUIMS SSR) only when requested inside LeavesPage.
+  Future<void> refreshDutyLeaves() async {
+    final current = state.snapshot;
+    if (current == null) return;
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    final adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
+    if (adapter is! CuimsMohaliAdapter) return;
+    state = state.copyWith(
+      isSyncing: true,
+      syncStage: 'Loading duty leave history...',
+      syncProgress: 0.5,
+      clearError: true,
+    );
+    try {
+      final res = await adapter.fetchDutyLeaves();
+      if (res.isErr) {
+        state = state.copyWith(
+          isSyncing: false,
+          syncStage: '',
+          errorMessage: res.failureOrNull?.message,
+        );
+        return;
+      }
+      final merged = [
+        ...current.leaves.where((l) => l.type != 'Duty Leave'),
+        ...res.dataOrNull!,
+      ];
+      final updated = current.copyWith(leaves: merged);
+      await _db?.saveSnapshot(updated);
+      state = state.copyWith(
+        isSyncing: false,
+        syncStage: '',
+        syncProgress: 1.0,
+        snapshot: updated,
+      );
+    } catch (e) {
+      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
+    }
+  }
+
   void markNoticeRead(String noticeId) {
     _db?.markNoticeRead(noticeId);
     state = state.copyWith(readNoticeIds: _db?.readNoticeIds() ?? const {});

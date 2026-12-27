@@ -430,6 +430,16 @@ class DemoPortalAdapter implements PortalAdapter {
       PortalOk(_buildLectures());
 
   @override
+  Future<PortalResult<List<LectureEntry>>> fetchSubjectLectures(
+    SubjectAttendance subject,
+  ) async =>
+      PortalOk(
+        _buildLectures()
+            .where((l) => l.subjectCode == subject.subjectCode)
+            .toList(),
+      );
+
+  @override
   Future<PortalResult<List<TimetableSlot>>> fetchTimetable() async =>
       PortalOk(_timetable);
 

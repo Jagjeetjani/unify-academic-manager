@@ -28,6 +28,16 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
     return dir;
   }
 
+  Future<Directory?> ensureSubDir(String subDirName) async {
+    final root = await _ensureDir();
+    if (root == null) return null;
+    final sub = Directory(p.join(root.path, p.basename(subDirName)));
+    if (!await sub.exists()) {
+      await sub.create(recursive: true);
+    }
+    return sub;
+  }
+
   /// Clears previous session captures before starting a fresh live login.
   Future<void> resetSession() async {
     if (!kDebugMode) return;
@@ -84,10 +94,13 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
     try {
       final dir = await _ensureDir();
       if (dir == null) return;
-      final safeName = p.basename(fileName);
+      final ext = WebFormsHelper.detectImageExtension(bytes);
+      final base = p.basenameWithoutExtension(p.basename(fileName));
+      final safeName = ext == 'bin' ? p.basename(fileName) : '$base.$ext';
       await File(p.join(dir.path, safeName)).writeAsBytes(bytes, flush: true);
       _entries[safeName] = {
         'type': 'captcha',
+        'format': ext,
         'finalUrl': finalUri.toString(),
         'byteLength': bytes.length,
         if (succeeded != null) 'captchaSucceeded': succeeded,
@@ -98,13 +111,52 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
     }
   }
 
+  /// Writes a raw CAPTCHA sample image inside `cuims_debug_capture/captcha_samples/`.
+  Future<String?> saveCaptchaSample(
+    int index,
+    Uint8List bytes,
+  ) async {
+    if (!kDebugMode) return null;
+    try {
+      final sub = await ensureSubDir('captcha_samples');
+      if (sub == null) return null;
+      final ext = WebFormsHelper.detectImageExtension(bytes);
+      final name =
+          'captcha_sample_${index.toString().padLeft(2, '0')}.${ext == 'bin' ? 'jpg' : ext}';
+      await File(p.join(sub.path, name)).writeAsBytes(bytes, flush: true);
+      return name;
+    } catch (e) {
+      debugPrint('[DebugCapture] saveCaptchaSample($index) failed: $e');
+      return null;
+    }
+  }
+
+  Future<void> writeCaptchaSamplesSummary(Map<String, dynamic> summary) async {
+    if (!kDebugMode) return;
+    try {
+      final sub = await ensureSubDir('captcha_samples');
+      if (sub == null) return;
+      final jsonText = const JsonEncoder.withIndent('  ').convert(summary);
+      await File(p.join(sub.path, 'captcha_samples_summary.json'))
+          .writeAsString(jsonText, flush: true);
+    } catch (e) {
+      debugPrint('[DebugCapture] writeCaptchaSamplesSummary failed: $e');
+    }
+  }
+
   @override
   Future<void> updateMeta(String key, Map<String, dynamic> patch) async {
     if (!kDebugMode) return;
-    final existing = Map<String, dynamic>.from(_entries[key] ?? const {});
+    final targetKey = _entries.containsKey(key)
+        ? key
+        : _entries.keys.firstWhere(
+            (k) => p.basenameWithoutExtension(k) == p.basenameWithoutExtension(key),
+            orElse: () => key,
+          );
+    final existing = Map<String, dynamic>.from(_entries[targetKey] ?? const {});
     existing.addAll(patch);
     existing['updatedAtUtc'] = DateTime.now().toUtc().toIso8601String();
-    _entries[key] = existing;
+    _entries[targetKey] = existing;
   }
 
   @override

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:portal_engine/portal_engine.dart';
@@ -45,9 +46,9 @@ void main() {
   group('CuimsParsers', () {
     final parsers = CuimsParsers(PortalBundle.cuimsDefault());
 
-    test('parses 8-column CUIMS attendance table', () {
+    test('parses CUIMS attendance table', () {
       const html = '''
-        <table id="ContentPlaceHolder1_grdMain">
+        <table id="SortTable">
           <tr><th>Code</th><th>Subject</th><th>Type</th><th>Faculty</th><th>Del</th><th>Att</th><th>DL</th><th>ML</th><th>%</th></tr>
           <tr><td>23CSH-312</td><td>Operating Systems</td><td>Lecture</td><td>Dr. Verma</td><td>30</td><td>21</td><td>2</td><td>1</td><td>80%</td></tr>
           <tr><td>23CSH-316</td><td>Computer Networks</td><td>Practical</td><td>Dr. Singh</td><td>20</td><td>14</td><td>0</td><td>0</td><td>70%</td></tr>
@@ -64,8 +65,8 @@ void main() {
 
     test('parses student profile and mentor contact', () {
       const html = '''
-        <span id="ctl00_ContentPlaceHolder1_lblName">Priya Verma</span>
-        <span id="ctl00_ContentPlaceHolder1_lblSection">23BCS-702</span>
+        <span id="ContentPlaceHolder1_lblName">Priya Verma</span>
+        <span id="ContentPlaceHolder1_lblCurrentSection">23BCS-702</span>
         <span id="ctl00_ContentPlaceHolder1_lblFacultyAdvname">Dr. Harpreet Kaur</span>
         <div id="ContentPlaceHolder1_divStudentMentorDetails">
           Contact: harpreet.cse@cumail.in | 9815022341
@@ -352,6 +353,20 @@ void main() {
       expect(snap.results, hasLength(5));
       expect(snap.feeSummary?.receipts, isNotEmpty);
       expect(snap.notices, isNotEmpty);
+    });
+  });
+
+  group('Bundle Sync Guard', () {
+    test('config/cuims_bundle.json matches apps/mobile/assets/cuims_bundle.json', () {
+      final rootConfig = File('../../config/cuims_bundle.json');
+      final appAsset = File('../../apps/mobile/assets/cuims_bundle.json');
+      if (!rootConfig.existsSync() || !appAsset.existsSync()) return;
+      final a = rootConfig.readAsBytesSync();
+      final b = appAsset.readAsBytesSync();
+      expect(a, equals(b));
+      final parsed = PortalBundle.fromJsonString(utf8.decode(a));
+      expect(parsed.bundleVersion, PortalBundle.cuimsDefault().bundleVersion);
+      expect(parsed.endpoints, equals(PortalBundle.cuimsDefault().endpoints));
     });
   });
 }

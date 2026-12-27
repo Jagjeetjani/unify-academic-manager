@@ -110,6 +110,7 @@ class SubjectAttendance {
     this.type = 'L',
     this.credits = 0,
     this.lastMarkedDate = '',
+    this.encryptCode = '',
   });
 
   final String subjectCode;
@@ -122,6 +123,8 @@ class SubjectAttendance {
   final String type; // L, P, T
   final double credits;
   final String lastMarkedDate;
+  /// CUIMS encrypted course identifier required for `GetFullReport`.
+  final String encryptCode;
 
   int get effectiveAttended => attended + dutyLeave + medicalLeave;
 
@@ -144,6 +147,7 @@ class SubjectAttendance {
         'type': type,
         'credits': credits,
         'lastMarkedDate': lastMarkedDate,
+        'encryptCode': encryptCode,
       };
 
   factory SubjectAttendance.fromJson(Map<String, dynamic> j) =>
@@ -158,6 +162,7 @@ class SubjectAttendance {
         type: j['type'] as String? ?? 'L',
         credits: (j['credits'] as num?)?.toDouble() ?? 0,
         lastMarkedDate: j['lastMarkedDate'] as String? ?? '',
+        encryptCode: j['encryptCode'] as String? ?? '',
       );
 }
 

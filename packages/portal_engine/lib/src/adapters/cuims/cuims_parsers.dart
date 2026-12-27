@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:html/dom.dart';
 import '../../core/portal_bundle.dart';
 import '../../models/academic_models.dart';
@@ -112,6 +113,188 @@ class CuimsParsers {
       photoUrl: photoUrl,
       photoBase64: photoBase64,
     );
+  }
+
+  /// Parses JSON array returned inside `{"d": "<JSON_ARRAY_STRING>"}` by
+  /// `POST /frmStudentCourseWiseAttendanceSummary.aspx/GetReport`.
+  List<SubjectAttendance> parseAttendanceJson(String webMethodResponseBody) {
+    final decoded = jsonDecode(webMethodResponseBody);
+    final d = decoded is Map<String, dynamic> ? decoded['d'] : decoded;
+    final dynamic inner = d is String ? jsonDecode(d) : d;
+    if (inner is! List<dynamic>) return const [];
+
+    final result = <SubjectAttendance>[];
+    for (final raw in inner) {
+      if (raw is! Map<String, dynamic>) continue;
+      final code = (raw['Code'] ?? '').toString().trim();
+      final title = (raw['Title'] ?? '').toString().trim();
+      if (code.isEmpty && title.isEmpty) continue;
+
+      final delivered = _parseIntAny(raw['EligibilityDelivered'] ?? raw['Total_Delv']);
+      final attended = _parseIntAny(raw['Total_Attd']);
+      final dl = _parseIntAny(raw['DutyLeave']) +
+          _parseIntAny(raw['DutyLeave_N_P']) +
+          _parseIntAny(raw['DutyLeave_ADL']) +
+          _parseIntAny(raw['DutyLeave_Others']);
+      final ml = _parseIntAny(raw['MedicalLeave']);
+      final pracDelv = _parseIntAny(raw['Prac_Delv']);
+      final trlDelv = _parseIntAny(raw['Trl_Delv']);
+      final lecDelv = _parseIntAny(raw['Lec_Delv']);
+      final type = (pracDelv > 0 && lecDelv == 0)
+          ? 'P'
+          : (trlDelv > 0 && lecDelv == 0 && pracDelv == 0 ? 'T' : 'L');
+
+      result.add(SubjectAttendance(
+        subjectCode: code,
+        subjectName: title.isEmpty ? code : title,
+        delivered: delivered > 0 ? delivered : _parseIntAny(raw['Total_Delv']),
+        attended: attended,
+        dutyLeave: dl,
+        medicalLeave: ml,
+        teacherName: (raw['name'] ?? '').toString().trim(),
+        type: type,
+        encryptCode: (raw['EncryptCode'] ?? '').toString().trim(),
+      ));
+    }
+    return result;
+  }
+
+  /// Parses JSON returned by `POST /frmStudentCourseWiseAttendanceSummary.aspx/GetFullReport`,
+  /// unwrapping the C# `Task<string>` envelope (`d.Result`).
+  List<LectureEntry> parseFullAttendanceReportJson(
+    String webMethodResponseBody, {
+    required String subjectCode,
+  }) {
+    final decoded = jsonDecode(webMethodResponseBody);
+    final d = decoded is Map<String, dynamic> ? decoded['d'] : decoded;
+    final dynamic payload =
+        d is Map<String, dynamic> && d.containsKey('Result') ? d['Result'] : d;
+    if (payload == null) return const [];
+    final dynamic inner = payload is String ? jsonDecode(payload) : payload;
+    if (inner is! List<dynamic>) return const [];
+
+    final entries = <LectureEntry>[];
+    for (final raw in inner) {
+      if (raw is! Map<String, dynamic>) continue;
+      final attCode = (raw['AttendanceCode'] ?? '').toString().trim().toUpperCase();
+      final attType = (raw['AttendanceType'] ?? 'L').toString().trim().toUpperCase();
+      final status = switch (attCode) {
+        'A' => LectureStatus.absent,
+        'DL' || 'IDL' || 'ADL' || 'VDL' => LectureStatus.dutyLeave,
+        'ML' => LectureStatus.medicalLeave,
+        'H' => LectureStatus.holiday,
+        _ => LectureStatus.present,
+      };
+      final type = attType == 'P' ? 'P' : (attType == 'L' ? 'L' : 'T');
+      entries.add(LectureEntry(
+        subjectCode: subjectCode,
+        date: (raw['AttDate'] ?? '').toString().trim(),
+        timeSlot: (raw['Timing'] ?? '').toString().trim(),
+        status: status,
+        topic: (raw['feedbacktext'] ?? '').toString().trim(),
+        room: (raw['Section'] ?? '').toString().trim(),
+        type: type,
+      ));
+    }
+    return entries;
+  }
+
+  /// Parses `POST /StudentHome.aspx/DisplayAnnouncements` JSON response,
+  /// stripping the `--IsNewAnnouncement--<flag>--IsNewAnnouncement--` wrapper.
+  List<NoticeItem> parseAnnouncementsWebMethod(String webMethodResponseBody) {
+    final decoded = jsonDecode(webMethodResponseBody);
+    final d = decoded is Map<String, dynamic> ? (decoded['d'] ?? '').toString() : '';
+    if (d.isEmpty) return const [];
+    final parts = d.split('--IsNewAnnouncement--');
+    final html = parts.length >= 3 ? parts[2] : d;
+    final doc = WebFormsHelper.parseHtml(html);
+
+    final list = <NoticeItem>[];
+    final cards = doc.querySelectorAll(
+      '#div_Announcements .announcement-item, #div_Announcements .panel, #div_Announcements li, #div_Announcements > div > div',
+    );
+    final seen = <String>{};
+    for (var i = 0; i < cards.length; i++) {
+      final el = cards[i];
+      if (el.querySelectorAll('form, select').isNotEmpty) continue;
+      final idStr = (el.attributes['id'] ?? '').toLowerCase();
+      if (idStr.contains('survey') || idStr.contains('feedback') || idStr.contains('referral')) {
+        continue;
+      }
+      final heading = el.querySelector('h4, h5, h6, strong, .title, .announcement-title');
+      final title = WebFormsHelper.cleanText(heading?.text ?? '');
+      final fullText = WebFormsHelper.cleanText(el.text);
+      if (title.isEmpty && fullText.length < 10) continue;
+      final resolvedTitle = title.isNotEmpty
+          ? title
+          : (fullText.length > 90 ? '${fullText.substring(0, 90)}...' : fullText);
+      if (!seen.add(resolvedTitle)) continue;
+
+      final dateMatch = RegExp(r'\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{2}[/-]\d{2}[/-]\d{4}\b')
+          .firstMatch(fullText);
+      list.add(NoticeItem(
+        id: 'ann_${list.length}',
+        title: resolvedTitle,
+        body: fullText,
+        date: dateMatch?.group(0) ?? '',
+        category: 'Announcement',
+      ));
+    }
+
+    // Fallback: extract text paragraphs/rows inside #div_Announcements if card classes vary.
+    if (list.isEmpty) {
+      final container = doc.querySelector('#div_Announcements') ?? doc.body;
+      final rows = container?.querySelectorAll('p, tr, .media') ?? const [];
+      for (final row in rows) {
+        final text = WebFormsHelper.cleanText(row.text);
+        if (text.length < 12 || !seen.add(text)) continue;
+        final lower = text.toLowerCase();
+        if (lower.contains('no announcement') || lower.contains('no record')) continue;
+        list.add(NoticeItem(
+          id: 'ann_${list.length}',
+          title: text.length > 80 ? '${text.substring(0, 80)}...' : text,
+          body: text,
+          date: '',
+          category: 'Announcement',
+        ));
+      }
+    }
+    return list;
+  }
+
+  /// Parses `POST /StudentHome.aspx/DisplayStudentMyMessages` JSON response,
+  /// stripping the `----StudentMyMessages----` delimiters.
+  List<NoticeItem> parseMyMessagesWebMethod(String webMethodResponseBody) {
+    final decoded = jsonDecode(webMethodResponseBody);
+    final d = decoded is Map<String, dynamic> ? (decoded['d'] ?? '').toString() : '';
+    if (d.isEmpty) return const [];
+    final parts = d.split('----StudentMyMessages----');
+    final html = parts.length >= 2 ? parts[1] : d;
+    final doc = WebFormsHelper.parseHtml(html);
+
+    final list = <NoticeItem>[];
+    final items = doc.querySelectorAll('#divStudentMyMessages li, #divStudentMyMessages tr, #divStudentMyMessages .media, #divStudentMyMessages p');
+    final seen = <String>{};
+    for (final el in items) {
+      final text = WebFormsHelper.cleanText(el.text);
+      if (text.length < 10 || !seen.add(text)) continue;
+      final lower = text.toLowerCase();
+      if (lower.contains('no message') || lower.contains('no record')) continue;
+      list.add(NoticeItem(
+        id: 'msg_${list.length}',
+        title: text.length > 80 ? '${text.substring(0, 80)}...' : text,
+        body: text,
+        date: '',
+        category: 'Important',
+      ));
+    }
+    return list;
+  }
+
+  int _parseIntAny(Object? v) {
+    if (v is num) return v.round();
+    if (v == null) return 0;
+    return _parseInt(v.toString());
   }
 
   List<SubjectAttendance> parseAttendance(String rawHtml) {
@@ -434,6 +617,18 @@ class CuimsParsers {
     }
     return list;
   }
+
+  List<SubjectMarks> parseMarksFromDelta(String deltaResponse) {
+    final buf = StringBuffer();
+    for (final part in WebFormsHelper.parseUpdatePanelDelta(deltaResponse)) {
+      if (part.type == 'updatePanel') buf.writeln(part.content);
+    }
+    final html = buf.isEmpty ? deltaResponse : buf.toString();
+    return parseMarks(html);
+  }
+
+  List<LeaveRecord> parseHostelLeaves(String rawHtml) =>
+      parseLeaves(rawHtml, leaveType: 'Hostel Leave');
 
   List<LeaveRecord> parseLeaves(String rawHtml, {required String leaveType}) {
     final doc = WebFormsHelper.parseHtml(rawHtml);

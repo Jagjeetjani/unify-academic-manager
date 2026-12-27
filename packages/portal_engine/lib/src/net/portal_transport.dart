@@ -431,6 +431,46 @@ class PortalTransport {
     });
   }
 
+  Future<PortalResult<PortalHttpResponse>> postJson(
+    String pathOrUrl,
+    Map<String, dynamic> body, {
+    Map<String, String>? headers,
+    bool emptyBody = false,
+  }) {
+    return queue.run(() async {
+      final uri = _resolve(pathOrUrl);
+      if (!_isAllowedUri(uri)) {
+        return const PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.insecureConnection,
+            message: 'HTTPS required.',
+          ),
+        );
+      }
+      return _executeWithRetry(() async {
+        await _pacer.pace();
+        final res = await _dio.post<String>(
+          uri.toString(),
+          data: emptyBody ? '' : jsonEncode(body),
+          options: Options(
+            contentType: 'application/json; charset=UTF-8',
+            headers: {
+              'X-Requested-With': 'XMLHttpRequest',
+              ...?headers,
+            },
+            responseType: ResponseType.plain,
+          ),
+        );
+        return PortalHttpResponse(
+          statusCode: res.statusCode ?? 0,
+          body: res.data ?? '',
+          finalUri: res.realUri,
+          headers: res.headers.map,
+        );
+      });
+    });
+  }
+
   Future<PortalResult<Uint8List>> getBytes(
     String pathOrUrl, {
     Map<String, String>? headers,

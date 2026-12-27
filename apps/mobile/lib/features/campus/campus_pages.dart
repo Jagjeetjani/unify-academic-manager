@@ -697,7 +697,18 @@ class LeavesPage extends ConsumerWidget {
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Leaves Tracker')),
+      appBar: AppBar(
+        title: const Text('Leaves Tracker'),
+        actions: [
+          TextButton.icon(
+            onPressed: state.isSyncing
+                ? null
+                : () => ref.read(appControllerProvider.notifier).refreshDutyLeaves(),
+            icon: const Icon(Icons.sync_rounded, size: 16),
+            label: const Text('Duty Leave'),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -717,12 +728,8 @@ class LeavesPage extends ConsumerWidget {
                       child: const Text('Duty Leave'),
                     ),
                     FilledButton.tonal(
-                      onPressed: () => _openExternal(context, '${bundle.baseUrl}${bundle.endpoint("medicalLeave", "/frmStudentMedicalLeaveApply.aspx")}'),
-                      child: const Text('Medical Leave'),
-                    ),
-                    FilledButton.tonal(
-                      onPressed: () => _openExternal(context, '${bundle.baseUrl}${bundle.endpoint("generalLeave", "/frmStudentGeneralLeaveApply.aspx")}'),
-                      child: const Text('General Leave'),
+                      onPressed: () => _openExternal(context, '${bundle.baseUrl}${bundle.endpoint("hostelLeave", "/frmStudentHostelLeave.aspx")}'),
+                      child: const Text('Hostel Leave'),
                     ),
                   ],
                 ),

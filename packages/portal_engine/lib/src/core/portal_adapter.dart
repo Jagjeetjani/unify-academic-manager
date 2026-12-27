@@ -77,6 +77,9 @@ abstract interface class PortalAdapter {
   Future<PortalResult<StudentProfile>> fetchProfile();
   Future<PortalResult<List<SubjectAttendance>>> fetchAttendance();
   Future<PortalResult<List<LectureEntry>>> fetchFullAttendanceReport();
+  Future<PortalResult<List<LectureEntry>>> fetchSubjectLectures(
+    SubjectAttendance subject,
+  );
   Future<PortalResult<List<TimetableSlot>>> fetchTimetable();
   Future<PortalResult<List<SubjectMarks>>> fetchMarks();
   Future<PortalResult<List<SemesterResult>>> fetchResults();

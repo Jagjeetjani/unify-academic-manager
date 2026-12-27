@@ -36,6 +36,86 @@ class WebFormsHelper {
         lower.contains('btnlogin');
   }
 
+  /// Checks whether a response landed on CUIMS `/error.html` or rendered its
+  /// generic error page markup.
+  static bool isErrorPage(String rawHtml, {Uri? finalUri}) {
+    final path = finalUri?.path.toLowerCase() ?? '';
+    if (path.endsWith('/error.html') || path == 'error.html') {
+      return true;
+    }
+    final lower = rawHtml.toLowerCase();
+    return lower.contains('<title>uims error</title>') ||
+        lower.contains('whoops, something broke!');
+  }
+
+  /// Parses ASP.NET MicrosoftAjax UpdatePanel delta responses of the form
+  /// `<length>|<type>|<id>|<content>|`.
+  static List<({String type, String id, String content})> parseUpdatePanelDelta(
+    String raw,
+  ) {
+    final parts = <({String type, String id, String content})>[];
+    var idx = 0;
+    while (idx < raw.length) {
+      final lenEnd = raw.indexOf('|', idx);
+      if (lenEnd <= idx) break;
+      final len = int.tryParse(raw.substring(idx, lenEnd).trim());
+      if (len == null || len < 0) break;
+
+      final typeEnd = raw.indexOf('|', lenEnd + 1);
+      if (typeEnd < 0) break;
+      final type = raw.substring(lenEnd + 1, typeEnd);
+
+      final idEnd = raw.indexOf('|', typeEnd + 1);
+      if (idEnd < 0) break;
+      final id = raw.substring(typeEnd + 1, idEnd);
+
+      final contentStart = idEnd + 1;
+      final contentEnd = contentStart + len;
+      if (contentEnd > raw.length) break;
+      final content = raw.substring(contentStart, contentEnd);
+      parts.add((type: type, id: id, content: content));
+
+      idx = contentEnd;
+      if (idx < raw.length && raw[idx] == '|') idx++;
+    }
+    return parts;
+  }
+
+  /// Extracts updated hidden fields (`__VIEWSTATE`, etc.) from an UpdatePanel delta.
+  static Map<String, String> extractDeltaHiddenFields(String raw) {
+    final out = <String, String>{};
+    for (final part in parseUpdatePanelDelta(raw)) {
+      if (part.type == 'hiddenField') {
+        out[part.id] = part.content;
+      }
+    }
+    return out;
+  }
+
+  /// Detects JPEG vs PNG image format from magic bytes; defaults to `'jpg'` if unknown.
+  static String detectImageExtension(List<int> bytes) {
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'jpg';
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return 'gif';
+    }
+    return 'bin';
+  }
+
   /// Builds a postback payload mimicking an ASP.NET __doPostBack trigger.
   static Map<String, String> buildPostback(
     Document doc, {
