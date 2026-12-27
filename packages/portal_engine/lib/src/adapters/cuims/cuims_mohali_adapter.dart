@@ -694,8 +694,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
       final homeCheck = await _ensureHomeVisited();
       if (homeCheck.isErr) return PortalErr(homeCheck.failureOrNull!);
     }
-    final res = await _transport.get(
-      _endpointFor(endpointKey, fallback),
+    final endpointPath = _endpointFor(endpointKey, fallback);
+    var res = await _transport.get(
+      endpointPath,
       headers: _homeRefererHeaders,
     );
     if (res.isErr) {
@@ -706,10 +707,31 @@ class CuimsMohaliAdapter implements PortalAdapter {
       }
       return PortalErr(res.failureOrNull!);
     }
-    final data = res.dataOrNull!;
+    var data = res.dataOrNull!;
+    var errored = WebFormsHelper.isErrorPage(data.body, finalUri: data.finalUri);
+    var retried = false;
+
+    // Single adaptive cooldown retry if CUIMS temporarily throttled to /error.html.
+    if (errored && !WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri)) {
+      retried = true;
+      await Future<void>.delayed(const Duration(milliseconds: 3500));
+      final retryRes = await _transport.get(
+        endpointPath,
+        headers: _homeRefererHeaders,
+      );
+      if (retryRes.isOk) {
+        res = retryRes;
+        data = retryRes.dataOrNull!;
+        errored = WebFormsHelper.isErrorPage(data.body, finalUri: data.finalUri);
+      }
+    }
+
     final expired = WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri);
-    final errored = WebFormsHelper.isErrorPage(data.body, finalUri: data.finalUri);
     if (captureFile != null) {
+      final traceJson = data.trace?.toJson();
+      if (retried && traceJson != null) {
+        traceJson['retriedAfterError'] = true;
+      }
       await debugCapture?.saveHtml(
         captureFile,
         statusCode: data.statusCode,
@@ -717,8 +739,10 @@ class CuimsMohaliAdapter implements PortalAdapter {
         html: data.body,
         warning: expired
             ? 'Redirected to login page (session expired)'
-            : (errored ? 'Redirected to CUIMS error.html' : null),
-        httpTrace: data.trace?.toJson(),
+            : (errored
+                ? 'Redirected to CUIMS error.html${retried ? " (after 3.5s retry)" : ""}'
+                : (retried ? 'Recovered after 3.5s error.html cooldown retry' : null)),
+        httpTrace: traceJson,
       );
     }
     if (expired) {

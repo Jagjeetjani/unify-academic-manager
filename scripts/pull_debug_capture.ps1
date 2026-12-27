@@ -45,8 +45,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-# Preserve browser_crawl index if present while replacing pulled cache files.
-Get-ChildItem -Path $OutDir -Force | Where-Object { $_.Name -ne "browser_crawl" } | Remove-Item -Recurse -Force
+# Preserve browser_crawl and any previously pulled captcha_samples until overwritten.
+Get-ChildItem -Path $OutDir -Force | Where-Object { $_.Name -notin @("browser_crawl", "captcha_samples") } | Remove-Item -Recurse -Force
 
 $tarPath = Join-Path $env:TEMP ("cupulse_capture_" + [Guid]::NewGuid().ToString("N") + ".tar")
 $errPath = "$tarPath.err"

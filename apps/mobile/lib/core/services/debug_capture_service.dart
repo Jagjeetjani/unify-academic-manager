@@ -46,6 +46,8 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
     if (dir == null) return;
     try {
       await for (final entity in dir.list()) {
+        // Preserve collected CAPTCHA dataset across login attempts.
+        if (p.basename(entity.path) == 'captcha_samples') continue;
         await entity.delete(recursive: true);
       }
     } catch (e) {

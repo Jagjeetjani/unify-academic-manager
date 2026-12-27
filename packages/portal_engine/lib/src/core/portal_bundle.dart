@@ -32,8 +32,8 @@ class ExamWindow {
 
 class PacingConfig {
   const PacingConfig({
-    this.minDelayMs = 450,
-    this.jitterMs = 250,
+    this.minDelayMs = 1800,
+    this.jitterMs = 400,
     this.timeoutSeconds = 25,
     this.maxRetries = 2,
   });
@@ -44,8 +44,8 @@ class PacingConfig {
   final int maxRetries;
 
   factory PacingConfig.fromJson(Map<String, dynamic> j) => PacingConfig(
-        minDelayMs: (j['minDelayMs'] as num?)?.toInt() ?? 450,
-        jitterMs: (j['jitterMs'] as num?)?.toInt() ?? 250,
+        minDelayMs: (j['minDelayMs'] as num?)?.toInt() ?? 1800,
+        jitterMs: (j['jitterMs'] as num?)?.toInt() ?? 400,
         timeoutSeconds: (j['timeoutSeconds'] as num?)?.toInt() ?? 25,
         maxRetries: (j['maxRetries'] as num?)?.toInt() ?? 2,
       );
@@ -157,7 +157,7 @@ class PortalBundle {
 
   /// Safe built-in fallback bundle for CU Mohali.
   factory PortalBundle.cuimsDefault() => const PortalBundle(
-        bundleVersion: 2,
+        bundleVersion: 3,
         portalId: 'cuims_mohali',
         baseUrl: 'https://students.cuchd.in',
         headers: {

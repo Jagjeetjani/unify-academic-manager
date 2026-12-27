@@ -110,10 +110,14 @@ class BackgroundSyncService {
     try {
       await Workmanager().cancelByUniqueName(kPeriodicSyncTask);
       if (intervalHours <= 0) return;
+      final freq = Duration(hours: intervalHours.clamp(1, 24));
       await Workmanager().registerPeriodicTask(
         kPeriodicSyncTask,
         kPeriodicSyncTask,
-        frequency: Duration(hours: intervalHours.clamp(1, 24)),
+        frequency: freq,
+        // Wait one full interval before the first background run so it never
+        // collides with the active post-login sync session.
+        initialDelay: freq,
         constraints: Constraints(networkType: NetworkType.connected),
       );
     } catch (e) {
