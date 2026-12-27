@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -251,6 +252,18 @@ class SettingsPage extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             child: Column(
               children: [
+                if (kDebugMode) ...[
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.bug_report_outlined),
+                    title: const Text('Capture Debug Diagnostics'),
+                    subtitle: const Text('DEBUG ONLY • no passwords stored'),
+                    value: state.debugCaptureEnabled,
+                    onChanged: ctrl.setDebugCaptureEnabled,
+                  ),
+                ],
+                const Divider(height: 1),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.enhanced_encryption_outlined),

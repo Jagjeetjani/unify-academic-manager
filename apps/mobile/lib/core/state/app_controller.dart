@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_db/local_db.dart';
@@ -6,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../services/background_sync_service.dart';
+import '../services/debug_capture_service.dart';
 import '../services/notification_service.dart';
 import '../services/secure_credentials.dart';
 import '../services/widget_sync_service.dart';
@@ -19,6 +21,7 @@ class AppState {
     this.isUnlocked = true,
     this.errorMessage,
     this.syncWarnings = const [],
+    this.debugCaptureEnabled = kDebugMode,
     this.bundle,
     this.snapshot,
     this.preferences = const AppPreferences(),
@@ -35,6 +38,7 @@ class AppState {
   final bool isUnlocked;
   final String? errorMessage;
   final List<String> syncWarnings;
+  final bool debugCaptureEnabled;
   final PortalBundle? bundle;
   final AcademicSnapshot? snapshot;
   final AppPreferences preferences;
@@ -60,6 +64,7 @@ class AppState {
     String? errorMessage,
     bool clearError = false,
     List<String>? syncWarnings,
+    bool? debugCaptureEnabled,
     PortalBundle? bundle,
     AcademicSnapshot? snapshot,
     bool clearSnapshot = false,
@@ -77,6 +82,7 @@ class AppState {
         isUnlocked: isUnlocked ?? this.isUnlocked,
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
         syncWarnings: syncWarnings ?? this.syncWarnings,
+        debugCaptureEnabled: debugCaptureEnabled ?? this.debugCaptureEnabled,
         bundle: bundle ?? this.bundle,
         snapshot: clearSnapshot ? null : (snapshot ?? this.snapshot),
         preferences: preferences ?? this.preferences,
@@ -100,6 +106,7 @@ class AppController extends StateNotifier<AppState> {
   AcademicDatabase? _db;
   final SecureCredentialsStore _creds;
   final PortalRegistry _registry;
+  final DebugCaptureService _debugCapture = DebugCaptureService();
   PortalAdapter? _activeAdapter;
   final Map<String, DateTime> _lastRefreshByScope = {};
   bool _permissionAskedThisRun = false;
@@ -120,6 +127,26 @@ class AppController extends StateNotifier<AppState> {
   void dismissError() => state = state.copyWith(clearError: true);
 
   void dismissSyncWarnings() => state = state.copyWith(syncWarnings: const []);
+
+  void setDebugCaptureEnabled(bool enabled) {
+    if (!kDebugMode) return;
+    state = state.copyWith(debugCaptureEnabled: enabled);
+    if (state.preferences.portalId == 'cuims_mohali' && state.bundle != null) {
+      _activeAdapter = _createLiveAdapter(state.bundle!);
+    }
+  }
+
+  PortalAdapter _createAdapter(String portalId, PortalBundle bundle) {
+    if (portalId == 'cuims_mohali') return _createLiveAdapter(bundle);
+    return _registry.create(portalId, bundle);
+  }
+
+  PortalAdapter _createLiveAdapter(PortalBundle bundle) {
+    if (kDebugMode && state.debugCaptureEnabled) {
+      return CuimsMohaliAdapter(bundle: bundle, debugCapture: _debugCapture);
+    }
+    return CuimsMohaliAdapter(bundle: bundle);
+  }
 
   bool _checkCooldown(String scope) {
     final last = _lastRefreshByScope[scope];
@@ -186,7 +213,7 @@ class AppController extends StateNotifier<AppState> {
 
       final savedSnap = await _db!.loadSnapshot(prefs.portalId);
       final savedCreds = await _creds.readCuimsCredentials();
-      _activeAdapter = _registry.create(prefs.portalId, bundle);
+      _activeAdapter = _createAdapter(prefs.portalId, bundle);
       await _hydrateCookiesIfLive(_activeAdapter!);
 
       await NotificationService.instance.initialize();
@@ -287,7 +314,10 @@ class AppController extends StateNotifier<AppState> {
     bool rememberCredentials = true,
   }) async {
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
-    final adapter = _registry.create('cuims_mohali', bundle);
+    if (kDebugMode && state.debugCaptureEnabled) {
+      await _debugCapture.resetSession();
+    }
+    final adapter = _createLiveAdapter(bundle);
     _activeAdapter = adapter;
     state = state.copyWith(
       isSyncing: true,
@@ -327,7 +357,7 @@ class AppController extends StateNotifier<AppState> {
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
     final adapter =
-        _activeAdapter ?? _registry.create(state.preferences.portalId, bundle);
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
 
@@ -461,7 +491,7 @@ class AppController extends StateNotifier<AppState> {
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
     final adapter =
-        _activeAdapter ?? _registry.create(state.preferences.portalId, bundle);
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
 
@@ -585,7 +615,7 @@ class AppController extends StateNotifier<AppState> {
     );
     final prefs = _db!.loadPreferences();
     final restoredSnap = await _db!.loadSnapshot(prefs.portalId);
-    _activeAdapter = _registry.create(prefs.portalId, state.bundle ?? PortalBundle.cuimsDefault());
+    _activeAdapter = _createAdapter(prefs.portalId, state.bundle ?? PortalBundle.cuimsDefault());
     state = state.copyWith(
       preferences: prefs,
       snapshot: restoredSnap,

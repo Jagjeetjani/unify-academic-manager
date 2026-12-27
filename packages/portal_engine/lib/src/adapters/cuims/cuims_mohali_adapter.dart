@@ -16,6 +16,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
   CuimsMohaliAdapter({
     PortalBundle? bundle,
     PortalTransport? transport,
+    this.debugCapture,
   })  : bundle = bundle ?? PortalBundle.cuimsDefault(),
         _transport = transport ??
             PortalTransport(
@@ -28,6 +29,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
   @override
   final PortalBundle bundle;
   final PortalTransport _transport;
+  final CuimsDebugCaptureSink? debugCapture;
   late final CuimsParsers _parsers;
   String _lastUid = '';
 
@@ -56,173 +58,268 @@ class CuimsMohaliAdapter implements PortalAdapter {
     PortalCredentials credentials, {
     CaptchaSolver? captchaSolver,
   }) async {
-    _lastUid = credentials.uid.trim();
-    final loginPath = bundle.endpoint('login', '/Login.aspx');
+    try {
+      _lastUid = credentials.uid.trim();
+      final loginPath = bundle.endpoint('login', '/Login.aspx');
 
-    // Step 1: GET login page & extract initial __VIEWSTATE
-    final initialRes = await _transport.get(loginPath, usePacing: false);
-    if (initialRes.isErr) return PortalErr(initialRes.failureOrNull!);
-    final doc1 = WebFormsHelper.parseHtml(initialRes.dataOrNull!.body);
-    if (!WebFormsHelper.hasViewState(doc1)) {
-      return const PortalErr(
-        PortalFailure(
-          code: PortalErrorCode.parseError,
-          message: 'Login page did not return ASP.NET ViewState.',
-        ),
+      // Step 1: GET login page & extract initial __VIEWSTATE
+      final initialRes = await _transport.get(loginPath, usePacing: false);
+      if (initialRes.isErr) {
+        await debugCapture?.updateMeta('step1_login.html', {
+          'warning': initialRes.failureOrNull?.message,
+        });
+        return PortalErr(initialRes.failureOrNull!);
+      }
+      final step1Data = initialRes.dataOrNull!;
+      await debugCapture?.saveHtml(
+        'step1_login.html',
+        statusCode: step1Data.statusCode,
+        finalUri: step1Data.finalUri,
+        html: step1Data.body,
       );
-    }
-
-    // Step 2: Submit UID (two-step CUIMS login flow)
-    final uidField = bundle.selector('loginUserId', 'txtUserId');
-    final nextBtn = bundle.selector('loginNextButton', 'btnNext');
-    final step1Payload = WebFormsHelper.extractHiddenFields(doc1)
-      ..[uidField] = _lastUid
-      ..[nextBtn] = 'NEXT';
-
-    final step2Res = await _transport.postForm(
-      initialRes.dataOrNull!.finalUri.toString(),
-      step1Payload,
-      headers: {
-        'Referer': initialRes.dataOrNull!.finalUri.toString(),
-        'Origin': bundle.baseUrl,
-      },
-    );
-    if (step2Res.isErr) return PortalErr(step2Res.failureOrNull!);
-    var step2Uri = step2Res.dataOrNull!.finalUri;
-    final step2Body = step2Res.dataOrNull!.body;
-    final step2Lower = step2Body.toLowerCase();
-    var doc2 = WebFormsHelper.parseHtml(step2Body);
-
-    // Step 3: Explicit Step 2 invalid-UID detection before requesting CAPTCHA
-    final captchaImgSel = bundle.selector('captchaImage', '#imgCaptcha');
-    final passField = bundle.selector('loginPassword', 'txtLoginPassword');
-    final captchaField = bundle.selector('loginCaptchaInput', 'txtcaptcha');
-    final loginBtn = bundle.selector('loginSubmitButton', 'btnLogin');
-
-    final hasPasswordInput = doc2.querySelector('input[name="$passField"]') != null ||
-        doc2.querySelector('#$passField') != null;
-    final hasCaptchaImg = doc2.querySelector(captchaImgSel) != null;
-    final uidRejected = step2Lower.contains('invalid user') ||
-        step2Lower.contains('invalid uid') ||
-        step2Lower.contains('user not found') ||
-        step2Lower.contains('does not exist') ||
-        step2Lower.contains('not registered') ||
-        step2Lower.contains('incorrect user') ||
-        step2Lower.contains('invalid login');
-    if (uidRejected || (!hasPasswordInput && !hasCaptchaImg)) {
-      return const PortalErr(
-        PortalFailure(
-          code: PortalErrorCode.invalidCredentials,
-          message: 'CUIMS UID not recognized. Check your UID and try again.',
-        ),
-      );
-    }
-
-    for (var attempt = 1; attempt <= 3; attempt++) {
-      final imgEl = doc2.querySelector(captchaImgSel);
-      final imgSrc = imgEl?.attributes['src']?.trim();
-      String captchaValue = '';
-
-      if (imgSrc != null && imgSrc.isNotEmpty) {
-        if (captchaSolver == null) {
-          return const PortalErr(
-            PortalFailure(
-              code: PortalErrorCode.captchaRequired,
-              message: 'CAPTCHA required.',
-            ),
-          );
-        }
-        final imgUrl = step2Uri.resolve(imgSrc).toString();
-        final bytesRes = await _transport.getBytes(
-          imgUrl,
-          headers: {'Referer': step2Uri.toString()},
-        );
-        if (bytesRes.isErr) return PortalErr(bytesRes.failureOrNull!);
-        final solved = await captchaSolver.solve(
-          CaptchaChallenge(
-            imageBytes: bytesRes.dataOrNull!,
-            attempt: attempt,
-            previousRejected: attempt > 1,
-            onReload: () async {
-              final refreshed = await _transport.getBytes(
-                imgUrl,
-                headers: {'Referer': step2Uri.toString()},
-              );
-              return refreshed.dataOrNull;
-            },
+      final doc1 = WebFormsHelper.parseHtml(step1Data.body);
+      if (!WebFormsHelper.hasViewState(doc1)) {
+        await debugCapture?.updateMeta('step1_login.html', {
+          'warning': 'Missing ASP.NET __VIEWSTATE',
+        });
+        return const PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.parseError,
+            message: 'Login page did not return ASP.NET ViewState.',
           ),
         );
-        if (solved == null || solved.trim().isEmpty) {
-          return const PortalErr(
-            PortalFailure(
-              code: PortalErrorCode.cancelled,
-              message: 'Cancelled.',
-            ),
-          );
-        }
-        captchaValue = solved.trim();
       }
 
-      final payload = WebFormsHelper.extractHiddenFields(doc2)
-        ..[passField] = credentials.password
-        ..[captchaField] = captchaValue
-        ..[loginBtn] = 'LOGIN';
+      // Step 2: Submit UID (two-step CUIMS login flow)
+      final uidField = bundle.selector('loginUserId', 'txtUserId');
+      final nextBtn = bundle.selector('loginNextButton', 'btnNext');
+      final step1Payload = WebFormsHelper.extractHiddenFields(doc1)
+        ..[uidField] = _lastUid
+        ..[nextBtn] = 'NEXT';
 
-      final loginRes = await _transport.postForm(
-        step2Uri.toString(),
-        payload,
+      final step2Res = await _transport.postForm(
+        step1Data.finalUri.toString(),
+        step1Payload,
         headers: {
-          'Referer': step2Uri.toString(),
+          'Referer': step1Data.finalUri.toString(),
           'Origin': bundle.baseUrl,
         },
       );
-      if (loginRes.isErr) return PortalErr(loginRes.failureOrNull!);
-      final body = loginRes.dataOrNull!.body;
-      final lower = body.toLowerCase();
-
-      if (!WebFormsHelper.isLoginPage(body, finalUri: loginRes.dataOrNull!.finalUri)) {
-        return const PortalOk(null);
+      if (step2Res.isErr) {
+        await debugCapture?.updateMeta('step2_password.html', {
+          'warning': step2Res.failureOrNull?.message,
+        });
+        return PortalErr(step2Res.failureOrNull!);
       }
+      var step2Uri = step2Res.dataOrNull!.finalUri;
+      final step2Body = step2Res.dataOrNull!.body;
+      final step2Lower = step2Body.toLowerCase();
+      var doc2 = WebFormsHelper.parseHtml(step2Body);
+      await debugCapture?.saveHtml(
+        'step2_password.html',
+        statusCode: step2Res.dataOrNull!.statusCode,
+        finalUri: step2Uri,
+        html: step2Body,
+      );
 
-      if (lower.contains('invalid captcha') || lower.contains('wrong captcha')) {
-        step2Uri = loginRes.dataOrNull!.finalUri;
-        doc2 = WebFormsHelper.parseHtml(body);
-        if (attempt == 3) {
-          return const PortalErr(
-            PortalFailure(
-              code: PortalErrorCode.captchaRejected,
-              message: 'Invalid CAPTCHA (3 attempts).',
-            ),
-          );
-        }
-        continue;
-      }
+      // Step 3: Explicit Step 2 invalid-UID detection before requesting CAPTCHA
+      final captchaImgSel = bundle.selector('captchaImage', '#imgCaptcha');
+      final passField = bundle.selector('loginPassword', 'txtLoginPassword');
+      final captchaField = bundle.selector('loginCaptchaInput', 'txtcaptcha');
+      final loginBtn = bundle.selector('loginSubmitButton', 'btnLogin');
 
-      if (lower.contains('invalid user') ||
-          lower.contains('wrong password') ||
-          lower.contains('incorrect')) {
+      final hasPasswordInput = doc2.querySelector('input[name="$passField"]') != null ||
+          doc2.querySelector('#$passField') != null;
+      final hasCaptchaImg = doc2.querySelector(captchaImgSel) != null;
+      final uidRejected = step2Lower.contains('invalid user') ||
+          step2Lower.contains('invalid uid') ||
+          step2Lower.contains('user not found') ||
+          step2Lower.contains('does not exist') ||
+          step2Lower.contains('not registered') ||
+          step2Lower.contains('incorrect user') ||
+          step2Lower.contains('invalid login');
+      if (uidRejected || (!hasPasswordInput && !hasCaptchaImg)) {
+        await debugCapture?.updateMeta('step2_password.html', {
+          'warning': 'UID rejected or missing password/CAPTCHA controls',
+        });
         return const PortalErr(
           PortalFailure(
             code: PortalErrorCode.invalidCredentials,
-            message: 'Invalid CUIMS UID or password.',
+            message: 'CUIMS UID not recognized. Check your UID and try again.',
+          ),
+        );
+      }
+
+      for (var attempt = 1; attempt <= 3; attempt++) {
+        final imgEl = doc2.querySelector(captchaImgSel);
+        final imgSrc = imgEl?.attributes['src']?.trim();
+        String captchaValue = '';
+        String? captchaFile;
+        var reloadCount = 0;
+
+        if (imgSrc != null && imgSrc.isNotEmpty) {
+          if (captchaSolver == null) {
+            return const PortalErr(
+              PortalFailure(
+                code: PortalErrorCode.captchaRequired,
+                message: 'CAPTCHA required.',
+              ),
+            );
+          }
+          final imgUrl = step2Uri.resolve(imgSrc).toString();
+          final bytesRes = await _transport.getBytes(
+            imgUrl,
+            headers: {'Referer': step2Uri.toString()},
+          );
+          if (bytesRes.isErr) return PortalErr(bytesRes.failureOrNull!);
+          captchaFile = 'captcha_$attempt.png';
+          await debugCapture?.saveCaptcha(
+            captchaFile,
+            bytesRes.dataOrNull!,
+            finalUri: Uri.parse(imgUrl),
+          );
+          final solved = await captchaSolver.solve(
+            CaptchaChallenge(
+              imageBytes: bytesRes.dataOrNull!,
+              attempt: attempt,
+              previousRejected: attempt > 1,
+              onReload: () async {
+                final refreshed = await _transport.getBytes(
+                  imgUrl,
+                  headers: {'Referer': step2Uri.toString()},
+                );
+                if (refreshed.isOk) {
+                  reloadCount++;
+                  final reloadName = 'captcha_${attempt}_reload_$reloadCount.png';
+                  captchaFile = reloadName;
+                  await debugCapture?.saveCaptcha(
+                    reloadName,
+                    refreshed.dataOrNull!,
+                    finalUri: Uri.parse(imgUrl),
+                  );
+                }
+                return refreshed.dataOrNull;
+              },
+            ),
+          );
+          if (solved == null || solved.trim().isEmpty) {
+            if (captchaFile != null) {
+              await debugCapture?.updateMeta(captchaFile!, {
+                'captchaSucceeded': false,
+                'warning': 'Cancelled by user',
+              });
+            }
+            return const PortalErr(
+              PortalFailure(
+                code: PortalErrorCode.cancelled,
+                message: 'Cancelled.',
+              ),
+            );
+          }
+          captchaValue = solved.trim();
+        }
+
+        final payload = WebFormsHelper.extractHiddenFields(doc2)
+          ..[passField] = credentials.password
+          ..[captchaField] = captchaValue
+          ..[loginBtn] = 'LOGIN';
+
+        final loginRes = await _transport.postForm(
+          step2Uri.toString(),
+          payload,
+          headers: {
+            'Referer': step2Uri.toString(),
+            'Origin': bundle.baseUrl,
+          },
+        );
+        if (loginRes.isErr) {
+          if (captchaFile != null) {
+            await debugCapture?.updateMeta(captchaFile!, {
+              'captchaSucceeded': false,
+              'warning': loginRes.failureOrNull?.message,
+            });
+          }
+          return PortalErr(loginRes.failureOrNull!);
+        }
+        final resData = loginRes.dataOrNull!;
+        final body = resData.body;
+        final lower = body.toLowerCase();
+
+        await debugCapture?.saveHtml(
+          'step3_home.html',
+          statusCode: resData.statusCode,
+          finalUri: resData.finalUri,
+          html: body,
+        );
+
+        if (!WebFormsHelper.isLoginPage(body, finalUri: resData.finalUri)) {
+          if (captchaFile != null) {
+            await debugCapture?.updateMeta(captchaFile!, {
+              'captchaSucceeded': true,
+            });
+          }
+          return const PortalOk(null);
+        }
+
+        if (lower.contains('invalid captcha') || lower.contains('wrong captcha')) {
+          if (captchaFile != null) {
+            await debugCapture?.updateMeta(captchaFile!, {
+              'captchaSucceeded': false,
+              'warning': 'Invalid CAPTCHA',
+            });
+          }
+          step2Uri = resData.finalUri;
+          doc2 = WebFormsHelper.parseHtml(body);
+          if (attempt == 3) {
+            return const PortalErr(
+              PortalFailure(
+                code: PortalErrorCode.captchaRejected,
+                message: 'Invalid CAPTCHA (3 attempts).',
+              ),
+            );
+          }
+          continue;
+        }
+
+        if (lower.contains('invalid user') ||
+            lower.contains('wrong password') ||
+            lower.contains('incorrect')) {
+          if (captchaFile != null) {
+            await debugCapture?.updateMeta(captchaFile!, {
+              'warning': 'Credentials rejected after CAPTCHA submit',
+            });
+          }
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.invalidCredentials,
+              message: 'Invalid CUIMS UID or password.',
+            ),
+          );
+        }
+
+        if (captchaFile != null) {
+          await debugCapture?.updateMeta(captchaFile!, {
+            'captchaSucceeded': false,
+            'warning': 'Session refused (still on login page)',
+          });
+        }
+        return const PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.sessionRefused,
+            message: 'CUIMS rejected the sign-in attempt. Check credentials or try later.',
           ),
         );
       }
 
       return const PortalErr(
         PortalFailure(
-          code: PortalErrorCode.sessionRefused,
-          message: 'CUIMS rejected the sign-in attempt. Check credentials or try later.',
+          code: PortalErrorCode.captchaRejected,
+          message: 'Unable to verify CAPTCHA.',
         ),
       );
+    } finally {
+      await debugCapture?.flushSummary();
     }
-
-    return const PortalErr(
-      PortalFailure(
-        code: PortalErrorCode.captchaRejected,
-        message: 'Unable to verify CAPTCHA.',
-      ),
-    );
   }
 
   @override
@@ -239,11 +336,32 @@ class CuimsMohaliAdapter implements PortalAdapter {
   @override
   Future<void> logout() => _transport.clearCookies();
 
-  Future<PortalResult<String>> _fetchAuthenticatedHtml(String endpointKey, String fallback) async {
+  Future<PortalResult<String>> _fetchAuthenticatedHtml(
+    String endpointKey,
+    String fallback, {
+    String? captureFile,
+  }) async {
     final res = await _transport.get(bundle.endpoint(endpointKey, fallback));
-    if (res.isErr) return PortalErr(res.failureOrNull!);
+    if (res.isErr) {
+      if (captureFile != null) {
+        await debugCapture?.updateMeta(captureFile, {
+          'warning': res.failureOrNull?.message,
+        });
+      }
+      return PortalErr(res.failureOrNull!);
+    }
     final data = res.dataOrNull!;
-    if (WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri)) {
+    final expired = WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri);
+    if (captureFile != null) {
+      await debugCapture?.saveHtml(
+        captureFile,
+        statusCode: data.statusCode,
+        finalUri: data.finalUri,
+        html: data.body,
+        warning: expired ? 'Redirected to login page (session expired)' : null,
+      );
+    }
+    if (expired) {
       return const PortalErr(
         PortalFailure(
           code: PortalErrorCode.sessionExpired,
@@ -254,11 +372,44 @@ class CuimsMohaliAdapter implements PortalAdapter {
     return PortalOk(data.body);
   }
 
+  Future<PortalResult<T>> _parseWithCapture<T>(
+    String captureFile,
+    T Function() parseFn,
+    int Function(T value) countFn,
+  ) async {
+    try {
+      final parsed = parseFn();
+      await debugCapture?.updateMeta(captureFile, {
+        'parsedCount': countFn(parsed),
+      });
+      return PortalOk(parsed);
+    } catch (e) {
+      await debugCapture?.updateMeta(captureFile, {
+        'parsedCount': 0,
+        'warning': 'Parser exception: $e',
+      });
+      return PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.parseError,
+          message: 'Parser error on $captureFile: $e',
+        ),
+      );
+    }
+  }
+
   @override
   Future<PortalResult<StudentProfile>> fetchProfile() async {
-    final htmlRes = await _fetchAuthenticatedHtml('profile', '/frmStudentProfile.aspx');
+    final htmlRes = await _fetchAuthenticatedHtml(
+      'profile',
+      '/frmStudentProfile.aspx',
+      captureFile: 'profile.html',
+    );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseProfile(htmlRes.dataOrNull!, fallbackUid: _lastUid));
+    return _parseWithCapture(
+      'profile.html',
+      () => _parsers.parseProfile(htmlRes.dataOrNull!, fallbackUid: _lastUid),
+      (p) => p.name.isNotEmpty ? 1 : 0,
+    );
   }
 
   @override
@@ -266,9 +417,14 @@ class CuimsMohaliAdapter implements PortalAdapter {
     final htmlRes = await _fetchAuthenticatedHtml(
       'attendance',
       '/frmStudentCourseWiseAttendanceSummary.aspx',
+      captureFile: 'attendance.html',
     );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseAttendance(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'attendance.html',
+      () => _parsers.parseAttendance(htmlRes.dataOrNull!),
+      (list) => list.length,
+    );
   }
 
   @override
@@ -276,47 +432,89 @@ class CuimsMohaliAdapter implements PortalAdapter {
     final htmlRes = await _fetchAuthenticatedHtml(
       'comprehensiveReport',
       '/comprehensive_stud_report.aspx',
+      captureFile: 'attendance_full.html',
     );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
+    await debugCapture?.updateMeta('attendance_full.html', {'parsedCount': 0});
     // Comprehensive report format varies across sessions; safe empty list if absent.
     return const PortalOk([]);
   }
 
   @override
   Future<PortalResult<List<TimetableSlot>>> fetchTimetable() async {
-    final htmlRes = await _fetchAuthenticatedHtml('timetable', '/frmMyTimeTable.aspx');
+    final htmlRes = await _fetchAuthenticatedHtml(
+      'timetable',
+      '/frmMyTimeTable.aspx',
+      captureFile: 'timetable.html',
+    );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseTimetable(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'timetable.html',
+      () => _parsers.parseTimetable(htmlRes.dataOrNull!),
+      (list) => list.length,
+    );
   }
 
   @override
   Future<PortalResult<List<SubjectMarks>>> fetchMarks() async {
-    final htmlRes = await _fetchAuthenticatedHtml('marks', '/frmStudentMarksView.aspx');
+    final htmlRes = await _fetchAuthenticatedHtml(
+      'marks',
+      '/frmStudentMarksView.aspx',
+      captureFile: 'marks.html',
+    );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseMarks(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'marks.html',
+      () => _parsers.parseMarks(htmlRes.dataOrNull!),
+      (list) => list.length,
+    );
   }
 
   @override
   Future<PortalResult<List<SemesterResult>>> fetchResults() async {
-    final htmlRes = await _fetchAuthenticatedHtml('results', '/result.aspx');
+    final htmlRes = await _fetchAuthenticatedHtml(
+      'results',
+      '/result.aspx',
+      captureFile: 'results.html',
+    );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseResults(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'results.html',
+      () => _parsers.parseResults(htmlRes.dataOrNull!),
+      (list) => list.length,
+    );
   }
 
   @override
   Future<PortalResult<List<ExamScheduleEntry>>> fetchDateSheet({
     String category = 'Regular',
   }) async {
-    final htmlRes = await _fetchAuthenticatedHtml('dateSheet', '/frmStudentDatesheet.aspx');
+    final htmlRes = await _fetchAuthenticatedHtml(
+      'dateSheet',
+      '/frmStudentDatesheet.aspx',
+      captureFile: 'datesheet.html',
+    );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseDateSheet(htmlRes.dataOrNull!, category: category));
+    return _parseWithCapture(
+      'datesheet.html',
+      () => _parsers.parseDateSheet(htmlRes.dataOrNull!, category: category),
+      (list) => list.length,
+    );
   }
 
   @override
   Future<PortalResult<List<CourseInfo>>> fetchCourses() async {
-    final htmlRes = await _fetchAuthenticatedHtml('courses', '/frmMyCourse.aspx');
+    final htmlRes = await _fetchAuthenticatedHtml(
+      'courses',
+      '/frmMyCourse.aspx',
+      captureFile: 'courses.html',
+    );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseCourses(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'courses.html',
+      () => _parsers.parseCourses(htmlRes.dataOrNull!),
+      (list) => list.length,
+    );
   }
 
   @override
@@ -324,15 +522,19 @@ class CuimsMohaliAdapter implements PortalAdapter {
     final detailsRes = await _fetchAuthenticatedHtml(
       'feeDetails',
       '/frmAccountStudentDetails.aspx',
+      captureFile: 'fees.html',
     );
     if (detailsRes.isErr) return PortalErr(detailsRes.failureOrNull!);
     final receiptsRes = await _fetchAuthenticatedHtml(
       'feeReceipts',
       '/frmAccountsStudentReceiptList.aspx',
+      captureFile: 'fees_receipts.html',
     );
     if (receiptsRes.isErr) return PortalErr(receiptsRes.failureOrNull!);
-    return PortalOk(
-      _parsers.parseFeeStatements(detailsRes.dataOrNull!, receiptsRes.dataOrNull!),
+    return _parseWithCapture(
+      'fees.html',
+      () => _parsers.parseFeeStatements(detailsRes.dataOrNull!, receiptsRes.dataOrNull!),
+      (f) => f.receipts.length,
     );
   }
 
@@ -340,14 +542,20 @@ class CuimsMohaliAdapter implements PortalAdapter {
   Future<PortalResult<List<LeaveRecord>>> fetchLeaves() async {
     final results = <LeaveRecord>[];
     final targets = [
-      ('dutyLeave', '/frmStudentApplyDutyLeave.aspx', 'Duty Leave'),
-      ('medicalLeave', '/frmStudentMedicalLeaveApply.aspx', 'Medical Leave'),
-      ('generalLeave', '/frmStudentGeneralLeaveApply.aspx', 'General Leave'),
+      ('dutyLeave', '/frmStudentApplyDutyLeave.aspx', 'Duty Leave', 'leaves_duty.html'),
+      ('medicalLeave', '/frmStudentMedicalLeaveApply.aspx', 'Medical Leave', 'leaves_medical.html'),
+      ('generalLeave', '/frmStudentGeneralLeaveApply.aspx', 'General Leave', 'leaves_general.html'),
     ];
-    for (final (key, path, label) in targets) {
-      final res = await _fetchAuthenticatedHtml(key, path);
+    for (final (key, path, label, file) in targets) {
+      final res = await _fetchAuthenticatedHtml(key, path, captureFile: file);
       if (res.isOk) {
-        results.addAll(_parsers.parseLeaves(res.dataOrNull!, leaveType: label));
+        try {
+          final parsed = _parsers.parseLeaves(res.dataOrNull!, leaveType: label);
+          results.addAll(parsed);
+          await debugCapture?.updateMeta(file, {'parsedCount': parsed.length});
+        } catch (e) {
+          await debugCapture?.updateMeta(file, {'warning': 'Parser exception: $e'});
+        }
       }
     }
     return PortalOk(results);
@@ -358,16 +566,29 @@ class CuimsMohaliAdapter implements PortalAdapter {
     final htmlRes = await _fetchAuthenticatedHtml(
       'hostel',
       '/frmStudenHostelDetails.aspx',
+      captureFile: 'hostel.html',
     );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseHostel(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'hostel.html',
+      () => _parsers.parseHostel(htmlRes.dataOrNull!),
+      (h) => h.isAllocated ? 1 : 0,
+    );
   }
 
   @override
   Future<PortalResult<List<NoticeItem>>> fetchNotices() async {
-    final htmlRes = await _fetchAuthenticatedHtml('studentHome', '/StudentHome.aspx');
+    final htmlRes = await _fetchAuthenticatedHtml(
+      'studentHome',
+      '/StudentHome.aspx',
+      captureFile: 'notices.html',
+    );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseNotices(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'notices.html',
+      () => _parsers.parseNotices(htmlRes.dataOrNull!),
+      (list) => list.length,
+    );
   }
 
   @override
@@ -375,9 +596,14 @@ class CuimsMohaliAdapter implements PortalAdapter {
     final htmlRes = await _fetchAuthenticatedHtml(
       'moocCoordinators',
       '/frmDLLMOOCCoordinatorList.aspx',
+      captureFile: 'moocs.html',
     );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
-    return PortalOk(_parsers.parseMoocCoordinators(htmlRes.dataOrNull!));
+    return _parseWithCapture(
+      'moocs.html',
+      () => _parsers.parseMoocCoordinators(htmlRes.dataOrNull!),
+      (list) => list.length,
+    );
   }
 
   @override
@@ -549,6 +775,10 @@ class CuimsMohaliAdapter implements PortalAdapter {
       previousSnapshot?.moocCoordinators,
       const <MoocCoordinator>[],
     );
+    if (debugCapture != null) {
+      await fetchFullAttendanceReport();
+      await debugCapture!.flushSummary();
+    }
 
     onProgress?.call('Done', total, total);
     return PortalOk(

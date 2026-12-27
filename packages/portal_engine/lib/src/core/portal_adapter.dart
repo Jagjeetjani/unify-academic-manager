@@ -30,6 +30,31 @@ abstract interface class CaptchaSolver {
   Future<String?> solve(CaptchaChallenge challenge);
 }
 
+/// Optional diagnostic capture sink used strictly in debug builds to save
+/// live portal HTML responses, CAPTCHA PNGs, and `summary.json`.
+/// Implementations must never persist passwords or session cookies.
+abstract interface class CuimsDebugCaptureSink {
+  Future<void> saveHtml(
+    String fileName, {
+    required int statusCode,
+    required Uri finalUri,
+    required String html,
+    int? parsedCount,
+    String? warning,
+  });
+
+  Future<void> saveCaptcha(
+    String fileName,
+    Uint8List bytes, {
+    required Uri finalUri,
+    bool? succeeded,
+  });
+
+  Future<void> updateMeta(String key, Map<String, dynamic> patch);
+
+  Future<void> flushSummary();
+}
+
 /// Progress callback emitted during full portal sync.
 typedef SyncProgressCallback = void Function(String stage, int completed, int total);
 

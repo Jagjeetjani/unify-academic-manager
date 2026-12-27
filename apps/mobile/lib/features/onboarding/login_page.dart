@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -85,6 +86,25 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
                   onFieldSubmitted: (_) => _submit(),
                 ),
+                if (kDebugMode) ...[
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Capture Debug Diagnostics',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'DEBUG ONLY • saves HTML & CAPTCHA (never passwords)',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    value: state.debugCaptureEnabled,
+                    onChanged: (v) => ref
+                        .read(appControllerProvider.notifier)
+                        .setDebugCaptureEnabled(v),
+                  ),
+                ],
                 if (state.errorMessage != null) ...[
                   const SizedBox(height: 16),
                   Text(
