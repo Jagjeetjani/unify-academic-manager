@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -581,6 +582,142 @@ class AppController extends StateNotifier<AppState> {
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
     return adapter.fetchMessBarcode();
+  }
+
+  /// Debug-only dataset collector for Sprint 3 offline OCR.
+  /// Runs Step 1 -> Step 2 (UID only, NO password submitted) and triggers `lnkupCaptcha`
+  /// postbacks to collect [count] samples under `cuims_debug_capture/captcha_samples/`.
+  Future<PortalResult<int>> collectCaptchaSamplesDebug({
+    required String uid,
+    int count = 20,
+    void Function(int collected, int total)? onProgress,
+  }) async {
+    if (!kDebugMode) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.unsupported,
+          message: 'Debug builds only.',
+        ),
+      );
+    }
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    final adapter = CuimsMohaliAdapter(bundle: bundle);
+    state = state.copyWith(
+      isSyncing: true,
+      syncStage: 'Collecting CAPTCHA samples (0/$count)...',
+      syncProgress: 0,
+      clearError: true,
+    );
+    try {
+      final res = await adapter.collectCaptchaSamples(
+        uid: uid.trim(),
+        count: count,
+        delay: const Duration(milliseconds: 800),
+        onProgress: (done, total) {
+          state = state.copyWith(
+            syncStage: 'Collecting CAPTCHA samples ($done/$total)...',
+            syncProgress: total > 0 ? done / total : 0,
+          );
+          onProgress?.call(done, total);
+        },
+      );
+      if (res.isErr) {
+        state = state.copyWith(
+          isSyncing: false,
+          syncStage: '',
+          errorMessage: res.failureOrNull?.message,
+        );
+        return PortalErr(res.failureOrNull!);
+      }
+      final samples = res.dataOrNull!;
+      final metaList = <Map<String, dynamic>>[];
+      final uniqueHashes = <String>{};
+
+      for (var i = 0; i < samples.length; i++) {
+        final bytes = samples[i];
+        final name = await _debugCapture.saveCaptchaSample(i + 1, bytes);
+        final ext = WebFormsHelper.detectImageExtension(bytes);
+        final hash = _fnv1aHex(bytes);
+        uniqueHashes.add(hash);
+
+        int? width;
+        int? height;
+        Map<String, dynamic>? lumaBuckets;
+        try {
+          final codec = await ui.instantiateImageCodec(bytes);
+          final frame = await codec.getNextFrame();
+          final img = frame.image;
+          width = img.width;
+          height = img.height;
+          final raw = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+          if (raw != null) {
+            final rgba = raw.buffer.asUint8List();
+            var bInk = 0;
+            var bGap = 0;
+            var bGrid = 0;
+            var bBg = 0;
+            for (var pIdx = 0; pIdx + 3 < rgba.length; pIdx += 4) {
+              final luma =
+                  0.299 * rgba[pIdx] + 0.587 * rgba[pIdx + 1] + 0.114 * rgba[pIdx + 2];
+              if (luma < 40) {
+                bInk++;
+              } else if (luma < 160) {
+                bGap++;
+              } else if (luma < 200) {
+                bGrid++;
+              } else {
+                bBg++;
+              }
+            }
+            lumaBuckets = {
+              'ink_0_39': bInk,
+              'gap_40_159': bGap,
+              'grid_160_199': bGrid,
+              'bg_200_255': bBg,
+            };
+          }
+          img.dispose();
+          codec.dispose();
+        } catch (_) {
+          // Record raw file metadata even if codec decoding fails.
+        }
+
+        metaList.add({
+          'file': name ?? 'sample_${i + 1}',
+          'format': ext,
+          'byteLength': bytes.length,
+          'fnv1a': hash,
+          if (width != null) 'width': width,
+          if (height != null) 'height': height,
+          if (lumaBuckets != null) 'lumaBuckets': lumaBuckets,
+        });
+      }
+
+      await _debugCapture.writeCaptchaSamplesSummary({
+        'generatedAtUtc': DateTime.now().toUtc().toIso8601String(),
+        'note': 'DEBUG ONLY dataset metadata. No passwords, UIDs, or cookies stored.',
+        'totalCollected': samples.length,
+        'uniqueImages': uniqueHashes.length,
+        'samples': metaList,
+      });
+
+      state = state.copyWith(isSyncing: false, syncStage: '', syncProgress: 1.0);
+      return PortalOk(samples.length);
+    } catch (e) {
+      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
+      return PortalErr(
+        PortalFailure(code: PortalErrorCode.networkError, message: '$e'),
+      );
+    }
+  }
+
+  static String _fnv1aHex(List<int> bytes) {
+    var hash = 0x811c9dc5;
+    for (final b in bytes) {
+      hash ^= b;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return hash.toRadixString(16).padLeft(8, '0');
   }
 
   /// Lazily loads date-wise lecture history for a single subject via `GetFullReport`

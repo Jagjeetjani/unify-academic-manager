@@ -18,18 +18,48 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _uidCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   bool _obscure = true;
+  String? _captchaCollectStatus;
 
   @override
   void initState() {
     super.initState();
     _uidCtrl.text = ref.read(appControllerProvider).savedUid;
+    _uidCtrl.addListener(_onUidChanged);
+  }
+
+  void _onUidChanged() {
+    if (kDebugMode && mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _uidCtrl.removeListener(_onUidChanged);
     _uidCtrl.dispose();
     _passCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _collectCaptchas() async {
+    final uid = _uidCtrl.text.trim();
+    if (uid.length < 4) return;
+    setState(() => _captchaCollectStatus = 'Collecting 0/20...');
+    final res = await ref
+        .read(appControllerProvider.notifier)
+        .collectCaptchaSamplesDebug(
+          uid: uid,
+          count: 20,
+          onProgress: (done, total) {
+            if (mounted) {
+              setState(() => _captchaCollectStatus = 'Collecting $done/$total...');
+            }
+          },
+        );
+    if (!mounted) return;
+    setState(() {
+      _captchaCollectStatus = res.isOk
+          ? 'Saved ${res.dataOrNull} samples in cuims_debug_capture/captcha_samples/'
+          : res.failureOrNull?.message;
+    });
   }
 
   Future<void> _submit() async {
@@ -104,6 +134,22 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         .read(appControllerProvider.notifier)
                         .setDebugCaptureEnabled(v),
                   ),
+                  if (_uidCtrl.text.trim().length >= 4) ...[
+                    const SizedBox(height: 4),
+                    OutlinedButton.icon(
+                      onPressed: state.isSyncing ? null : _collectCaptchas,
+                      icon: const Icon(Icons.collections_outlined, size: 17),
+                      label: const Text('Collect 20 CAPTCHA Samples'),
+                    ),
+                    if (_captchaCollectStatus != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        _captchaCollectStatus!,
+                        style: const TextStyle(fontSize: 11.5),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ],
                 ],
                 if (state.errorMessage != null) ...[
                   const SizedBox(height: 16),
