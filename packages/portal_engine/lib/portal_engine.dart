@@ -1,6 +1,7 @@
 library;
 
 export 'src/models/academic_models.dart';
+export 'src/core/browser_transport.dart';
 export 'src/core/portal_result.dart';
 export 'src/core/portal_capabilities.dart';
 export 'src/core/portal_bundle.dart';

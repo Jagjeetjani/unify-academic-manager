@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import '../../core/browser_transport.dart';
 import '../../core/portal_adapter.dart';
 import '../../core/portal_bundle.dart';
 import '../../core/portal_capabilities.dart';
@@ -18,6 +19,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
   CuimsMohaliAdapter({
     PortalBundle? bundle,
     PortalTransport? transport,
+    this.browserTransport,
     this.debugCapture,
   })  : bundle = bundle ?? PortalBundle.cuimsDefault(),
         _transport = transport ??
@@ -31,8 +33,12 @@ class CuimsMohaliAdapter implements PortalAdapter {
   @override
   final PortalBundle bundle;
   final PortalTransport _transport;
+  /// Optional native headless Chromium transport (Android WebView via MethodChannel).
+  /// When null, uses the pure-Dart [PortalTransport] stack (unit tests / background isolate).
+  final CuimsBrowserTransport? browserTransport;
   final CuimsDebugCaptureSink? debugCapture;
   late final CuimsParsers _parsers;
+  DateTime? _lastBrowserPageAt;
 
   String _lastUid = '';
   String _attendanceEncryptedUid = '';
@@ -116,11 +122,60 @@ class CuimsMohaliAdapter implements PortalAdapter {
 
   String exportCookiesJson() => _transport.cookieJar.toJsonString();
 
+  void _syncCookiesFromBrowser(String rawCookieHeader) {
+    if (rawCookieHeader.trim().isEmpty) return;
+    final setCookies = rawCookieHeader
+        .split(';')
+        .map((s) => s.trim())
+        .where((s) => s.contains('='))
+        .map((pair) => '$pair; Path=/')
+        .toList();
+    if (setCookies.isNotEmpty) {
+      _transport.cookieJar.saveFromHeaders(
+        Uri.parse(bundle.baseUrl),
+        setCookies,
+      );
+    }
+  }
+
   void hydrateCookiesJson(String? raw) {
     if (raw != null && raw.isNotEmpty) {
       _transport.cookieJar.loadFromJsonString(raw);
+      final bt = browserTransport;
+      if (bt != null) {
+        final hdr = _transport.cookieJar.cookieHeaderFor(
+          Uri.parse(bundle.baseUrl),
+        );
+        if (hdr.isNotEmpty) {
+          bt.hydrateCookies(hdr);
+        }
+      }
     }
   }
+
+  Future<void> _paceBrowserNav() async {
+    final last = _lastBrowserPageAt;
+    if (last != null) {
+      final elapsed = DateTime.now().difference(last);
+      const minGap = Duration(milliseconds: 1200);
+      if (elapsed < minGap) {
+        await Future<void>.delayed(minGap - elapsed);
+      }
+    }
+    _lastBrowserPageAt = DateTime.now();
+  }
+
+  PortalErrorCode _mapBrowserErrorCode(String? raw) => switch (raw) {
+        'invalidCredentials' => PortalErrorCode.invalidCredentials,
+        'captchaRejected' => PortalErrorCode.captchaRejected,
+        'sessionExpired' => PortalErrorCode.sessionExpired,
+        'sessionRefused' => PortalErrorCode.sessionRefused,
+        'insecureConnection' => PortalErrorCode.insecureConnection,
+        'timeout' => PortalErrorCode.timeout,
+        'portalDown' => PortalErrorCode.portalDown,
+        'parseError' => PortalErrorCode.parseError,
+        _ => PortalErrorCode.networkError,
+      };
 
   /// Sends an authenticated JSON POST to an ASP.NET `[WebMethod]` endpoint.
   Future<PortalResult<String>> postWebMethod(
@@ -130,6 +185,63 @@ class CuimsMohaliAdapter implements PortalAdapter {
     bool emptyBody = false,
     String? captureFile,
   }) async {
+    final bt = browserTransport;
+    if (bt != null) {
+      final encodedBody = emptyBody ? '' : jsonEncode(body);
+      final wmRes = await bt.postWebMethod(pathOrUrl, encodedBody);
+      final finalUri = Uri.parse(bundle.baseUrl).resolve(
+        wmRes.finalUrl.isNotEmpty ? wmRes.finalUrl : pathOrUrl,
+      );
+      if (!wmRes.ok) {
+        final msg = wmRes.message ?? 'WebMethod failed.';
+        if (captureFile != null) {
+          await debugCapture?.updateMeta(captureFile, {'warning': msg});
+        }
+        return PortalErr(
+          PortalFailure(
+            code: _mapBrowserErrorCode(wmRes.errorCode),
+            message: msg,
+          ),
+        );
+      }
+      final expired = wmRes.statusCode == 401 ||
+          WebFormsHelper.isLoginPage(wmRes.body, finalUri: finalUri);
+      final errored = WebFormsHelper.isErrorPage(wmRes.body, finalUri: finalUri);
+      if (captureFile != null) {
+        await debugCapture?.saveHtml(
+          captureFile,
+          statusCode: wmRes.statusCode,
+          finalUri: finalUri,
+          html: wmRes.body,
+          warning: expired
+              ? 'Session expired'
+              : (errored ? 'Redirected to error.html' : null),
+          httpTrace: {
+            'transport': 'android_webview',
+            'requestedPath': PortalTransport.scrubUriForTrace(finalUri),
+          },
+        );
+      }
+      if (expired) {
+        return const PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.sessionExpired,
+            message: 'Your CUIMS session expired. Please sign in again.',
+          ),
+        );
+      }
+      if (errored || wmRes.statusCode >= 400) {
+        return PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.portalDown,
+            statusCode: wmRes.statusCode,
+            message: 'CUIMS endpoint unavailable (HTTP ${wmRes.statusCode}).',
+          ),
+        );
+      }
+      return PortalOk(wmRes.body);
+    }
+
     final res = await _transport.postJson(
       pathOrUrl,
       body,
@@ -185,6 +297,56 @@ class CuimsMohaliAdapter implements PortalAdapter {
   /// CUIMS populates menu/session state before hitting sub-pages.
   Future<PortalResult<void>> _ensureHomeVisited() async {
     if (_homeVisited) return const PortalOk(null);
+    final bt = browserTransport;
+    if (bt != null) {
+      final homeRes = await bt.fetchPage(
+        bundle.endpoint('studentHome', '/StudentHome.aspx'),
+        waitForSelector: 'a.a-uims-nav',
+      );
+      if (!homeRes.ok) {
+        return PortalErr(
+          PortalFailure(
+            code: _mapBrowserErrorCode(homeRes.errorCode),
+            message: homeRes.message ?? 'Could not load StudentHome.aspx.',
+          ),
+        );
+      }
+      final finalUri = Uri.parse(
+        homeRes.finalUrl.isNotEmpty ? homeRes.finalUrl : _homeUrl,
+      );
+      _syncCookiesFromBrowser(homeRes.cookieHeader);
+      if (WebFormsHelper.isLoginPage(homeRes.html, finalUri: finalUri)) {
+        return const PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.sessionExpired,
+            message: 'Your CUIMS session expired. Please sign in again.',
+          ),
+        );
+      }
+      if (WebFormsHelper.isErrorPage(homeRes.html, finalUri: finalUri)) {
+        return const PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.portalDown,
+            message: 'CUIMS returned error.html for StudentHome.aspx.',
+          ),
+        );
+      }
+      _homeVisited = true;
+      _cachedHomeHtml = homeRes.html;
+      _lastPageUrl = finalUri.toString();
+      _extractDynamicMenu(homeRes.html);
+      await debugCapture?.saveHtml(
+        'step4_student_home.html',
+        statusCode: 200,
+        finalUri: finalUri,
+        html: homeRes.html,
+        httpTrace: {
+          'transport': 'android_webview',
+          'menuLinkCount': _countMenuLinks(homeRes.html),
+        },
+      );
+      return const PortalOk(null);
+    }
     final res = await _transport.get(
       bundle.endpoint('studentHome', '/StudentHome.aspx'),
       headers: _homeRefererHeaders,
@@ -436,6 +598,33 @@ class CuimsMohaliAdapter implements PortalAdapter {
     Duration delay = const Duration(milliseconds: 800),
     void Function(int collected, int total)? onProgress,
   }) async {
+    final bt = browserTransport;
+    if (bt != null) {
+      final step1 = await bt.startLoginStep1(uid);
+      if (!step1.ok) {
+        return PortalErr(
+          PortalFailure(
+            code: _mapBrowserErrorCode(step1.errorCode),
+            message: step1.message ?? 'CUIMS login failed.',
+          ),
+        );
+      }
+      final samples = <Uint8List>[];
+      if (step1.captchaBytes != null && step1.captchaBytes!.isNotEmpty) {
+        samples.add(step1.captchaBytes!);
+        onProgress?.call(samples.length, count);
+      }
+      for (var i = samples.length; i < count; i++) {
+        await Future<void>.delayed(delay);
+        final fresh = await bt.reloadCaptcha();
+        if (fresh != null && fresh.isNotEmpty) {
+          samples.add(fresh);
+          onProgress?.call(samples.length, count);
+        }
+      }
+      return PortalOk(samples);
+    }
+
     final start = await _startTwoStepLogin(uid);
     if (start.isErr) return PortalErr(start.failureOrNull!);
     var step2Uri = start.dataOrNull!.step2Uri;
@@ -486,6 +675,11 @@ class CuimsMohaliAdapter implements PortalAdapter {
       _dynamicMenuHrefs.clear();
       _attendanceEncryptedUid = '';
       _attendanceSession = '';
+
+      final bt = browserTransport;
+      if (bt != null) {
+        return _loginViaBrowser(credentials, captchaSolver: captchaSolver);
+      }
 
       final start = await _startTwoStepLogin(credentials.uid);
       if (start.isErr) return PortalErr(start.failureOrNull!);
@@ -695,10 +889,201 @@ class CuimsMohaliAdapter implements PortalAdapter {
     }
   }
 
+  Future<PortalResult<void>> _loginViaBrowser(
+    PortalCredentials credentials, {
+    CaptchaSolver? captchaSolver,
+  }) async {
+    final bt = browserTransport!;
+    _lastUid = credentials.uid.trim();
+    final step1 = await bt.startLoginStep1(_lastUid);
+    if (step1.html.isNotEmpty) {
+      await debugCapture?.saveHtml(
+        'step2_password.html',
+        statusCode: step1.ok ? 200 : 0,
+        finalUri: Uri.parse(
+          step1.step2Url.isNotEmpty ? step1.step2Url : '${bundle.baseUrl}/Login.aspx',
+        ),
+        html: step1.html,
+        warning: step1.ok ? null : step1.message,
+        httpTrace: const {'transport': 'android_webview'},
+      );
+    }
+    if (!step1.ok) {
+      return PortalErr(
+        PortalFailure(
+          code: _mapBrowserErrorCode(step1.errorCode),
+          message: step1.message ?? 'CUIMS UID step failed.',
+        ),
+      );
+    }
+
+    var currentCaptcha = step1.captchaBytes;
+    var step2Url = step1.step2Url;
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      String captchaValue = '';
+      String? captchaFile;
+      var reloadCount = 0;
+
+      final cap = currentCaptcha;
+      if (cap != null && cap.isNotEmpty) {
+        if (captchaSolver == null) {
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.captchaRequired,
+              message: 'CAPTCHA required.',
+            ),
+          );
+        }
+        final ext = WebFormsHelper.detectImageExtension(cap);
+        captchaFile = 'captcha_$attempt.${ext == 'bin' ? 'png' : ext}';
+        await debugCapture?.saveCaptcha(
+          captchaFile,
+          cap,
+          finalUri: Uri.parse(
+            step2Url.isNotEmpty ? step2Url : '${bundle.baseUrl}/GenerateCaptcha.aspx',
+          ),
+          httpTrace: const {'transport': 'android_webview'},
+        );
+        final solved = await captchaSolver.solve(
+          CaptchaChallenge(
+            imageBytes: cap,
+            attempt: attempt,
+            previousRejected: attempt > 1,
+            onReload: () async {
+              final fresh = await bt.reloadCaptcha();
+              if (fresh != null && fresh.isNotEmpty) {
+                currentCaptcha = fresh;
+                reloadCount++;
+                final rExt = WebFormsHelper.detectImageExtension(fresh);
+                captchaFile =
+                    'captcha_${attempt}_reload_$reloadCount.${rExt == 'bin' ? 'png' : rExt}';
+                await debugCapture?.saveCaptcha(
+                  captchaFile!,
+                  fresh,
+                  finalUri: Uri.parse('${bundle.baseUrl}/GenerateCaptcha.aspx'),
+                  httpTrace: const {'transport': 'android_webview'},
+                );
+              }
+              return fresh;
+            },
+          ),
+        );
+        if (solved == null || solved.trim().isEmpty) {
+          if (captchaFile != null) {
+            await debugCapture?.updateMeta(captchaFile!, {
+              'captchaSucceeded': false,
+              'warning': 'Cancelled by user',
+            });
+          }
+          return const PortalErr(
+            PortalFailure(code: PortalErrorCode.cancelled, message: 'Cancelled.'),
+          );
+        }
+        captchaValue = solved.trim();
+      }
+
+      final step2 = await bt.submitLoginStep2(
+        password: credentials.password,
+        captchaText: captchaValue,
+      );
+      if (step2.ok) {
+        if (captchaFile != null) {
+          await debugCapture?.updateMeta(captchaFile!, {'captchaSucceeded': true});
+        }
+        final homeUri = Uri.parse(
+          step2.finalUrl.isNotEmpty ? step2.finalUrl : _homeUrl,
+        );
+        if (step2.html.isNotEmpty) {
+          _homeVisited = true;
+          _cachedHomeHtml = step2.html;
+          _lastPageUrl = homeUri.toString();
+          _extractDynamicMenu(step2.html);
+          await debugCapture?.saveHtml(
+            'step4_student_home.html',
+            statusCode: 200,
+            finalUri: homeUri,
+            html: step2.html,
+            httpTrace: {
+              'transport': 'android_webview',
+              'menuLinkCount': _countMenuLinks(step2.html),
+            },
+          );
+        }
+        _syncCookiesFromBrowser(step2.cookieHeader);
+        return const PortalOk(null);
+      }
+
+      final errCode = _mapBrowserErrorCode(step2.errorCode);
+      if (captchaFile != null) {
+        await debugCapture?.updateMeta(captchaFile!, {
+          'captchaSucceeded': false,
+          'warning': step2.message ?? step2.errorCode,
+        });
+      }
+      if (errCode == PortalErrorCode.captchaRejected) {
+        if (attempt == 3) {
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.captchaRejected,
+              message: 'Invalid CAPTCHA (3 attempts).',
+            ),
+          );
+        }
+        final nextCap = step2.captchaBytes;
+        step2Url = step2.finalUrl.isNotEmpty ? step2.finalUrl : step2Url;
+        currentCaptcha = (nextCap == null || nextCap.isEmpty)
+            ? await bt.reloadCaptcha()
+            : nextCap;
+        continue;
+      }
+      return PortalErr(
+        PortalFailure(
+          code: errCode,
+          message: step2.message ?? 'CUIMS rejected the sign-in attempt.',
+        ),
+      );
+    }
+
+    return const PortalErr(
+      PortalFailure(
+        code: PortalErrorCode.captchaRejected,
+        message: 'Unable to verify CAPTCHA.',
+      ),
+    );
+  }
+
   /// NEVER calls GET /Login.aspx (which clears ASP.NET_SessionId).
   /// Uses the lightweight `CUBITMessages` WebMethod with `GET /StudentHome.aspx` fallback.
   @override
   Future<bool> hasValidSession() async {
+    final bt = browserTransport;
+    if (bt != null) {
+      final wmRes = await bt.postWebMethod(
+        '/StudentHome.aspx/CUBITMessages',
+        '{"Type":"c"}',
+      );
+      if (wmRes.ok &&
+          wmRes.statusCode == 200 &&
+          wmRes.body.contains('"d"') &&
+          !WebFormsHelper.isLoginPage(wmRes.body)) {
+        return true;
+      }
+      final home = await bt.fetchPage(
+        bundle.endpoint('studentHome', '/StudentHome.aspx'),
+      );
+      final homeUri = Uri.parse(
+        home.finalUrl.isNotEmpty ? home.finalUrl : _homeUrl,
+      );
+      final valid = home.ok &&
+          !WebFormsHelper.isLoginPage(home.html, finalUri: homeUri) &&
+          !WebFormsHelper.isErrorPage(home.html, finalUri: homeUri);
+      if (valid) {
+        _homeVisited = true;
+        _cachedHomeHtml = home.html;
+        _syncCookiesFromBrowser(home.cookieHeader);
+      }
+      return valid;
+    }
     final wmRes = await _transport.postJson(
       '/StudentHome.aspx/CUBITMessages',
       const {'Type': 'c'},
@@ -733,6 +1118,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     _dynamicMenuHrefs.clear();
     _attendanceEncryptedUid = '';
     _attendanceSession = '';
+    await browserTransport?.clearSession();
     await _transport.clearCookies();
   }
 
@@ -741,7 +1127,86 @@ class CuimsMohaliAdapter implements PortalAdapter {
     String fallback, {
     String? captureFile,
     bool ensureHome = true,
+    String? waitForSelector,
+    int extraWaitMs = 0,
   }) async {
+    final bt = browserTransport;
+    if (bt != null) {
+      final endpointPath = _endpointFor(endpointKey, fallback);
+      await _paceBrowserNav();
+      final pageRes = await bt.fetchPage(
+        endpointPath,
+        waitForSelector: waitForSelector,
+        extraWaitMs: extraWaitMs,
+      );
+      final finalUri = Uri.parse(bundle.baseUrl).resolve(
+        pageRes.finalUrl.isNotEmpty ? pageRes.finalUrl : endpointPath,
+      );
+      if (!pageRes.ok) {
+        final msg = pageRes.message ?? 'WebView page fetch failed.';
+        if (captureFile != null) {
+          await debugCapture?.saveHtml(
+            captureFile,
+            statusCode: 0,
+            finalUri: finalUri,
+            html: pageRes.html,
+            warning: msg,
+            httpTrace: {
+              'transport': 'android_webview',
+              'requestedPath': PortalTransport.scrubUriForTrace(finalUri),
+            },
+          );
+        }
+        return PortalErr(
+          PortalFailure(
+            code: _mapBrowserErrorCode(pageRes.errorCode),
+            message: msg,
+          ),
+        );
+      }
+      _syncCookiesFromBrowser(pageRes.cookieHeader);
+      final expired = WebFormsHelper.isLoginPage(pageRes.html, finalUri: finalUri);
+      final errored = WebFormsHelper.isErrorPage(pageRes.html, finalUri: finalUri);
+      final menuCount = _countMenuLinks(pageRes.html);
+      if (captureFile != null) {
+        await debugCapture?.saveHtml(
+          captureFile,
+          statusCode: 200,
+          finalUri: finalUri,
+          html: pageRes.html,
+          warning: expired
+              ? 'Redirected to login page (session expired)'
+              : (errored ? 'Redirected to CUIMS error.html' : null),
+          httpTrace: {
+            'transport': 'android_webview',
+            'requestedPath': endpointPath.contains('?type=')
+                ? endpointPath
+                : PortalTransport.scrubUriForTrace(
+                    Uri.parse(bundle.baseUrl).resolve(endpointPath),
+                  ),
+            'menuLinkCount': menuCount,
+          },
+        );
+      }
+      if (expired) {
+        return const PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.sessionExpired,
+            message: 'Your CUIMS session expired. Please sign in again.',
+          ),
+        );
+      }
+      if (errored) {
+        return PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.portalDown,
+            message: 'CUIMS returned an error page for $endpointKey.',
+          ),
+        );
+      }
+      return PortalOk(pageRes.html);
+    }
+
     if (ensureHome && endpointKey != 'studentHome') {
       final homeCheck = await _ensureHomeVisited();
       if (homeCheck.isErr) return PortalErr(homeCheck.failureOrNull!);
@@ -923,6 +1388,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
       'attendance',
       defaultAttendanceUrl,
       captureFile: 'attendance.html',
+      waitForSelector: '#SortTable tr:nth-child(2)',
+      extraWaitMs: browserTransport != null ? 1000 : 0,
     );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
     final html = htmlRes.dataOrNull!;
@@ -1078,6 +1545,54 @@ class CuimsMohaliAdapter implements PortalAdapter {
     final targetSessions = options.keys.where((k) => k != currentVal && k.isNotEmpty).toList();
 
     for (final sessionId in targetSessions.take(2)) {
+      if (browserTransport != null) {
+        final switched = await browserTransport!.selectDropdownAndWait(
+          selectCss: ddlSel,
+          optionValue: sessionId,
+          waitMs: 2500,
+        );
+        if (!switched.ok) continue;
+        final swUri = Uri.parse(
+          switched.finalUrl.isNotEmpty
+              ? switched.finalUrl
+              : '${bundle.baseUrl}/frmStudentMarksView.aspx',
+        );
+        if (WebFormsHelper.isLoginPage(switched.html, finalUri: swUri)) {
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.sessionExpired,
+              message: 'Your CUIMS session expired. Please sign in again.',
+            ),
+          );
+        }
+        if (WebFormsHelper.isErrorPage(switched.html, finalUri: swUri)) {
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.portalDown,
+              message: 'CUIMS returned error.html for marks session switch.',
+            ),
+          );
+        }
+        await debugCapture?.saveHtml(
+          'marks_switched_$sessionId.html',
+          statusCode: 200,
+          finalUri: swUri,
+          html: switched.html,
+          httpTrace: {
+            'transport': 'android_webview',
+            'menuLinkCount': _countMenuLinks(switched.html),
+          },
+        );
+        final parsed = _parsers.parseMarks(switched.html);
+        if (parsed.isNotEmpty) {
+          await debugCapture?.updateMeta('marks_switched_$sessionId.html', {
+            'parsedCount': parsed.length,
+          });
+          return PortalOk(parsed);
+        }
+        continue;
+      }
+
       final payload = WebFormsHelper.buildPostback(
         doc,
         eventTarget: ddlName,
@@ -1397,11 +1912,27 @@ class CuimsMohaliAdapter implements PortalAdapter {
     }
     final validSeconds = ((d['validSeconds'] as num?)?.toInt() ?? 12).clamp(5, 60);
     final ts = DateTime.now().millisecondsSinceEpoch;
-    final imgRes = await _transport.getBytes(
-      '/Barcode.ashx?code=${Uri.encodeQueryComponent(code)}&t=$ts',
-      headers: {'Referer': messUrl},
-    );
-    if (imgRes.isErr) return PortalErr(imgRes.failureOrNull!);
+    final imgPath = '/Barcode.ashx?code=${Uri.encodeQueryComponent(code)}&t=$ts';
+    final Uint8List imageBytes;
+    if (browserTransport != null) {
+      final binRes = await browserTransport!.fetchBinary(imgPath);
+      if (!binRes.ok || binRes.bytes == null || binRes.bytes!.isEmpty) {
+        return PortalErr(
+          PortalFailure(
+            code: _mapBrowserErrorCode(binRes.errorCode),
+            message: binRes.message ?? 'Could not fetch mess barcode image.',
+          ),
+        );
+      }
+      imageBytes = binRes.bytes!;
+    } else {
+      final imgRes = await _transport.getBytes(
+        imgPath,
+        headers: {'Referer': messUrl},
+      );
+      if (imgRes.isErr) return PortalErr(imgRes.failureOrNull!);
+      imageBytes = imgRes.dataOrNull!;
+    }
 
     return PortalOk(
       MessBarcodeToken(
@@ -1409,7 +1940,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
         validSeconds: validSeconds,
         sessionExpired: false,
         fetchedAtUtc: DateTime.now().toUtc(),
-        imageBytes: imgRes.dataOrNull!,
+        imageBytes: imageBytes,
       ),
     );
   }

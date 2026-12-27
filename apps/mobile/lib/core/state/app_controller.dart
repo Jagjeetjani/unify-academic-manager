@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../services/background_sync_service.dart';
+import '../services/cuims_webview_transport.dart';
 import '../services/debug_capture_service.dart';
 import '../services/notification_service.dart';
 import '../services/secure_credentials.dart';
@@ -108,6 +110,8 @@ class AppController extends StateNotifier<AppState> {
   final SecureCredentialsStore _creds;
   final PortalRegistry _registry;
   final DebugCaptureService _debugCapture = DebugCaptureService();
+  final CuimsBrowserTransport? _browserTransport =
+      (!kIsWeb && Platform.isAndroid) ? CuimsWebViewTransport() : null;
   PortalAdapter? _activeAdapter;
   final Map<String, DateTime> _lastRefreshByScope = {};
   final Set<String> _loadingSections = {};
@@ -145,9 +149,16 @@ class AppController extends StateNotifier<AppState> {
 
   PortalAdapter _createLiveAdapter(PortalBundle bundle) {
     if (kDebugMode && state.debugCaptureEnabled) {
-      return CuimsMohaliAdapter(bundle: bundle, debugCapture: _debugCapture);
+      return CuimsMohaliAdapter(
+        bundle: bundle,
+        browserTransport: _browserTransport,
+        debugCapture: _debugCapture,
+      );
     }
-    return CuimsMohaliAdapter(bundle: bundle);
+    return CuimsMohaliAdapter(
+      bundle: bundle,
+      browserTransport: _browserTransport,
+    );
   }
 
   bool _checkCooldown(String scope) {

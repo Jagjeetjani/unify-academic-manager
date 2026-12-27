@@ -894,5 +894,185 @@ void main() {
       expect(PortalBundle.cuimsDefault().pacing.pageMinDelayMs, 4200);
       expect(PortalBundle.cuimsDefault().pacing.minDelayMs, 450);
     });
+
+    test('CuimsMohaliAdapter routes login, OCR retry, Attendance GetReport, Marks dropdown & error guard via CuimsBrowserTransport', () async {
+      final fake = _FakeBrowserTransport();
+      final adapter = CuimsMohaliAdapter(browserTransport: fake);
+
+      var solverCalls = 0;
+      final loginRes = await adapter.login(
+        const PortalCredentials(uid: 'TESTUID1', password: 'pw'),
+        captchaSolver: _FnCaptchaSolver((challenge) async {
+          solverCalls++;
+          // First attempt returns wrong text; second attempt returns valid text.
+          return solverCalls == 1 ? 'BAD1' : 'GOOD';
+        }),
+      );
+      expect(loginRes.isOk, isTrue);
+      expect(solverCalls, 2);
+      expect(fake.step2Submits, ['BAD1', 'GOOD']);
+      expect(adapter.exportCookiesJson(), contains('ASP.NET_SessionId'));
+
+      final attRes = await adapter.fetchAttendance();
+      expect(attRes.isOk, isTrue);
+      expect(attRes.dataOrNull, hasLength(2));
+      expect(attRes.dataOrNull!.first.encryptCode, 'ENC_OS_01');
+
+      final marksRes = await adapter.fetchMarks();
+      expect(marksRes.isOk, isTrue);
+      expect(marksRes.dataOrNull, hasLength(1));
+      expect(fake.selectedDropdownValues, contains('26271'));
+
+      fake.nextPageError = true;
+      final errRes = await adapter.fetchTimetable();
+      expect(errRes.isErr, isTrue);
+      expect(errRes.failureOrNull?.code, PortalErrorCode.portalDown);
+    });
   });
+}
+
+class _FnCaptchaSolver implements CaptchaSolver {
+  _FnCaptchaSolver(this._fn);
+  final Future<String?> Function(CaptchaChallenge) _fn;
+
+  @override
+  Future<String?> solve(CaptchaChallenge challenge) => _fn(challenge);
+}
+
+class _FakeBrowserTransport implements CuimsBrowserTransport {
+  final List<String> step2Submits = [];
+  final List<String> selectedDropdownValues = [];
+  bool nextPageError = false;
+  final Uint8List _dummyPng = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 0]);
+
+  @override
+  Future<BrowserStep1Result> startLoginStep1(String uid) async => BrowserStep1Result(
+        ok: true,
+        captchaBytes: _dummyPng,
+        step2Url: 'https://students.cuchd.in/Login.aspx?identifier1=x&identifier2=y',
+        html: '<html><body><img id="imgCaptcha"/></body></html>',
+      );
+
+  @override
+  Future<Uint8List?> reloadCaptcha() async => _dummyPng;
+
+  @override
+  Future<BrowserStep2Result> submitLoginStep2({
+    required String password,
+    required String captchaText,
+  }) async {
+    step2Submits.add(captchaText);
+    if (captchaText != 'GOOD') {
+      return BrowserStep2Result(
+        ok: false,
+        errorCode: 'captchaRejected',
+        message: 'Invalid CAPTCHA',
+        captchaBytes: _dummyPng,
+      );
+    }
+    return const BrowserStep2Result(
+      ok: true,
+      finalUrl: 'https://students.cuchd.in/StudentHome.aspx',
+      html: '<html><body><a class="a-uims-nav" href="/frmMyTimeTable.aspx">My Time Table</a></body></html>',
+      cookieHeader: 'ASP.NET_SessionId=FAKE24CHARSESSIONID12345; UIMSLoginCookie12/28/2026=FAKEVAL',
+    );
+  }
+
+  @override
+  Future<BrowserPageResult> fetchPage(
+    String path, {
+    String? waitForSelector,
+    int extraWaitMs = 0,
+  }) async {
+    if (nextPageError) {
+      nextPageError = false;
+      return const BrowserPageResult(
+        ok: true,
+        finalUrl: 'https://students.cuchd.in/error.html',
+        html: '<html><head><title>UIMS Error</title></head><body>Whoops, Something broke!</body></html>',
+      );
+    }
+    if (path.contains('AttendanceSummary')) {
+      return BrowserPageResult(
+        ok: true,
+        finalUrl: 'https://students.cuchd.in$path',
+        html: File('test/fixtures/attendance_init.html').readAsStringSync(),
+      );
+    }
+    if (path.contains('frmStudentMarksView')) {
+      return BrowserPageResult(
+        ok: true,
+        finalUrl: 'https://students.cuchd.in$path',
+        html: '''
+          <html><body>
+            <select id="ContentPlaceHolder1_wucStudentMarksView_ddlCAndPSession">
+              <option selected="selected" value="26272">CurrentSession-26272</option>
+              <option value="26271">PreviousSession-26271</option>
+            </select>
+            <div id="accordion"><p>No Record Found till date.</p></div>
+          </body></html>
+        ''',
+      );
+    }
+    return BrowserPageResult(
+      ok: true,
+      finalUrl: 'https://students.cuchd.in$path',
+      html: '<html><body>ok</body></html>',
+    );
+  }
+
+  @override
+  Future<BrowserWebMethodResult> postWebMethod(String path, String jsonBody) async {
+    if (path.contains('GetReport')) {
+      return BrowserWebMethodResult(
+        ok: true,
+        statusCode: 200,
+        body: File('test/fixtures/attendance_getreport.json').readAsStringSync(),
+        finalUrl: 'https://students.cuchd.in$path',
+      );
+    }
+    return BrowserWebMethodResult(
+      ok: true,
+      statusCode: 200,
+      body: '{"d":"0@@0"}',
+      finalUrl: 'https://students.cuchd.in$path',
+    );
+  }
+
+  @override
+  Future<BrowserPageResult> selectDropdownAndWait({
+    required String selectCss,
+    required String optionValue,
+    int waitMs = 2500,
+  }) async {
+    selectedDropdownValues.add(optionValue);
+    return const BrowserPageResult(
+      ok: true,
+      finalUrl: 'https://students.cuchd.in/frmStudentMarksView.aspx',
+      html: '''
+        <html><body>
+          <div id="accordion">
+            <h3>Operating Systems (23CSH-312)</h3>
+            <div><table>
+              <tr><th>Exam Description</th><th>Max. Marks</th><th>Marks Obtd.</th></tr>
+              <tr><td>MST-1 Hybrid</td><td>20</td><td>18</td></tr>
+            </table></div>
+          </div>
+        </body></html>
+      ''',
+    );
+  }
+
+  @override
+  Future<BrowserBinaryResult> fetchBinary(String path) async =>
+      BrowserBinaryResult(ok: true, statusCode: 200, bytes: _dummyPng);
+
+  @override
+  Future<void> hydrateCookies(String cookieHeader) async {}
+
+  @override
+  Future<String> getCookies() async => '';
+
+  @override
+  Future<void> clearSession() async {}
 }
