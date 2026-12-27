@@ -41,6 +41,7 @@ abstract interface class CuimsDebugCaptureSink {
     required String html,
     int? parsedCount,
     String? warning,
+    Map<String, dynamic>? httpTrace,
   });
 
   Future<void> saveCaptcha(

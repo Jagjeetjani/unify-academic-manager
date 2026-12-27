@@ -317,7 +317,8 @@ class CuimsParsers {
   }
 
   /// Parses `POST /StudentHome.aspx/DisplayAnnouncements` JSON response,
-  /// stripping the `--IsNewAnnouncement--<flag>--IsNewAnnouncement--` wrapper.
+  /// stripping the `--IsNewAnnouncement--<flag>--IsNewAnnouncement--` wrapper
+  /// and ignoring inline `<style>` / `<script>` tags and survey forms.
   List<NoticeItem> parseAnnouncementsWebMethod(String webMethodResponseBody) {
     final decoded = jsonDecode(webMethodResponseBody);
     final d =
@@ -327,13 +328,20 @@ class CuimsParsers {
     final html = parts.length >= 3 ? parts[2] : d;
     final doc = WebFormsHelper.parseHtml(html);
 
+    // Strip embedded <style>, <script>, and form/survey nodes before extracting text.
+    for (final noisy in doc.querySelectorAll('style, script, noscript, select')) {
+      noisy.remove();
+    }
+
     final list = <NoticeItem>[];
-    final cards = doc.querySelectorAll(
-      '#div_Announcements .announcement-item, #div_Announcements .panel, #div_Announcements li, #div_Announcements > div > div',
+    final container = doc.querySelector('#div_Announcements, .div_Announcements');
+    if (container == null) return const [];
+
+    final cards = container.querySelectorAll(
+      '.announcement-item, .panel, li, .media, > div > div',
     );
     final seen = <String>{};
-    for (var i = 0; i < cards.length; i++) {
-      final el = cards[i];
+    for (final el in cards) {
       if (el.querySelectorAll('form, select').isNotEmpty) continue;
       final idStr = (el.attributes['id'] ?? '').toLowerCase();
       if (idStr.contains('survey') ||
@@ -342,10 +350,14 @@ class CuimsParsers {
         continue;
       }
       final heading =
-          el.querySelector('h4, h5, h6, strong, .title, .announcement-title');
+          el.querySelector('h4, h5, h6, strong, b, .title, .announcement-title');
       final title = WebFormsHelper.cleanText(heading?.text ?? '');
       final fullText = WebFormsHelper.cleanText(el.text);
-      if (title.isEmpty && fullText.length < 10) continue;
+      if (fullText.length < 10) continue;
+      final lower = fullText.toLowerCase();
+      if (lower.contains('no announcement') || lower.contains('no record')) {
+        continue;
+      }
       final resolvedTitle = title.isNotEmpty
           ? title
           : (fullText.length > 90 ? '${fullText.substring(0, 90)}...' : fullText);
@@ -364,9 +376,9 @@ class CuimsParsers {
     }
 
     if (list.isEmpty) {
-      final container = doc.querySelector('#div_Announcements') ?? doc.body;
-      final rows = container?.querySelectorAll('p, tr, .media') ?? const [];
+      final rows = container.querySelectorAll('p, tr, div');
       for (final row in rows) {
+        if (row.children.any((c) => c.localName == 'div')) continue;
         final text = WebFormsHelper.cleanText(row.text);
         if (text.length < 12 || !seen.add(text)) continue;
         final lower = text.toLowerCase();
@@ -386,8 +398,9 @@ class CuimsParsers {
   }
 
   /// Parses `POST /StudentHome.aspx/DisplayStudentMyMessages` JSON response,
-  /// stripping the `----StudentMyMessages----` delimiters.
-  List<NoticeItem> parseMyMessagesWebMethod(String webMethodResponseBody) {
+  /// matching CUIMS's real `<div class="divStudentMyMessages"><div class="... imp-msg-list"><ul><li>`
+  /// markup (class selector, NOT ID) and excluding `.imp-msg-footer` tab labels.
+  List<NoticeItem> parseStudentMessagesWebMethod(String webMethodResponseBody) {
     final decoded = jsonDecode(webMethodResponseBody);
     final d =
         decoded is Map<String, dynamic> ? (decoded['d'] ?? '').toString() : '';
@@ -396,26 +409,53 @@ class CuimsParsers {
     final html = parts.length >= 2 ? parts[1] : d;
     final doc = WebFormsHelper.parseHtml(html);
 
-    final list = <NoticeItem>[];
-    final items = doc.querySelectorAll(
-      '#divStudentMyMessages li, #divStudentMyMessages tr, #divStudentMyMessages .media, #divStudentMyMessages p',
+    for (final noisy in doc.querySelectorAll('style, script, noscript, .imp-msg-footer')) {
+      noisy.remove();
+    }
+
+    final root = doc.querySelector(
+      '.divStudentMyMessages .imp-msg-list, #divStudentMyMessages .imp-msg-list, .divStudentMyMessages, #divStudentMyMessages',
     );
+    if (root == null) return const [];
+
+    final list = <NoticeItem>[];
+    final items = root.querySelectorAll('li, tr, p');
     final seen = <String>{};
     for (final el in items) {
-      final text = WebFormsHelper.cleanText(el.text);
-      if (text.length < 10 || !seen.add(text)) continue;
-      final lower = text.toLowerCase();
-      if (lower.contains('no message') || lower.contains('no record')) continue;
+      // Skip outer <li> when it simply wraps a nested <p> that will be parsed cleanly.
+      if (el.localName == 'li' && el.querySelector('p') != null) continue;
+      final rawText = WebFormsHelper.cleanText(el.text)
+          .replaceFirst(RegExp(r'^\d+\.\s*'), '')
+          .trim();
+      if (rawText.length < 10 || !seen.add(rawText)) continue;
+      final lower = rawText.toLowerCase();
+      if (lower.contains('no message') ||
+          lower.contains('no record') ||
+          lower == 'leave message' ||
+          lower == 'other message') {
+        continue;
+      }
+      final boldEl = el.querySelector('b, strong');
+      final boldTxt = WebFormsHelper.cleanText(boldEl?.text ?? '');
+      final dateMatch = RegExp(
+        r'\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{2}[/-]\d{2}[/-]\d{4}\b',
+      ).firstMatch(rawText);
+      final title = rawText.length > 72 ? '${rawText.substring(0, 72)}...' : rawText;
       list.add(NoticeItem(
         id: 'msg_${list.length}',
-        title: text.length > 80 ? '${text.substring(0, 80)}...' : text,
-        body: text,
-        date: '',
+        title: title,
+        body: rawText,
+        date: dateMatch?.group(0) ?? '',
         category: 'Important',
+        sender: boldTxt.length <= 40 ? boldTxt : '',
       ));
     }
     return list;
   }
+
+  /// Backward-compatible alias for [parseStudentMessagesWebMethod].
+  List<NoticeItem> parseMyMessagesWebMethod(String webMethodResponseBody) =>
+      parseStudentMessagesWebMethod(webMethodResponseBody);
 
   List<SubjectAttendance> parseAttendance(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);

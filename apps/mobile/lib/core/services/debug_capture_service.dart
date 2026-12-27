@@ -61,6 +61,7 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
     required String html,
     int? parsedCount,
     String? warning,
+    Map<String, dynamic>? httpTrace,
   }) async {
     if (!kDebugMode) return;
     try {
@@ -76,6 +77,7 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
         'byteLength': bytes.length,
         if (parsedCount != null) 'parsedCount': parsedCount,
         if (warning != null && warning.isNotEmpty) 'warning': warning,
+        if (httpTrace != null) 'httpTrace': httpTrace,
         'capturedAtUtc': DateTime.now().toUtc().toIso8601String(),
       };
     } catch (e) {

@@ -8,7 +8,7 @@ import 'package:portal_engine/portal_engine.dart';
 class WidgetSyncService {
   const WidgetSyncService._();
 
-  static const String androidWidgetName = 'CuPulseTimetableWidget';
+  static const String androidWidgetName = 'widget.CuPulseTimetableWidget';
   static const String timetableKey = 'timetable_data';
 
   static Future<void> pushTimetable(List<TimetableSlot> slots) async {

@@ -38,6 +38,45 @@ class CuimsMohaliAdapter implements PortalAdapter {
   String _attendanceEncryptedUid = '';
   String _attendanceSession = '';
   bool _homeVisited = false;
+  String _cachedHomeHtml = '';
+  final Map<String, String> _dynamicMenuHrefs = {};
+
+  String _endpointFor(String key, String fallback) =>
+      _dynamicMenuHrefs[key] ?? bundle.endpoint(key, fallback);
+
+  void _extractDynamicMenu(String homeHtml) {
+    final doc = WebFormsHelper.parseHtml(homeHtml);
+    final links = doc.querySelectorAll('a.a-uims-nav[href]');
+    for (final a in links) {
+      final href = (a.attributes['href'] ?? '').trim();
+      final label = WebFormsHelper.cleanText(a.text).toLowerCase();
+      if (href.isEmpty || href.startsWith('javascript:')) continue;
+      final normalized = href.startsWith('/') ? href : '/$href';
+      if (label == 'my attendance') {
+        _dynamicMenuHrefs['attendance'] = normalized;
+      } else if (label == 'my time table') {
+        _dynamicMenuHrefs['timetable'] = normalized;
+      } else if (label.contains('student marks view regular')) {
+        _dynamicMenuHrefs['marks'] = normalized;
+      } else if (label.contains('result ( regular )')) {
+        _dynamicMenuHrefs['results'] = normalized;
+      } else if (label == 'my date sheet') {
+        _dynamicMenuHrefs['dateSheet'] = normalized;
+      } else if (label.contains('my courses and lecture plan')) {
+        _dynamicMenuHrefs['courses'] = normalized;
+      } else if (label.contains('accounts statement')) {
+        _dynamicMenuHrefs['feeDetails'] = normalized;
+      } else if (label.contains('accounts reciept') || label.contains('accounts receipt')) {
+        _dynamicMenuHrefs['feeReceipts'] = normalized;
+      } else if (normalized.toLowerCase().contains('frmstudenhosteldetails.aspx')) {
+        _dynamicMenuHrefs['hostel'] = normalized;
+      } else if (label == 'hostel leave') {
+        _dynamicMenuHrefs['hostelLeave'] = normalized;
+      } else if (label.contains('dll mooc coordinator')) {
+        _dynamicMenuHrefs['moocCoordinators'] = normalized;
+      }
+    }
+  }
 
   String get _homeUrl => Uri.parse(bundle.baseUrl)
       .resolve(bundle.endpoint('studentHome', '/StudentHome.aspx'))
@@ -101,6 +140,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
         warning: expired
             ? 'Session expired'
             : (errored ? 'Redirected to error.html' : null),
+        httpTrace: data.trace?.toJson(),
       );
     }
     if (expired) {
@@ -151,6 +191,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
       );
     }
     _homeVisited = true;
+    _cachedHomeHtml = data.body;
+    _extractDynamicMenu(data.body);
     return const PortalOk(null);
   }
 
@@ -179,6 +221,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       statusCode: step1Data.statusCode,
       finalUri: step1Data.finalUri,
       html: step1Data.body,
+      httpTrace: step1Data.trace?.toJson(),
     );
     final doc1 = WebFormsHelper.parseHtml(step1Data.body);
     if (!WebFormsHelper.hasViewState(doc1)) {
@@ -222,6 +265,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       statusCode: step2Res.dataOrNull!.statusCode,
       finalUri: step2Uri,
       html: step2Body,
+      httpTrace: step2Res.dataOrNull!.trace?.toJson(),
     );
 
     final captchaImgSel = bundle.selector('captchaImage', '#imgCaptcha');
@@ -320,10 +364,13 @@ class CuimsMohaliAdapter implements PortalAdapter {
           statusCode: d.statusCode,
           finalUri: d.finalUri,
           html: d.body,
+          httpTrace: d.trace?.toJson(),
         );
         if (!WebFormsHelper.isLoginPage(d.body, finalUri: d.finalUri) &&
             !WebFormsHelper.isErrorPage(d.body, finalUri: d.finalUri)) {
           _homeVisited = true;
+          _cachedHomeHtml = d.body;
+          _extractDynamicMenu(d.body);
           return;
         }
       }
@@ -338,6 +385,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
       if (!WebFormsHelper.isLoginPage(d.body, finalUri: d.finalUri) &&
           !WebFormsHelper.isErrorPage(d.body, finalUri: d.finalUri)) {
         _homeVisited = true;
+        _cachedHomeHtml = d.body;
+        _extractDynamicMenu(d.body);
       }
     }
   }
@@ -395,6 +444,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
   }) async {
     try {
       _homeVisited = false;
+      _cachedHomeHtml = '';
+      _dynamicMenuHrefs.clear();
       _attendanceEncryptedUid = '';
       _attendanceSession = '';
 
@@ -518,6 +569,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
           statusCode: resData.statusCode,
           finalUri: resData.finalUri,
           html: body,
+          httpTrace: resData.trace?.toJson(),
         );
 
         if (!WebFormsHelper.isLoginPage(body, finalUri: resData.finalUri) &&
@@ -625,6 +677,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
   @override
   Future<void> logout() async {
     _homeVisited = false;
+    _cachedHomeHtml = '';
+    _dynamicMenuHrefs.clear();
     _attendanceEncryptedUid = '';
     _attendanceSession = '';
     await _transport.clearCookies();
@@ -641,7 +695,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       if (homeCheck.isErr) return PortalErr(homeCheck.failureOrNull!);
     }
     final res = await _transport.get(
-      bundle.endpoint(endpointKey, fallback),
+      _endpointFor(endpointKey, fallback),
       headers: _homeRefererHeaders,
     );
     if (res.isErr) {
@@ -664,6 +718,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
         warning: expired
             ? 'Redirected to login page (session expired)'
             : (errored ? 'Redirected to CUIMS error.html' : null),
+        httpTrace: data.trace?.toJson(),
       );
     }
     if (expired) {
@@ -940,6 +995,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
         statusCode: deltaRes.dataOrNull!.statusCode,
         finalUri: deltaRes.dataOrNull!.finalUri,
         html: deltaBody,
+        httpTrace: deltaRes.dataOrNull!.trace?.toJson(),
       );
       final parsed = _parsers.parseMarksFromDelta(deltaBody);
       if (parsed.isNotEmpty) {
@@ -1071,14 +1127,28 @@ class CuimsMohaliAdapter implements PortalAdapter {
 
   @override
   Future<PortalResult<List<NoticeItem>>> fetchNotices() async {
-    final homeRes = await _fetchAuthenticatedHtml(
-      'studentHome',
-      '/StudentHome.aspx',
-      captureFile: 'notices.html',
-      ensureHome: false,
-    );
-    if (homeRes.isErr) return PortalErr(homeRes.failureOrNull!);
-    _homeVisited = true;
+    String homeHtml = _cachedHomeHtml;
+    if (homeHtml.isEmpty) {
+      final homeRes = await _fetchAuthenticatedHtml(
+        'studentHome',
+        '/StudentHome.aspx',
+        captureFile: 'notices.html',
+        ensureHome: false,
+      );
+      if (homeRes.isErr) return PortalErr(homeRes.failureOrNull!);
+      homeHtml = homeRes.dataOrNull!;
+      _homeVisited = true;
+      _cachedHomeHtml = homeHtml;
+      _extractDynamicMenu(homeHtml);
+    } else {
+      await debugCapture?.saveHtml(
+        'notices.html',
+        statusCode: 200,
+        finalUri: Uri.parse(_homeUrl),
+        html: homeHtml,
+        warning: 'Reused StudentHome HTML from post-login handshake',
+      );
+    }
 
     final items = <NoticeItem>[];
     final annRes = await postWebMethod(
@@ -1107,7 +1177,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
     if (msgRes.isOk) {
       try {
-        final parsed = _parsers.parseMyMessagesWebMethod(msgRes.dataOrNull!);
+        final parsed = _parsers.parseStudentMessagesWebMethod(msgRes.dataOrNull!);
         items.addAll(parsed);
         await debugCapture?.updateMeta('messages_webmethod.json', {
           'parsedCount': parsed.length,
@@ -1120,7 +1190,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     }
 
     if (items.isEmpty) {
-      items.addAll(_parsers.parseNotices(homeRes.dataOrNull!));
+      items.addAll(_parsers.parseNotices(homeHtml));
     }
     await debugCapture?.updateMeta('notices.html', {'parsedCount': items.length});
     return PortalOk(items);
@@ -1253,19 +1323,16 @@ class CuimsMohaliAdapter implements PortalAdapter {
       return previous ?? fallback;
     }
 
-    // Visit StudentHome.aspx FIRST so CUIMS session state & notices load cleanly
-    // before any sub-page requests.
-    final noticesRes = await guardSection('home & notices', 1, fetchNotices);
-    if (noticesRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
-      return PortalErr(noticesRes.failureOrNull!);
+    // Ensure StudentHome.aspx menu HTML has been loaded once (without calling
+    // DisplayAnnouncements / DisplayStudentMyMessages yet, which in Capture #2
+    // preceded the menu-content wipe on subsequent pages).
+    onProgress?.call('Initializing CUIMS session (1/$total)...', 0, total);
+    final homeInit = await _ensureHomeVisited();
+    if (homeInit.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(homeInit.failureOrNull!);
     }
-    final notices = keepOr(
-      'Notices',
-      noticesRes,
-      previousSnapshot?.notices,
-      const <NoticeItem>[],
-    );
 
+    // Fetch proven-working SSR pages BEFORE experimental/query-param pages & WebMethods.
     final profileRes = await guardSection('profile', 2, fetchProfile);
     if (profileRes.isErr &&
         profileRes.failureOrNull!.code == PortalErrorCode.sessionExpired) {
@@ -1279,18 +1346,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       warnings.add('Profile kept cached (${profileRes.failureOrNull!.message})');
     }
 
-    final attendanceRes = await guardSection('attendance', 3, fetchAttendance);
-    if (attendanceRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
-      return PortalErr(attendanceRes.failureOrNull!);
-    }
-    final attendance = keepOr(
-      'Attendance',
-      attendanceRes,
-      previousSnapshot?.attendance,
-      const <SubjectAttendance>[],
-    );
-
-    final timetableRes = await guardSection('timetable', 4, fetchTimetable);
+    final timetableRes = await guardSection('timetable', 3, fetchTimetable);
     if (timetableRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
       return PortalErr(timetableRes.failureOrNull!);
     }
@@ -1301,7 +1357,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       const <TimetableSlot>[],
     );
 
-    final marksRes = await guardSection('marks', 5, fetchMarks);
+    final marksRes = await guardSection('marks', 4, fetchMarks);
     if (marksRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
       return PortalErr(marksRes.failureOrNull!);
     }
@@ -1312,7 +1368,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       const <SubjectMarks>[],
     );
 
-    final resultsRes = await guardSection('results', 6, fetchResults);
+    final resultsRes = await guardSection('results', 5, fetchResults);
     if (resultsRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
       return PortalErr(resultsRes.failureOrNull!);
     }
@@ -1321,6 +1377,17 @@ class CuimsMohaliAdapter implements PortalAdapter {
       resultsRes,
       previousSnapshot?.results,
       const <SemesterResult>[],
+    );
+
+    final attendanceRes = await guardSection('attendance', 6, fetchAttendance);
+    if (attendanceRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+      return PortalErr(attendanceRes.failureOrNull!);
+    }
+    final attendance = keepOr(
+      'Attendance',
+      attendanceRes,
+      previousSnapshot?.attendance,
+      const <SubjectAttendance>[],
     );
 
     final dateSheetRes = await guardSection('date sheet', 7, fetchDateSheet);
@@ -1375,8 +1442,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
             return previousSnapshot?.hostel;
           }();
 
-    // Fast hostel leave history only (Duty Leave loads lazily on demand in LeavesPage).
-    final leavesRes = await guardSection('leaves & MOOCs', 11, fetchLeaves);
+    // Fast hostel leave history + MOOCs, then StudentHome WebMethods LAST.
+    final leavesRes = await guardSection('leaves, MOOCs & notices', 11, fetchLeaves);
     final leaves = keepOr(
       'Leaves',
       leavesRes,
@@ -1389,6 +1456,13 @@ class CuimsMohaliAdapter implements PortalAdapter {
       moocsRes,
       previousSnapshot?.moocCoordinators,
       const <MoocCoordinator>[],
+    );
+    final noticesRes = await fetchNotices();
+    final notices = keepOr(
+      'Notices',
+      noticesRes,
+      previousSnapshot?.notices,
+      const <NoticeItem>[],
     );
 
     await debugCapture?.flushSummary();

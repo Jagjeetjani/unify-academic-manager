@@ -570,5 +570,98 @@ void main() {
       expect(token.sessionExpired, isFalse);
       expect(token.validSeconds, 12);
     });
+
+    test('messages_webmethod.json parses .divStudentMyMessages items and ignores footer tabs', () {
+      final msgs = parsers.parseStudentMessagesWebMethod(
+        fixture('messages_webmethod.json'),
+      );
+      expect(msgs, hasLength(1));
+      expect(msgs.first.body, contains('submit pending sample documents'));
+      expect(msgs.first.body, isNot(startsWith('1.')));
+      expect(msgs.first.body, isNot(contains('Leave Message')));
+      expect(msgs.first.body, isNot(contains('Other Message')));
+      expect(msgs.first.date, '30 Dec 2026');
+      expect(msgs.first.category, 'Important');
+    });
+
+    test('announcements_webmethod.json handles empty div_Announcements cleanly', () {
+      const emptyResp = '{"d":"--IsNewAnnouncement--1--IsNewAnnouncement--<form><div id=\\"div_Announcements\\"><style>.stickto_top{color:red;}</style></div></form>"}';
+      expect(parsers.parseAnnouncementsWebMethod(emptyResp), isEmpty);
+    });
+
+    test('LenientCookieJar ignores empty cookie deletes from error.html and masks trace URIs', () {
+      final jar = LenientCookieJar();
+      jar.saveFromHeaders(
+        Uri.parse('https://students.cuchd.in/StudentHome.aspx'),
+        ['ASP.NET_SessionId=KEEP_ME; Path=/'],
+      );
+      jar.saveFromHeaders(
+        Uri.parse('https://students.cuchd.in/error.html'),
+        ['ASP.NET_SessionId=; Path=/'],
+        ignoreEmptyDeletes: true,
+      );
+      expect(
+        jar.cookieHeaderFor(Uri.parse('https://students.cuchd.in/frmMyTimeTable.aspx')),
+        contains('ASP.NET_SessionId=KEEP_ME'),
+      );
+
+      final scrubbed = PortalTransport.scrubUriForTrace(
+        Uri.parse('https://students.cuchd.in/Login.aspx?identifier1=SECRET1&identifier2=SECRET2'),
+      );
+      expect(scrubbed, '/Login.aspx?identifier1=<MASKED>&identifier2=<MASKED>');
+      expect(scrubbed, isNot(contains('SECRET')));
+
+      final keptType = PortalTransport.scrubUriForTrace(
+        Uri.parse('https://students.cuchd.in/frmStudentCourseWiseAttendanceSummary.aspx?type=etgkYfqBdH1fSfc255iYGw=='),
+      );
+      expect(keptType, contains('type=etgkYfqBdH1fSfc255iYGw=='));
+
+      final meta = LenientCookieJar.inspectSetCookieHeaders([
+        'ASP.NET_SessionId=; Path=/',
+        'UIMSLoginCookie12/27/2026=SUPER_SECRET_VALUE; Path=/',
+      ]);
+      expect(meta[0].name, 'ASP.NET_SessionId');
+      expect(meta[0].empty, isTrue);
+      expect(meta[1].name, 'UIMSLoginCookie12/27/2026');
+      expect(meta[1].empty, isFalse);
+      expect(meta.toString(), isNot(contains('SUPER_SECRET_VALUE')));
+    });
+
+    test('postJson does not leak Content-Type or X-Requested-With onto subsequent GET', () async {
+      final captured = <String, Map<String, String>>{};
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final hdrs = <String, String>{};
+        req.headers.forEach((k, v) => hdrs[k.toLowerCase()] = v.join(','));
+        captured['${req.method} ${req.uri.path}'] = hdrs;
+        req.response.statusCode = 200;
+        req.response.write('{"d":"ok"}');
+        await req.response.close();
+      });
+
+      final base = 'http://127.0.0.1:${server.port}';
+      final bundle = PortalBundle(
+        bundleVersion: 2,
+        portalId: 'test',
+        baseUrl: base,
+        headers: const {'Accept': 'text/html'},
+        pacing: const PacingConfig(minDelayMs: 0, jitterMs: 0),
+        endpoints: const {},
+        selectors: const {},
+      );
+      final transport = PortalTransport(
+        bundle: bundle,
+        allowInsecureLocalhostForTests: true,
+      );
+      await transport.postJson('/wm', const {'a': 1});
+      final getRes = await transport.get('/page');
+
+      expect(getRes.isOk, isTrue);
+      expect(captured['POST /wm']?['x-requested-with'], 'XMLHttpRequest');
+      expect(captured['GET /page']?['x-requested-with'], isNull);
+      expect(captured['GET /page']?['content-type'], isNull);
+      expect(getRes.dataOrNull?.trace?.sentHeaderNames, isNot(contains('X-Requested-With')));
+    });
   });
 }

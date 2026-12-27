@@ -7,18 +7,79 @@ import '../core/portal_result.dart';
 import 'operation_queue.dart';
 import 'pacer.dart';
 
+class PortalRedirectHop {
+  const PortalRedirectHop({required this.status, required this.locationPath});
+  final int status;
+  final String locationPath;
+
+  Map<String, dynamic> toJson() => {
+        'status': status,
+        'location': locationPath,
+      };
+}
+
+class PortalSetCookieMeta {
+  const PortalSetCookieMeta({
+    required this.name,
+    required this.empty,
+    required this.expired,
+  });
+
+  final String name;
+  final bool empty;
+  final bool expired;
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'empty': empty,
+        'expired': expired,
+      };
+}
+
+/// Strictly zero-PII HTTP forensic trace metadata (never stores cookie values,
+/// query tokens, passwords, or response bodies).
+class PortalHttpTrace {
+  const PortalHttpTrace({
+    required this.requestedPath,
+    required this.redirectChain,
+    required this.sentCookieNames,
+    required this.receivedSetCookies,
+    required this.sentRefererPath,
+    required this.sentHeaderNames,
+  });
+
+  final String requestedPath;
+  final List<PortalRedirectHop> redirectChain;
+  final List<String> sentCookieNames;
+  final List<PortalSetCookieMeta> receivedSetCookies;
+  final String sentRefererPath;
+  final List<String> sentHeaderNames;
+
+  Map<String, dynamic> toJson() => {
+        'requestedPath': requestedPath,
+        'redirectChain': redirectChain.map((h) => h.toJson()).toList(),
+        'sentCookieNames': sentCookieNames,
+        'receivedSetCookieNames':
+            receivedSetCookies.map((c) => c.toJson()).toList(),
+        if (sentRefererPath.isNotEmpty) 'sentReferer': sentRefererPath,
+        'sentHeaders': sentHeaderNames,
+      };
+}
+
 class PortalHttpResponse {
   const PortalHttpResponse({
     required this.statusCode,
     required this.body,
     required this.finalUri,
     required this.headers,
+    this.trace,
   });
 
   final int statusCode;
   final String body;
   final Uri finalUri;
   final Map<String, List<String>> headers;
+  final PortalHttpTrace? trace;
 }
 
 class _StoredCookie {
@@ -92,7 +153,11 @@ class LenientCookieJar {
     }
   }
 
-  void saveFromHeaders(Uri uri, List<String>? setCookieHeaders) {
+  void saveFromHeaders(
+    Uri uri,
+    List<String>? setCookieHeaders, {
+    bool ignoreEmptyDeletes = false,
+  }) {
     if (setCookieHeaders == null || setCookieHeaders.isEmpty) return;
     final nowUtc = DateTime.now().toUtc();
     final host = uri.host.toLowerCase();
@@ -138,8 +203,11 @@ class LenientCookieJar {
       }
 
       final key = '$path|$name';
-      if (deleted || (expiresAtUtc != null && !expiresAtUtc.isAfter(nowUtc))) {
-        jar.remove(key);
+      final isExpired = expiresAtUtc != null && !expiresAtUtc.isAfter(nowUtc);
+      if (deleted || isExpired) {
+        if (!ignoreEmptyDeletes) {
+          jar.remove(key);
+        }
       } else {
         jar[key] = _StoredCookie(
           name: name,
@@ -150,6 +218,47 @@ class LenientCookieJar {
       }
     }
     if (jar.isEmpty) _byHost.remove(host);
+  }
+
+  /// Extracts zero-PII `Set-Cookie` metadata (names + empty/expired flags only).
+  static List<PortalSetCookieMeta> inspectSetCookieHeaders(
+    List<String>? setCookieHeaders, {
+    DateTime? nowUtc,
+  }) {
+    if (setCookieHeaders == null || setCookieHeaders.isEmpty) return const [];
+    final now = (nowUtc ?? DateTime.now()).toUtc();
+    final out = <PortalSetCookieMeta>[];
+    for (final raw in setCookieHeaders) {
+      final parts = raw.split(';');
+      if (parts.isEmpty) continue;
+      final kv = parts.first.trim();
+      final eq = kv.indexOf('=');
+      if (eq <= 0) continue;
+      final name = kv.substring(0, eq).trim();
+      final value = kv.substring(eq + 1).trim();
+      var expired = false;
+      for (final attr in parts.skip(1)) {
+        final trimmed = attr.trim();
+        final low = trimmed.toLowerCase();
+        if (low.startsWith('max-age=')) {
+          final secs = int.tryParse(trimmed.substring(8).trim());
+          if (secs != null && secs <= 0) expired = true;
+        } else if (low.startsWith('expires=')) {
+          try {
+            final parsed = HttpDate.parse(trimmed.substring(8).trim()).toUtc();
+            if (!parsed.isAfter(now)) expired = true;
+          } catch (_) {
+            // Ignore malformed date.
+          }
+        }
+      }
+      out.add(PortalSetCookieMeta(
+        name: name,
+        empty: value.isEmpty,
+        expired: expired,
+      ));
+    }
+    return out;
   }
 
   Map<String, String> cookiesFor(Uri uri) {
@@ -231,7 +340,13 @@ class _LenientCookieInterceptor extends Interceptor {
 
   @override
   void onResponse(Response<dynamic> response, ResponseInterceptorHandler handler) {
-    jar.saveFromHeaders(response.realUri, response.headers['set-cookie']);
+    final isErrPage =
+        response.realUri.path.toLowerCase().endsWith('/error.html');
+    jar.saveFromHeaders(
+      response.realUri,
+      response.headers['set-cookie'],
+      ignoreEmptyDeletes: isErrPage,
+    );
     handler.next(response);
   }
 
@@ -239,7 +354,11 @@ class _LenientCookieInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final res = err.response;
     if (res != null) {
-      jar.saveFromHeaders(res.realUri, res.headers['set-cookie']);
+      jar.saveFromHeaders(
+        res.realUri,
+        res.headers['set-cookie'],
+        ignoreEmptyDeletes: true,
+      );
     }
     handler.next(err);
   }
@@ -310,12 +429,48 @@ class PortalTransport {
     return base.resolveUri(parsed);
   }
 
+  /// Formats a URI down to path + safe query keys (masking personal/long query values
+  /// while preserving static route-mode `?type=` keys).
+  static String scrubUriForTrace(Uri uri) {
+    if (uri.queryParameters.isEmpty) return uri.path.isEmpty ? '/' : uri.path;
+    final parts = <String>[];
+    for (final entry in uri.queryParameters.entries) {
+      final k = entry.key;
+      final v = entry.value;
+      if (k.toLowerCase() == 'type' && v.length <= 48) {
+        parts.add('$k=$v');
+      } else {
+        parts.add('$k=<MASKED>');
+      }
+    }
+    return '${uri.path.isEmpty ? "/" : uri.path}?${parts.join("&")}';
+  }
+
+  static String _scrubHeaderPath(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return '';
+    final u = Uri.tryParse(rawUrl.trim());
+    if (u == null) return '';
+    return scrubUriForTrace(u);
+  }
+
   Future<PortalResult<PortalHttpResponse>> _followGet(
     Uri startUri, {
     Map<String, String>? headers,
     int maxHops = 6,
+    List<PortalRedirectHop>? initialHops,
+    List<PortalSetCookieMeta>? initialSetCookies,
+    Uri? traceOriginUri,
   }) async {
     var uri = startUri;
+    final hops = <PortalRedirectHop>[...?initialHops];
+    final setCookies = <PortalSetCookieMeta>[...?initialSetCookies];
+    final origin = traceOriginUri ?? startUri;
+    final sentCookies = _cookieJar.cookiesFor(origin).keys.toList()..sort();
+    final sentHeaderNames = (headers?.keys.toList() ?? <String>[])..sort();
+    final sentReferer = _scrubHeaderPath(
+      headers?['Referer'] ?? headers?['referer'],
+    );
+
     for (var hop = 0; hop <= maxHops; hop++) {
       if (!_isAllowedUri(uri)) {
         return const PortalErr(
@@ -330,6 +485,9 @@ class PortalTransport {
         options: Options(headers: headers, responseType: ResponseType.plain),
       );
       final status = res.statusCode ?? 0;
+      setCookies.addAll(
+        LenientCookieJar.inspectSetCookieHeaders(res.headers['set-cookie']),
+      );
       if (status >= 300 && status < 400) {
         final loc = res.headers.value('location');
         if (loc == null || loc.isEmpty) {
@@ -338,9 +496,22 @@ class PortalTransport {
             body: res.data ?? '',
             finalUri: uri,
             headers: res.headers.map,
+            trace: PortalHttpTrace(
+              requestedPath: scrubUriForTrace(origin),
+              redirectChain: hops,
+              sentCookieNames: sentCookies,
+              receivedSetCookies: setCookies,
+              sentRefererPath: sentReferer,
+              sentHeaderNames: sentHeaderNames,
+            ),
           ));
         }
-        uri = uri.resolve(loc);
+        final nextUri = uri.resolve(loc);
+        hops.add(PortalRedirectHop(
+          status: status,
+          locationPath: scrubUriForTrace(nextUri),
+        ));
+        uri = nextUri;
         continue;
       }
       return PortalOk(PortalHttpResponse(
@@ -348,6 +519,14 @@ class PortalTransport {
         body: res.data ?? '',
         finalUri: uri,
         headers: res.headers.map,
+        trace: PortalHttpTrace(
+          requestedPath: scrubUriForTrace(origin),
+          redirectChain: hops,
+          sentCookieNames: sentCookies,
+          receivedSetCookies: setCookies,
+          sentRefererPath: sentReferer,
+          sentHeaderNames: sentHeaderNames,
+        ),
       ));
     }
     return const PortalErr(
@@ -399,6 +578,7 @@ class PortalTransport {
       }
       return _executeWithRetry(() async {
         await _pacer.pace();
+        final sentCookies = _cookieJar.cookiesFor(uri).keys.toList()..sort();
         final res = await _dio.post<String>(
           uri.toString(),
           data: fields,
@@ -409,14 +589,27 @@ class PortalTransport {
           ),
         );
         final status = res.statusCode ?? 0;
+        final setCookies =
+            LenientCookieJar.inspectSetCookieHeaders(res.headers['set-cookie']);
         if (status >= 300 && status < 400) {
           final loc = res.headers.value('location');
           if (loc != null && loc.isNotEmpty) {
             final next = uri.resolve(loc);
-            final r = await _followGet(next, headers: {
-              'Referer': uri.toString(),
-              ...?headers,
-            });
+            final r = await _followGet(
+              next,
+              headers: {
+                'Referer': uri.toString(),
+                ...?headers,
+              },
+              initialHops: [
+                PortalRedirectHop(
+                  status: status,
+                  locationPath: scrubUriForTrace(next),
+                ),
+              ],
+              initialSetCookies: setCookies,
+              traceOriginUri: uri,
+            );
             if (r.isErr) throw r.failureOrNull!;
             return r.dataOrNull!;
           }
@@ -426,6 +619,19 @@ class PortalTransport {
           body: res.data ?? '',
           finalUri: uri,
           headers: res.headers.map,
+          trace: PortalHttpTrace(
+            requestedPath: scrubUriForTrace(uri),
+            redirectChain: const [],
+            sentCookieNames: sentCookies,
+            receivedSetCookies: setCookies,
+            sentRefererPath: _scrubHeaderPath(
+              headers?['Referer'] ?? headers?['referer'],
+            ),
+            sentHeaderNames: ([
+              'Content-Type',
+              ...?headers?.keys,
+            ])..sort(),
+          ),
         );
       });
     });
@@ -449,15 +655,18 @@ class PortalTransport {
       }
       return _executeWithRetry(() async {
         await _pacer.pace();
+        final sentCookies = _cookieJar.cookiesFor(uri).keys.toList()..sort();
+        final mergedHeaders = <String, String>{
+          'X-Requested-With': 'XMLHttpRequest',
+          'Accept': 'application/json, text/javascript, */*; q=0.01',
+          ...?headers,
+        };
         final res = await _dio.post<String>(
           uri.toString(),
           data: emptyBody ? '' : jsonEncode(body),
           options: Options(
             contentType: 'application/json; charset=UTF-8',
-            headers: {
-              'X-Requested-With': 'XMLHttpRequest',
-              ...?headers,
-            },
+            headers: mergedHeaders,
             responseType: ResponseType.plain,
           ),
         );
@@ -466,6 +675,21 @@ class PortalTransport {
           body: res.data ?? '',
           finalUri: res.realUri,
           headers: res.headers.map,
+          trace: PortalHttpTrace(
+            requestedPath: scrubUriForTrace(uri),
+            redirectChain: const [],
+            sentCookieNames: sentCookies,
+            receivedSetCookies: LenientCookieJar.inspectSetCookieHeaders(
+              res.headers['set-cookie'],
+            ),
+            sentRefererPath: _scrubHeaderPath(
+              mergedHeaders['Referer'] ?? mergedHeaders['referer'],
+            ),
+            sentHeaderNames: ([
+              'Content-Type',
+              ...mergedHeaders.keys,
+            ])..sort(),
+          ),
         );
       });
     });
