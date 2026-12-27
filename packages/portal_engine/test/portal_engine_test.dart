@@ -829,5 +829,36 @@ void main() {
       });
       expect(killed.ocrEnabled, isFalse);
     });
+
+    test('extracts getReport positional params, parses DisplaySubjectDetails & detects delta pageRedirect', () {
+      final params = parsers.extractAttendanceReportParams(
+        fixture('attendance_init.html'),
+      );
+      expect(params, isNotNull);
+      expect(params!.encryptedUid, 'DUMMY_ENC_UID_TOKEN_01');
+      expect(params.sessionCode, '26272');
+
+      final subj = parsers.parseSubjectDetailsWebMethod(
+        fixture('subject_details_webmethod.json'),
+      );
+      expect(subj.semester, '4');
+      expect(subj.subjects, hasLength(2));
+      expect(subj.subjects[0].subjectCode, '23CSH-312');
+      expect(subj.subjects[0].attended, 83);
+      expect(subj.subjects[1].attended, 74);
+
+      const emptySubj =
+          '{"d":"<div id=\\"ctl02_div_empty_subjects\\"><table><tr><th>Subject</th><th>Sem.</th><th>%</th></tr><tr><td colspan=\\"3\\">No Subject registered in your account</td></tr></table></div>"}';
+      expect(parsers.parseSubjectDetailsWebMethod(emptySubj).subjects, isEmpty);
+
+      expect(
+        WebFormsHelper.extractDeltaRedirect('1|#||4|13|pageRedirect||%2ferror.html|'),
+        '/error.html',
+      );
+      expect(
+        WebFormsHelper.extractDeltaRedirect('1|#||4|13|pageRedirect||%2fLogin.aspx|'),
+        '/Login.aspx',
+      );
+    });
   });
 }

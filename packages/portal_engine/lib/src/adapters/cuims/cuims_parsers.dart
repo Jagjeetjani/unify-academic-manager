@@ -229,6 +229,111 @@ class CuimsParsers {
     );
   }
 
+  /// Extracts `(encryptedUid, sessionCode)` embedded by CUIMS inside
+  /// `frmStudentCourseWiseAttendanceSummary.aspx` (`setTimeout(function () {getReport("<ENC_UID>",'26272');}, 200);`).
+  ({String encryptedUid, String sessionCode})? extractAttendanceReportParams(
+    String rawHtml,
+  ) {
+    final callMatch = RegExp(
+      r'''getReport\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]*)['"]\s*\)''',
+      caseSensitive: false,
+    ).firstMatch(rawHtml);
+    final doc = WebFormsHelper.parseHtml(rawHtml);
+    final sesHidden = doc
+            .querySelector(bundle.selector('attendanceHiddenSession', '#hfdbSelSes'))
+            ?.attributes['value']
+            ?.trim() ??
+        '';
+    final sesDropdown = doc
+            .querySelector(bundle.selector('attendanceSessionDropdown', '#ddlSession'))
+            ?.querySelector('option[selected]')
+            ?.attributes['value']
+            ?.trim() ??
+        doc
+            .querySelector(bundle.selector('attendanceSessionDropdown', '#ddlSession'))
+            ?.querySelector('option')
+            ?.attributes['value']
+            ?.trim() ??
+        '';
+    final domSession = sesHidden.isNotEmpty ? sesHidden : sesDropdown;
+
+    if (callMatch != null) {
+      final encUid = callMatch.group(1)?.trim() ?? '';
+      final callSession = callMatch.group(2)?.trim() ?? '';
+      final session = callSession.isNotEmpty ? callSession : domSession;
+      if (encUid.isNotEmpty && session.isNotEmpty) {
+        return (encryptedUid: encUid, sessionCode: session);
+      }
+    }
+
+    // Legacy fallback patterns
+    final uidMatch = RegExp(
+          r'''GetReport[\s\S]{0,200}?UID['"]?\s*[:=]\s*['"]([^'"]+)['"]''',
+          caseSensitive: false,
+        ).firstMatch(rawHtml) ??
+        RegExp(
+          r'''(?:hdnUid|hfUID|hfuid|txtUID)['"][^>]*value=['"]([^'"]+)['"]''',
+          caseSensitive: false,
+        ).firstMatch(rawHtml) ??
+        RegExp(
+          r'''var\s+(?:uid|UID|encUid)\s*=\s*['"]([^'"]+)['"]''',
+        ).firstMatch(rawHtml);
+    final encUid = uidMatch?.group(1)?.trim() ?? '';
+    if (encUid.isNotEmpty && domSession.isNotEmpty) {
+      return (encryptedUid: encUid, sessionCode: domSession);
+    }
+    return null;
+  }
+
+  /// Parses `POST /StudentHome.aspx/DisplaySubjectDetails` JSON response into
+  /// fallback attendance entries plus optional semester label.
+  ({List<SubjectAttendance> subjects, String semester})
+      parseSubjectDetailsWebMethod(String webMethodResponseBody) {
+    final decoded = jsonDecode(webMethodResponseBody);
+    final rawD = decoded is Map<String, dynamic>
+        ? (decoded['d']?.toString() ?? '')
+        : '';
+    if (rawD.isEmpty) return (subjects: const [], semester: '');
+    final doc = WebFormsHelper.parseHtml(rawD);
+    if (doc.querySelector('[id*="empty_subjects"]') != null &&
+        rawD.toLowerCase().contains('no subject registered')) {
+      return (subjects: const [], semester: '');
+    }
+    for (final noisy in doc.querySelectorAll('style, script, noscript')) {
+      noisy.remove();
+    }
+    final subjects = <SubjectAttendance>[];
+    var detectedSemester = '';
+    for (final tr in doc.querySelectorAll('table tr').skip(1)) {
+      final cells = tr.querySelectorAll('td');
+      if (cells.length < 3) continue;
+      final subj = WebFormsHelper.cleanText(cells[0].text);
+      final sem = WebFormsHelper.cleanText(cells[1].text);
+      final pctRaw = WebFormsHelper.cleanText(cells[2].text);
+      final lower = subj.toLowerCase();
+      if (subj.isEmpty ||
+          lower.contains('no subject') ||
+          lower.contains('no record') ||
+          lower == 'subject') {
+        continue;
+      }
+      final pct =
+          double.tryParse(pctRaw.replaceAll(RegExp(r'[^\d.]'), '')) ?? 0.0;
+      if (detectedSemester.isEmpty && sem.isNotEmpty && sem != '0') {
+        detectedSemester = sem;
+      }
+      final codeMatch = RegExp(r'\b([A-Za-z0-9]{2,6}-?\d{3}[A-Za-z]?)\b')
+          .firstMatch(subj);
+      subjects.add(SubjectAttendance(
+        subjectCode: codeMatch?.group(1) ?? subj.split(' ').first,
+        subjectName: subj,
+        delivered: 100,
+        attended: pct.round().clamp(0, 100),
+      ));
+    }
+    return (subjects: subjects, semester: detectedSemester);
+  }
+
   /// Parses JSON array returned inside `{"d": "<JSON_ARRAY_STRING>"}` by
   /// `POST /frmStudentCourseWiseAttendanceSummary.aspx/GetReport`.
   List<SubjectAttendance> parseAttendanceJson(String webMethodResponseBody) {

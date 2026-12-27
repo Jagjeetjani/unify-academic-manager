@@ -92,6 +92,21 @@ class WebFormsHelper {
     return out;
   }
 
+  /// Extracts a URL-decoded `pageRedirect` target (e.g. `/error.html` or `/Login.aspx`)
+  /// from an ASP.NET MicrosoftAjax UpdatePanel delta response, or `null` if none.
+  static String? extractDeltaRedirect(String raw) {
+    for (final part in parseUpdatePanelDelta(raw)) {
+      if (part.type == 'pageRedirect' && part.content.isNotEmpty) {
+        try {
+          return Uri.decodeComponent(part.content);
+        } catch (_) {
+          return part.content;
+        }
+      }
+    }
+    return null;
+  }
+
   /// Detects JPEG vs PNG image format from magic bytes; defaults to `'jpg'` if unknown.
   static String detectImageExtension(List<int> bytes) {
     if (bytes.length >= 4 &&

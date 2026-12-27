@@ -871,46 +871,14 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
     final html = htmlRes.dataOrNull!;
-    final doc = WebFormsHelper.parseHtml(html);
 
-    // Extract session code & encrypted UID used by GetReport WebMethod.
-    final sesHidden = doc
-            .querySelector(bundle.selector('attendanceHiddenSession', '#hfdbSelSes'))
-            ?.attributes['value']
-            ?.trim() ??
-        '';
-    final sesDropdown = doc
-            .querySelector(bundle.selector('attendanceSessionDropdown', '#ddlSession'))
-            ?.querySelector('option[selected]')
-            ?.attributes['value']
-            ?.trim() ??
-        doc
-            .querySelector(bundle.selector('attendanceSessionDropdown', '#ddlSession'))
-            ?.querySelector('option')
-            ?.attributes['value']
-            ?.trim() ??
-        '';
-    final sessionCode = sesHidden.isNotEmpty ? sesHidden : sesDropdown;
-
-    final uidMatch = RegExp(
-      r'''GetReport[\s\S]{0,200}?UID['"]?\s*[:=]\s*['"]([^'"]+)['"]''',
-      caseSensitive: false,
-    ).firstMatch(html) ??
-        RegExp(
-          r'''(?:hdnUid|hfUID|hfuid|txtUID)['"][^>]*value=['"]([^'"]+)['"]''',
-          caseSensitive: false,
-        ).firstMatch(html) ??
-        RegExp(
-          r'''var\s+(?:uid|UID|encUid)\s*=\s*['"]([^'"]+)['"]''',
-        ).firstMatch(html);
-    final encUid = uidMatch?.group(1)?.trim() ?? '';
-
-    if (encUid.isNotEmpty && sessionCode.isNotEmpty) {
-      _attendanceEncryptedUid = encUid;
-      _attendanceSession = sessionCode;
+    final params = _parsers.extractAttendanceReportParams(html);
+    if (params != null) {
+      _attendanceEncryptedUid = params.encryptedUid;
+      _attendanceSession = params.sessionCode;
       final wmRes = await postWebMethod(
         '/frmStudentCourseWiseAttendanceSummary.aspx/GetReport',
-        {'UID': encUid, 'Session': sessionCode},
+        {'UID': params.encryptedUid, 'Session': params.sessionCode},
         referer: Uri.parse(bundle.baseUrl)
             .resolve(bundle.endpoint('attendance', defaultAttendanceUrl))
             .toString(),
@@ -1079,13 +1047,32 @@ class CuimsMohaliAdapter implements PortalAdapter {
       );
       if (deltaRes.isErr) continue;
       final deltaBody = deltaRes.dataOrNull!.body;
+      final deltaRedirect = WebFormsHelper.extractDeltaRedirect(deltaBody);
       await debugCapture?.saveHtml(
         'marks_delta_$sessionId.txt',
         statusCode: deltaRes.dataOrNull!.statusCode,
         finalUri: deltaRes.dataOrNull!.finalUri,
         html: deltaBody,
+        warning: deltaRedirect != null ? 'UpdatePanel pageRedirect: $deltaRedirect' : null,
         httpTrace: deltaRes.dataOrNull!.trace?.toJson(),
       );
+      if (deltaRedirect != null) {
+        final redirLow = deltaRedirect.toLowerCase();
+        if (redirLow.contains('login.aspx')) {
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.sessionExpired,
+              message: 'Your CUIMS session expired. Please sign in again.',
+            ),
+          );
+        }
+        return PortalErr(
+          PortalFailure(
+            code: PortalErrorCode.portalDown,
+            message: 'CUIMS redirected marks request to $deltaRedirect.',
+          ),
+        );
+      }
       final parsed = _parsers.parseMarksFromDelta(deltaBody);
       if (parsed.isNotEmpty) {
         await debugCapture?.updateMeta('marks_delta_$sessionId.txt', {
@@ -1428,39 +1415,14 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
     if (subjRes.isOk) {
       try {
-        final dec = jsonDecode(subjRes.dataOrNull!);
-        final rawD = dec is Map<String, dynamic> ? dec['d']?.toString() ?? '' : '';
-        if (rawD.isNotEmpty) {
-          final doc = WebFormsHelper.parseHtml(rawD);
-          final parsed = <SubjectAttendance>[];
-          for (final tr in doc.querySelectorAll('table tr').skip(1)) {
-            final cells = tr.querySelectorAll('td');
-            if (cells.length >= 3) {
-              final subj = WebFormsHelper.cleanText(cells[0].text);
-              final sem = WebFormsHelper.cleanText(cells[1].text);
-              final pct = double.tryParse(
-                    WebFormsHelper.cleanText(cells[2].text)
-                        .replaceAll(RegExp(r'[^\d.]'), ''),
-                  ) ??
-                  0;
-              if (subj.isNotEmpty) {
-                if (_inferredSemester.isEmpty && sem.isNotEmpty && sem != '0') {
-                  _inferredSemester = sem;
-                }
-                parsed.add(SubjectAttendance(
-                  subjectCode: subj.split(' ').first,
-                  subjectName: subj,
-                  delivered: 100,
-                  attended: pct.round(),
-                ));
-              }
-            }
-          }
-          homeFallbackAttendance = parsed;
-          await debugCapture?.updateMeta('subject_details_webmethod.json', {
-            'parsedCount': parsed.length,
-          });
+        final parsedSubj = _parsers.parseSubjectDetailsWebMethod(subjRes.dataOrNull!);
+        if (_inferredSemester.isEmpty && parsedSubj.semester.isNotEmpty) {
+          _inferredSemester = parsedSubj.semester;
         }
+        homeFallbackAttendance = parsedSubj.subjects;
+        await debugCapture?.updateMeta('subject_details_webmethod.json', {
+          'parsedCount': parsedSubj.subjects.length,
+        });
       } catch (_) {}
     }
 
