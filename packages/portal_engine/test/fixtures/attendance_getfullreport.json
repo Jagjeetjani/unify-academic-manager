@@ -1,0 +1,13 @@
+{
+  "d": {
+    "Result": "[{\"AttDate\":\"2026-12-20\",\"AttendanceType\":\"L\",\"Timing\":\"09:30 - 10:20 AM\",\"AttendanceCode\":\"P\",\"Section\":\"DEMO-A\",\"StudentGroup\":\"All\",\"StuDate\":\"2026-12-20\",\"Scode\":\"23CSH-312\",\"feedbacktext\":\"Lecture delivered\"},{\"AttDate\":\"2026-12-22\",\"AttendanceType\":\"P\",\"Timing\":\"1:40 - 2:30 PM\",\"AttendanceCode\":\"A\",\"Section\":\"DEMO-A\",\"StudentGroup\":\"B\",\"StuDate\":\"2026-12-22\",\"Scode\":\"23CSP-312\",\"feedbacktext\":\"\"}]",
+    "Id": 1,
+    "Exception": null,
+    "Status": 5,
+    "IsCanceled": false,
+    "IsCompleted": true,
+    "CreationOptions": 0,
+    "AsyncState": null,
+    "IsFaulted": false
+  }
+}

@@ -369,4 +369,197 @@ void main() {
       expect(parsed.endpoints, equals(PortalBundle.cuimsDefault().endpoints));
     });
   });
+
+  group('Sprint 2 Scrubbed Golden Fixtures', () {
+    final parsers = CuimsParsers(PortalBundle.cuimsDefault());
+
+    String fixture(String name) => File('test/fixtures/$name').readAsStringSync();
+
+    test('profile.html extracts personal, Student contact, mentor, and base64 photo', () {
+      final p = parsers.parseProfile(fixture('profile.html'), fallbackUid: 'DEMO01');
+      expect(p.uid, 'DEMO01');
+      expect(p.name, 'Aarav Sample');
+      expect(p.program, 'BE-CSE-DEMO');
+      expect(p.semester, '3');
+      expect(p.section, 'DEMO-SEC-A');
+      expect(p.batch, '2025');
+      expect(p.bloodGroup, 'O+');
+      expect(p.dateOfBirth, '01 Jan 2005');
+      expect(p.phone, '9000000002');
+      expect(p.email, 'student@example.invalid');
+      expect(p.mentorName, 'Dr. Mentor Example');
+      expect(p.mentorCabin, contains('CSE'));
+      expect(p.mentorCabin, contains('Assistant Professor'));
+      expect(p.photoBase64, startsWith('/9j/4AAQ'));
+    });
+
+    test('timetable.html maps course titles, parses cell grammar and 12h PM afternoon slots', () {
+      final slots = parsers.parseTimetable(fixture('timetable.html'));
+      expect(slots, hasLength(4));
+
+      final tueMorning = slots.firstWhere((s) => s.dayOfWeek == 'Tue');
+      expect(tueMorning.startTime, '09:30');
+      expect(tueMorning.endTime, '10:20');
+      expect(tueMorning.subjectCode, '23CSH-312');
+      expect(tueMorning.subjectName, 'Operating Systems');
+      expect(tueMorning.sessionType, 'L');
+      expect(tueMorning.group, 'All');
+      expect(tueMorning.room, 'B1-304');
+
+      final monNoon = slots.firstWhere((s) => s.dayOfWeek == 'Mon' && s.startTime == '11:10');
+      expect(monNoon.endTime, '12:00');
+      expect(monNoon.subjectName, 'Database Management Systems');
+
+      final monAfternoon = slots.firstWhere((s) => s.dayOfWeek == 'Mon' && s.subjectCode == '23CSP-312');
+      expect(monAfternoon.startTime, '13:40');
+      expect(monAfternoon.endTime, '14:30');
+      expect(monAfternoon.sessionType, 'P');
+      expect(monAfternoon.group, 'B');
+      expect(monAfternoon.room, 'C3-LAB2');
+    });
+
+    test('marks_delta.txt parses UpdatePanel delta and #accordion tables', () {
+      final delta = fixture('marks_delta.txt');
+      final hidden = WebFormsHelper.extractDeltaHiddenFields(delta);
+      expect(hidden['__VIEWSTATE'], 'DUMMY_VS_123');
+      final marks = parsers.parseMarksFromDelta(delta);
+      expect(marks, hasLength(2));
+      expect(marks[0].subjectCode, '23CSH-312');
+      expect(marks[0].components, hasLength(2));
+      expect(marks[0].components[0].obtained, 16.5);
+      expect(marks[0].components[0].maxMarks, 20);
+      expect(marks[1].subjectCode, '23CSH-314');
+      expect(marks[1].components.single.obtained, 18);
+    });
+
+    test('results.html parses all semesters ascending with real per-semester SGPA and Qualified grades', () {
+      final results = parsers.parseResults(fixture('results.html'));
+      expect(results, hasLength(2));
+      expect(results[0].semester, 'Sem 1');
+      expect(results[0].sgpa, closeTo(7.90, 0.001));
+      expect(results[0].cgpa, closeTo(8.15, 0.001));
+      expect(results[1].semester, 'Sem 2');
+      expect(results[1].sgpa, closeTo(8.40, 0.001));
+      expect(results[1].subjects.any((s) => s.grade == 'Qualified'), isTrue);
+    });
+
+    test('attendance_getreport.json parses WebMethod JSON and preserves EncryptCode', () {
+      final list = parsers.parseAttendanceJson(fixture('attendance_getreport.json'));
+      expect(list, hasLength(2));
+      expect(list[0].subjectCode, '23CSH-312');
+      expect(list[0].delivered, 28);
+      expect(list[0].attended, 20);
+      expect(list[0].dutyLeave, 2);
+      expect(list[0].medicalLeave, 1);
+      expect(list[0].effectiveAttended, 23);
+      expect(list[0].encryptCode, 'ENC_OS_01');
+      expect(list[1].type, 'P');
+      expect(list[1].encryptCode, 'ENC_OSL_01');
+    });
+
+    test('attendance_getfullreport.json unwraps C# Task<string> Result envelope', () {
+      final lectures = parsers.parseFullAttendanceReportJson(
+        fixture('attendance_getfullreport.json'),
+        subjectCode: '23CSH-312',
+      );
+      expect(lectures, hasLength(2));
+      expect(lectures[0].status, LectureStatus.present);
+      expect(lectures[0].type, 'L');
+      expect(lectures[1].status, LectureStatus.absent);
+      expect(lectures[1].type, 'P');
+    });
+
+    test('announcements_webmethod.json strips delimiter and ignores survey widgets', () {
+      final notices = parsers.parseAnnouncementsWebMethod(
+        fixture('announcements_webmethod.json'),
+      );
+      expect(notices, hasLength(2));
+      expect(notices.any((n) => n.title.contains('Exam Schedule')), isTrue);
+      expect(notices.any((n) => n.title.contains('Library Hours')), isTrue);
+      expect(notices.any((n) => n.body.contains('Skip')), isFalse);
+    });
+
+    test('datesheet_cbt_scrub.html strips Online-CBT auto-login tokens strictly', () {
+      final exams = parsers.parseDateSheet(fixture('datesheet_cbt_scrub.html'));
+      expect(exams, hasLength(2));
+      expect(exams[0].subjectCode, '23CSH-312');
+      expect(exams[0].room, 'Online-CBT (Block C1)');
+      expect(exams[0].room, isNot(contains('amcatglobal')));
+      expect(exams[0].room, isNot(contains('data=')));
+      expect(exams[0].room, isNot(contains('eyJ1c2Vy')));
+      expect(exams[1].room, 'Block B1-304');
+    });
+
+    test('error.html is rejected by WebFormsHelper.isErrorPage', () {
+      expect(WebFormsHelper.isErrorPage(fixture('error.html')), isTrue);
+      expect(
+        WebFormsHelper.isErrorPage(
+          '<html><body>ok</body></html>',
+          finalUri: Uri.parse('https://students.cuchd.in/error.html'),
+        ),
+        isTrue,
+      );
+      expect(WebFormsHelper.isErrorPage('<html><body>Student Home</body></html>'), isFalse);
+    });
+
+    test('parses real 5-col courses, 4-col receipts, hostel, hostel leaves, and 7-col MOOCs', () {
+      final courses = parsers.parseCourses('''
+        <table id="ContentPlaceHolder1_gvMyCourses">
+          <tr><th>Course Code</th><th>Course Name</th><th>Section</th><th>Type</th><th>Lecture Plan</th></tr>
+          <tr><td>23CSH-312</td><td>Operating Systems</td><td>DEMO-A</td><td>Theory</td><td>Download</td></tr>
+        </table>
+      ''');
+      expect(courses, hasLength(1));
+      expect(courses.first.section, 'DEMO-A');
+      expect(courses.first.category, 'Theory');
+
+      final fees = parsers.parseFeeStatements(
+        '<table><tr><td>Total Demand</td><td>100000</td></tr><tr><td>Total Paid</td><td>100000</td></tr></table>',
+        '''
+          <table id="ContentPlaceHolder1_wucStudentAccountReceipt_gvAccountStudentReceiptList">
+            <tr><th>Financial Year</th><th>Receipt No</th><th>Receipt Date</th><th>Download</th></tr>
+            <tr><td>2026-2027</td><td>UIE-1001</td><td>12 Jul 2026</td><td>Download</td></tr>
+          </table>
+        ''',
+      );
+      expect(fees.receipts, hasLength(1));
+      expect(fees.receipts.first.receiptNo, 'UIE-1001');
+      expect(fees.receipts.first.semester, '2026-2027');
+
+      final hostel = parsers.parseHostel('''
+        <table>
+          <tr><td>Hostel Status</td><td>Allocated</td></tr>
+          <tr><td>Hostel Name</td><td>Demo Hostel</td></tr>
+          <tr><td>Room No</td><td>A-101</td></tr>
+          <tr><td>Seater</td><td>3-Seater</td></tr>
+        </table>
+      ''');
+      expect(hostel.isAllocated, isTrue);
+      expect(hostel.roomNo, 'A-101');
+
+      final hostelLeaves = parsers.parseHostelLeaves('''
+        <table>
+          <tr><th>Applied on</th><th>Name</th><th>Type</th><th>Purpose</th><th>Remarks</th><th>Action</th></tr>
+          <tr><td>20 Dec 2026</td><td>Sample</td><td>Day Out</td><td>Home visit</td><td>Approved</td><td>-</td></tr>
+        </table>
+      ''');
+      expect(hostelLeaves, hasLength(1));
+      expect(hostelLeaves.first.type, 'Day Out');
+
+      final moocs = parsers.parseMoocCoordinators('''
+        <table>
+          <tr><th>Institute Name</th><th>Program Name</th><th>Facutly Coordinator Name</th><th>Email id</th><th>Phone number</th><th>Room No (Seating)</th><th>Block (Seating)</th></tr>
+          <tr><td>UIE</td><td>CSE</td><td>Dr. Coord</td><td>c@example.invalid</td><td>9000000099</td><td>204</td><td>B1</td></tr>
+        </table>
+      ''');
+      expect(moocs, hasLength(1));
+      expect(moocs.first.coordinatorName, 'Dr. Coord');
+      expect(moocs.first.platform, 'Room 204, Block B1');
+    });
+
+    test('detectImageExtension distinguishes JPEG and PNG magic bytes', () {
+      expect(WebFormsHelper.detectImageExtension([0xFF, 0xD8, 0xFF, 0xE0]), 'jpg');
+      expect(WebFormsHelper.detectImageExtension([0x89, 0x50, 0x4E, 0x47]), 'png');
+    });
+  });
 }

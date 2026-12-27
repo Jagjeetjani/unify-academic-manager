@@ -4,7 +4,7 @@ import '../../core/portal_bundle.dart';
 import '../../models/academic_models.dart';
 import '../../webforms/webforms_helper.dart';
 
-/// Declarative selector-driven HTML parsers for CUIMS Mohali (`students.cuchd.in`).
+/// Declarative selector-driven HTML & WebMethod JSON parsers for CUIMS Mohali (`students.cuchd.in`).
 /// Every CSS selector is read from [PortalBundle] so DOM updates can be patched remotely.
 class CuimsParsers {
   const CuimsParsers(this.bundle);
@@ -28,13 +28,108 @@ class CuimsParsers {
       return '';
     }
 
+    // Contacts GridView (`gvStudentContacts`): prefer row where Contact Type is "Student".
+    var contactPhone = '';
+    var contactEmail = '';
+    final contactsTable = doc.querySelector(
+      bundle.selector('contactsGrid', '#ContentPlaceHolder1_gvStudentContacts'),
+    );
+    if (contactsTable != null) {
+      final rows = contactsTable.querySelectorAll('tr').skip(1).toList();
+      Element? preferred;
+      for (final tr in rows) {
+        final typeTxt = WebFormsHelper.cleanText(
+          tr.querySelector('[id*="lblContactType"]')?.text ??
+              (tr.querySelectorAll('td').isNotEmpty
+                  ? tr.querySelectorAll('td').first.text
+                  : ''),
+        ).toLowerCase();
+        if (typeTxt.contains('student')) {
+          preferred = tr;
+          break;
+        }
+        preferred ??= tr;
+      }
+      if (preferred != null) {
+        contactPhone = WebFormsHelper.cleanText(
+          preferred.querySelector('[id*="lblMobile"]')?.text ?? '',
+        );
+        contactEmail = WebFormsHelper.cleanText(
+          preferred.querySelector('[id*="lblemailid"]')?.text ?? '',
+        );
+        if (contactPhone.isEmpty || contactEmail.isEmpty) {
+          final cells = preferred.querySelectorAll('td');
+          if (cells.length >= 5) {
+            if (contactPhone.isEmpty) {
+              contactPhone = WebFormsHelper.cleanText(cells[3].text);
+            }
+            if (contactEmail.isEmpty) {
+              contactEmail = WebFormsHelper.cleanText(cells[4].text);
+            }
+          }
+        }
+      }
+    }
+
+    // Mentor GridView (`gvStudentMentor`) with legacy div fallback.
+    var mentorName = '';
+    var mentorCabin = '';
+    var mentorEmail = '';
+    var mentorPhone = '';
+    final mentorTable = doc.querySelector(
+      bundle.selector('mentorGrid', '#ContentPlaceHolder1_gvStudentMentor'),
+    );
+    if (mentorTable != null) {
+      mentorName = WebFormsHelper.cleanText(
+        mentorTable.querySelector('[id*="lblMentorName"]')?.text ?? '',
+      );
+      final mentorId = WebFormsHelper.cleanText(
+        mentorTable.querySelector('[id*="lblMentorId"]')?.text ?? '',
+      );
+      final dept = WebFormsHelper.cleanText(
+        mentorTable.querySelector('[id*="lblMentorDepartment"]')?.text ?? '',
+      );
+      final desig = WebFormsHelper.cleanText(
+        mentorTable.querySelector('[id*="lblMentorDesignation"]')?.text ?? '',
+      );
+      final parts = [
+        if (desig.isNotEmpty) desig,
+        if (dept.isNotEmpty) dept,
+        if (mentorId.isNotEmpty) 'ID: $mentorId',
+      ];
+      mentorCabin = parts.join(' • ');
+      if (mentorName.isEmpty) {
+        final rows = WebFormsHelper.extractTableRows(mentorTable);
+        if (rows.isNotEmpty && rows.first.isNotEmpty) {
+          mentorName = rows.first[0];
+          if (rows.first.length >= 4) {
+            mentorCabin = [rows.first[3], rows.first[2], 'ID: ${rows.first[1]}']
+                .where((s) => s.isNotEmpty && s != 'ID: ')
+                .join(' • ');
+          }
+        }
+      }
+    }
+
+    if (mentorName.isEmpty) {
+      mentorName = pick(
+        'facultyAdvisorLabel',
+        '#ctl00_ContentPlaceHolder1_lblFacultyAdvname',
+        ['mentor', 'faculty advisor', 'mentor name'],
+      );
+    }
+
     final mentorBlock = doc.querySelector(
       bundle.selector('mentorBlock', '#ContentPlaceHolder1_divStudentMentorDetails'),
     );
-    final mentorText = WebFormsHelper.cleanText(mentorBlock?.text ?? '');
-    final emailMatch = RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
-        .firstMatch(mentorText);
-    final phoneMatch = RegExp(r'\b[6-9]\d{9}\b').firstMatch(mentorText);
+    if (mentorBlock != null) {
+      final mentorText = WebFormsHelper.cleanText(mentorBlock.text);
+      mentorEmail = RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')
+              .firstMatch(mentorText)
+              ?.group(0) ??
+          '';
+      mentorPhone = RegExp(r'\b[6-9]\d{9}\b').firstMatch(mentorText)?.group(0) ?? '';
+    }
 
     final img = doc.querySelector(
       bundle.selector('profileImage', '#ContentPlaceHolder1_imgStu'),
@@ -47,69 +142,88 @@ class CuimsParsers {
             : (rawSrc.startsWith('data:')
                 ? ''
                 : Uri.parse(bundle.baseUrl).resolve(rawSrc).toString()));
-    final photoBase64 = rawSrc.startsWith('data:image')
-        ? rawSrc.split(',').last
+    final photoBase64 = rawSrc.startsWith('data:image') && rawSrc.contains(',')
+        ? rawSrc.split(',').last.trim()
         : '';
 
+    final parsedUid = pick('studentUidLabel', '#ContentPlaceHolder1_lblUID', [
+      'uid',
+      'student id',
+      'user id',
+    ]);
+    final program = pick(
+      'studentProgramLabel',
+      '#ContentPlaceHolder1_lblProgramCode',
+      ['program code', 'program', 'degree', 'course'],
+    );
+    final dob = pick('studentDobLabel', '#ContentPlaceHolder1_lblDob', [
+      'd.o.b.',
+      'd.o.b',
+      'date of birth',
+      'dob',
+    ]);
+    final blood = pick(
+      'studentBloodGroupLabel',
+      '#ContentPlaceHolder1_lblBloodGroup',
+      ['blood group'],
+    );
+    final address = pick(
+      'studentAddressLabel',
+      '#ContentPlaceHolder1_lblAddress',
+      ['address', 'permanent address'],
+    );
+    final admissionYear = pick(
+      'studentAdmissionYearLabel',
+      '#ContentPlaceHolder1_lblAdmissionYear',
+      ['admission year', 'batch', 'session'],
+    );
+
     return StudentProfile(
-      uid: pick('studentUidLabel', '#ctl00_ContentPlaceHolder1_lblUID', [
-            'uid',
-            'student id',
-            'user id',
-          ]).isNotEmpty
-          ? pick('studentUidLabel', '#ctl00_ContentPlaceHolder1_lblUID', [
-              'uid',
-              'student id',
-              'user id',
-            ])
-          : fallbackUid,
-      name: pick('studentNameLabel', '#ctl00_ContentPlaceHolder1_lblName', [
+      uid: parsedUid.isNotEmpty ? parsedUid : fallbackUid,
+      name: pick('studentNameLabel', '#ContentPlaceHolder1_lblName', [
         'name',
         'student name',
       ]),
-      rollNo: pick('studentRollNoLabel', '#ctl00_ContentPlaceHolder1_lblRollNo', [
+      rollNo: pick('studentRollNoLabel', '#ContentPlaceHolder1_lblRollNo', [
         'roll no',
         'roll no.',
         'university roll no',
       ]),
       registrationNo: pick(
         'studentRegNoLabel',
-        '#ctl00_ContentPlaceHolder1_lblRegNo',
+        '#ContentPlaceHolder1_lblRegNo',
         ['reg no', 'registration no', 'registration no.'],
       ),
-      program: pick('studentDegreeLabel', '#ctl00_ContentPlaceHolder1_lblDegree', [
-        'program',
-        'degree',
-        'course',
-      ]),
-      branch: pick('studentBranchLabel', '#ctl00_ContentPlaceHolder1_lblBranch', [
+      program: program,
+      branch: pick('studentBranchLabel', '#ContentPlaceHolder1_lblBranch', [
         'branch',
         'department',
         'specialization',
       ]),
       section: pick(
         'studentSectionLabel',
-        '#ctl00_ContentPlaceHolder1_lblSection',
-        ['section', 'current section'],
+        '#ContentPlaceHolder1_lblCurrentSection',
+        ['current section', 'section'],
       ),
       semester: pick(
         'studentSemesterLabel',
-        '#ctl00_ContentPlaceHolder1_lblSemester',
-        ['semester', 'current semester'],
+        '#ContentPlaceHolder1_lblCurrentSemester',
+        ['current semester', 'semester'],
       ),
-      batch: kv['batch'] ?? kv['session'] ?? '',
-      email: kv['email id'] ?? kv['email'] ?? kv['university email'] ?? '',
-      phone: kv['mobile no.'] ?? kv['mobile no'] ?? kv['contact no'] ?? '',
-      dateOfBirth: kv['date of birth'] ?? kv['dob'] ?? '',
-      bloodGroup: kv['blood group'] ?? '',
-      address: kv['address'] ?? kv['permanent address'] ?? '',
-      mentorName: pick(
-        'facultyAdvisorLabel',
-        '#ctl00_ContentPlaceHolder1_lblFacultyAdvname',
-        ['mentor', 'faculty advisor', 'mentor name'],
-      ),
-      mentorEmail: emailMatch?.group(0) ?? '',
-      mentorPhone: phoneMatch?.group(0) ?? '',
+      batch: admissionYear,
+      email: contactEmail.isNotEmpty
+          ? contactEmail
+          : (kv['email id'] ?? kv['email'] ?? kv['university email'] ?? ''),
+      phone: contactPhone.isNotEmpty
+          ? contactPhone
+          : (kv['mobile no.'] ?? kv['mobile no'] ?? kv['contact no'] ?? ''),
+      dateOfBirth: dob,
+      bloodGroup: blood,
+      address: address,
+      mentorName: mentorName,
+      mentorEmail: mentorEmail,
+      mentorPhone: mentorPhone,
+      mentorCabin: mentorCabin,
       photoUrl: photoUrl,
       photoBase64: photoBase64,
     );
@@ -130,7 +244,8 @@ class CuimsParsers {
       final title = (raw['Title'] ?? '').toString().trim();
       if (code.isEmpty && title.isEmpty) continue;
 
-      final delivered = _parseIntAny(raw['EligibilityDelivered'] ?? raw['Total_Delv']);
+      final delivered =
+          _parseIntAny(raw['EligibilityDelivered'] ?? raw['Total_Delv']);
       final attended = _parseIntAny(raw['Total_Attd']);
       final dl = _parseIntAny(raw['DutyLeave']) +
           _parseIntAny(raw['DutyLeave_N_P']) +
@@ -176,8 +291,10 @@ class CuimsParsers {
     final entries = <LectureEntry>[];
     for (final raw in inner) {
       if (raw is! Map<String, dynamic>) continue;
-      final attCode = (raw['AttendanceCode'] ?? '').toString().trim().toUpperCase();
-      final attType = (raw['AttendanceType'] ?? 'L').toString().trim().toUpperCase();
+      final attCode =
+          (raw['AttendanceCode'] ?? '').toString().trim().toUpperCase();
+      final attType =
+          (raw['AttendanceType'] ?? 'L').toString().trim().toUpperCase();
       final status = switch (attCode) {
         'A' => LectureStatus.absent,
         'DL' || 'IDL' || 'ADL' || 'VDL' => LectureStatus.dutyLeave,
@@ -203,7 +320,8 @@ class CuimsParsers {
   /// stripping the `--IsNewAnnouncement--<flag>--IsNewAnnouncement--` wrapper.
   List<NoticeItem> parseAnnouncementsWebMethod(String webMethodResponseBody) {
     final decoded = jsonDecode(webMethodResponseBody);
-    final d = decoded is Map<String, dynamic> ? (decoded['d'] ?? '').toString() : '';
+    final d =
+        decoded is Map<String, dynamic> ? (decoded['d'] ?? '').toString() : '';
     if (d.isEmpty) return const [];
     final parts = d.split('--IsNewAnnouncement--');
     final html = parts.length >= 3 ? parts[2] : d;
@@ -218,10 +336,13 @@ class CuimsParsers {
       final el = cards[i];
       if (el.querySelectorAll('form, select').isNotEmpty) continue;
       final idStr = (el.attributes['id'] ?? '').toLowerCase();
-      if (idStr.contains('survey') || idStr.contains('feedback') || idStr.contains('referral')) {
+      if (idStr.contains('survey') ||
+          idStr.contains('feedback') ||
+          idStr.contains('referral')) {
         continue;
       }
-      final heading = el.querySelector('h4, h5, h6, strong, .title, .announcement-title');
+      final heading =
+          el.querySelector('h4, h5, h6, strong, .title, .announcement-title');
       final title = WebFormsHelper.cleanText(heading?.text ?? '');
       final fullText = WebFormsHelper.cleanText(el.text);
       if (title.isEmpty && fullText.length < 10) continue;
@@ -230,8 +351,9 @@ class CuimsParsers {
           : (fullText.length > 90 ? '${fullText.substring(0, 90)}...' : fullText);
       if (!seen.add(resolvedTitle)) continue;
 
-      final dateMatch = RegExp(r'\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{2}[/-]\d{2}[/-]\d{4}\b')
-          .firstMatch(fullText);
+      final dateMatch = RegExp(
+        r'\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{2}[/-]\d{2}[/-]\d{4}\b',
+      ).firstMatch(fullText);
       list.add(NoticeItem(
         id: 'ann_${list.length}',
         title: resolvedTitle,
@@ -241,7 +363,6 @@ class CuimsParsers {
       ));
     }
 
-    // Fallback: extract text paragraphs/rows inside #div_Announcements if card classes vary.
     if (list.isEmpty) {
       final container = doc.querySelector('#div_Announcements') ?? doc.body;
       final rows = container?.querySelectorAll('p, tr, .media') ?? const [];
@@ -249,7 +370,9 @@ class CuimsParsers {
         final text = WebFormsHelper.cleanText(row.text);
         if (text.length < 12 || !seen.add(text)) continue;
         final lower = text.toLowerCase();
-        if (lower.contains('no announcement') || lower.contains('no record')) continue;
+        if (lower.contains('no announcement') || lower.contains('no record')) {
+          continue;
+        }
         list.add(NoticeItem(
           id: 'ann_${list.length}',
           title: text.length > 80 ? '${text.substring(0, 80)}...' : text,
@@ -266,14 +389,17 @@ class CuimsParsers {
   /// stripping the `----StudentMyMessages----` delimiters.
   List<NoticeItem> parseMyMessagesWebMethod(String webMethodResponseBody) {
     final decoded = jsonDecode(webMethodResponseBody);
-    final d = decoded is Map<String, dynamic> ? (decoded['d'] ?? '').toString() : '';
+    final d =
+        decoded is Map<String, dynamic> ? (decoded['d'] ?? '').toString() : '';
     if (d.isEmpty) return const [];
     final parts = d.split('----StudentMyMessages----');
     final html = parts.length >= 2 ? parts[1] : d;
     final doc = WebFormsHelper.parseHtml(html);
 
     final list = <NoticeItem>[];
-    final items = doc.querySelectorAll('#divStudentMyMessages li, #divStudentMyMessages tr, #divStudentMyMessages .media, #divStudentMyMessages p');
+    final items = doc.querySelectorAll(
+      '#divStudentMyMessages li, #divStudentMyMessages tr, #divStudentMyMessages .media, #divStudentMyMessages p',
+    );
     final seen = <String>{};
     for (final el in items) {
       final text = WebFormsHelper.cleanText(el.text);
@@ -291,25 +417,17 @@ class CuimsParsers {
     return list;
   }
 
-  int _parseIntAny(Object? v) {
-    if (v is num) return v.round();
-    if (v == null) return 0;
-    return _parseInt(v.toString());
-  }
-
   List<SubjectAttendance> parseAttendance(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
     final table = doc.querySelector(
-      bundle.selector('attendanceGrid', '#ContentPlaceHolder1_grdMain'),
+      bundle.selector('attendanceGrid', '#SortTable'),
     );
+    if (table == null) return const [];
     final rows = WebFormsHelper.extractTableRows(table);
     final result = <SubjectAttendance>[];
 
     for (final r in rows) {
       if (r.length < 5) continue;
-      // Flexible mapping supporting standard CUIMS column layouts:
-      // [Code, Title, Type, Teacher?, Delivered, Attended, DL, ML, %]
-      // or [Code, Title, Delivered, Attended, %]
       final code = r[0];
       final name = r[1];
       if (code.toLowerCase().contains('code') ||
@@ -318,29 +436,40 @@ class CuimsParsers {
         continue;
       }
 
-      if (r.length >= 8) {
-        final delivered = _parseInt(r[4]);
-        final attended = _parseInt(r[5]);
-        final dl = _parseInt(r[6]);
+      if (r.length >= 11) {
+        // Real CUIMS #SortTable 12-col layout:
+        // [0] Code, [1] Title, [2] Total Delv, [3] Total Attd,
+        // [4] IDL, [5] ADL, [6] VDL, [7] Medical Leave,
+        // [8] Eligible Delivered, [9] Eligible Attended, [10] Eligible %, [11] View
+        final delv = _parseInt(r[8]) > 0 ? _parseInt(r[8]) : _parseInt(r[2]);
+        final attd = _parseInt(r[3]);
+        final dl = _parseInt(r[4]) + _parseInt(r[5]) + _parseInt(r[6]);
         final ml = _parseInt(r[7]);
+        result.add(SubjectAttendance(
+          subjectCode: code,
+          subjectName: name,
+          delivered: delv,
+          attended: attd,
+          dutyLeave: dl,
+          medicalLeave: ml,
+        ));
+      } else if (r.length >= 8) {
         result.add(SubjectAttendance(
           subjectCode: code,
           subjectName: name,
           type: _normalizeType(r[2]),
           teacherName: r[3],
-          delivered: delivered,
-          attended: attended,
-          dutyLeave: dl,
-          medicalLeave: ml,
+          delivered: _parseInt(r[4]),
+          attended: _parseInt(r[5]),
+          dutyLeave: _parseInt(r[6]),
+          medicalLeave: _parseInt(r[7]),
         ));
       } else {
-        final delivered = _parseInt(r[2]);
-        final attended = _parseInt(r[3]);
         result.add(SubjectAttendance(
           subjectCode: code,
           subjectName: name,
-          delivered: delivered,
-          attended: attended,
+          delivered: _parseInt(r[2]),
+          attended: _parseInt(r[3]),
         ));
       }
     }
@@ -349,14 +478,33 @@ class CuimsParsers {
 
   List<TimetableSlot> parseTimetable(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
+
+    // Build Course Code -> Full Subject Name map from #ContentPlaceHolder1_grdCourseDetail.
+    final titleByCode = <String, String>{};
+    final detailTable = doc.querySelector(
+      bundle.selector(
+        'courseDetailGrid',
+        '#ContentPlaceHolder1_grdCourseDetail',
+      ),
+    );
+    for (final r in WebFormsHelper.extractTableRows(detailTable)) {
+      if (r.length >= 2 && r[0].isNotEmpty && r[1].isNotEmpty) {
+        titleByCode[r[0].toUpperCase()] = r[1];
+      }
+    }
+
     final slots = <TimetableSlot>[];
-    final tables = doc.querySelectorAll('table');
+    final preferred = doc.querySelector(
+      bundle.selector('timetableGrid', '#grdMain'),
+    );
+    final tables = preferred != null ? [preferred] : doc.querySelectorAll('table');
 
     for (final table in tables) {
       final rows = WebFormsHelper.extractTableRows(table, skipHeader: false);
       if (rows.length < 2) continue;
       final header = rows.first.map((h) => h.toLowerCase()).toList();
-      final isTimeTable = header.any((h) => h.contains('timing') || h.contains('mon'));
+      final isTimeTable =
+          header.any((h) => h.contains('timing') || h.contains('mon'));
       if (!isTimeTable) continue;
 
       final dayCols = <int, String>{};
@@ -381,6 +529,7 @@ class CuimsParsers {
             start: timeRange.$1,
             end: timeRange.$2,
             cellText: cell,
+            titleByCode: titleByCode,
           ));
         }
       }
@@ -389,50 +538,102 @@ class CuimsParsers {
     return slots;
   }
 
+  /// Parses `#accordion` from `frmStudentMarksView.aspx` (pair of `<h3>` + `<div><table>`).
+  /// Supports fallback flat table layout if `#accordion` is absent.
   List<SubjectMarks> parseMarks(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
+    final accordion = doc.querySelector(
+      bundle.selector('marksAccordion', '#accordion'),
+    );
+    if (accordion != null) {
+      final results = <SubjectMarks>[];
+      final headers = accordion.querySelectorAll('h3');
+      for (final h3 in headers) {
+        final titleRaw = WebFormsHelper.cleanText(h3.text);
+        if (titleRaw.isEmpty) continue;
+        final codeMatch = RegExp(r'\(([A-Za-z0-9-]+)\)\s*$').firstMatch(titleRaw);
+        final code = codeMatch?.group(1) ?? '';
+        final name = codeMatch != null
+            ? titleRaw.substring(0, codeMatch.start).trim()
+            : titleRaw;
+
+        Element? panel = h3.nextElementSibling;
+        while (panel != null && panel.localName != 'div') {
+          panel = panel.nextElementSibling;
+        }
+        final table = panel?.querySelector('table');
+        if (table == null) continue;
+        final comps = <MarkComponent>[];
+        for (final r in WebFormsHelper.extractTableRows(table)) {
+          if (r.length < 3) continue;
+          final label = r[0];
+          if (label.isEmpty ||
+              label.toLowerCase().contains('exam description') ||
+              label.toLowerCase().contains('no record')) {
+            continue;
+          }
+          comps.add(MarkComponent(
+            title: label,
+            maxMarks: _parseDouble(r[1]),
+            obtained: _parseDouble(r[2]),
+          ));
+        }
+        if (comps.isNotEmpty) {
+          results.add(SubjectMarks(
+            subjectCode: code.isEmpty ? name : code,
+            subjectName: name,
+            components: comps,
+          ));
+        }
+      }
+      if (results.isNotEmpty) return results;
+    }
+
+    // Legacy fallback table
     final table = doc.querySelector(
       bundle.selector('marksGrid', '#ContentPlaceHolder1_grdMain'),
     );
     final rows = WebFormsHelper.extractTableRows(table);
     final grouped = <String, List<MarkComponent>>{};
     final names = <String, String>{};
-
     for (final r in rows) {
       if (r.length < 5) continue;
       final code = r[0];
       if (code.toLowerCase().contains('code') || code.isEmpty) continue;
       names[code] = r[1];
-      final title = r[2];
-      final maxM = _parseDouble(r[3]);
-      final obt = _parseDouble(r[4]);
-      final weight = r.length > 5 ? _parseDouble(r[5]) : 0.0;
-      grouped.putIfAbsent(code, () => []).add(
-            MarkComponent(
-              title: title,
-              obtained: obt,
-              maxMarks: maxM,
-              weightage: weight,
-            ),
-          );
+      grouped.putIfAbsent(code, () => []).add(MarkComponent(
+            title: r[2],
+            maxMarks: _parseDouble(r[3]),
+            obtained: _parseDouble(r[4]),
+            weightage: r.length > 5 ? _parseDouble(r[5]) : 0.0,
+          ));
     }
-
     return grouped.entries
-        .map(
-          (e) => SubjectMarks(
-            subjectCode: e.key,
-            subjectName: names[e.key] ?? e.key,
-            components: e.value,
-          ),
-        )
+        .map((e) => SubjectMarks(
+              subjectCode: e.key,
+              subjectName: names[e.key] ?? e.key,
+              components: e.value,
+            ))
         .toList();
   }
 
+  List<SubjectMarks> parseMarksFromDelta(String deltaResponse) {
+    final buf = StringBuffer();
+    for (final part in WebFormsHelper.parseUpdatePanelDelta(deltaResponse)) {
+      if (part.type == 'updatePanel') buf.writeln(part.content);
+    }
+    final html = buf.isEmpty ? deltaResponse : buf.toString();
+    return parseMarks(html);
+  }
+
+  /// Parses ALL semesters rendered inside `#ContentPlaceHolder1_wucResult1_dlResult`,
+  /// reading each semester's real `SGPA : <X.XX>` and overall `#ContentPlaceHolder1_wucResult1_lblCGPA`.
+  /// Returns semesters sorted ascending chronologically (`Sem 1`, `Sem 2`, ...).
   List<SemesterResult> parseResults(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
     final cgpaText = WebFormsHelper.textBySelector(
       doc,
-      bundle.selector('resultCgpaLabel', '#ContentPlaceHolder1_wucResult1_divCGPA'),
+      bundle.selector('resultCgpaLabel', '#ContentPlaceHolder1_wucResult1_lblCGPA'),
     );
     final overallCgpa =
         _parseDouble(RegExp(r'\d+(?:\.\d+)?').firstMatch(cgpaText)?.group(0) ?? '0');
@@ -442,13 +643,85 @@ class CuimsParsers {
     );
     if (container == null) return const [];
 
-    final table = container.querySelector('table');
-    final rows = WebFormsHelper.extractTableRows(table);
+    final parsed = <SemesterResult>[];
+    final stickyHeaders = container.querySelectorAll('[id*="_div_sticky_"]');
+
+    if (stickyHeaders.isNotEmpty) {
+      for (final hdr in stickyHeaders) {
+        final idxMatch = RegExp(r'_div_sticky_(\d+)$').firstMatch(hdr.id);
+        final idx = idxMatch?.group(1);
+        final hdrText = WebFormsHelper.cleanText(hdr.text);
+        final semSpan = idx == null
+            ? hdr.querySelector('[id*="_lblSem_"]')
+            : container.querySelector('#ContentPlaceHolder1_wucResult1_dlResult_lblSem_$idx');
+        final semVal = WebFormsHelper.cleanText(semSpan?.text ?? '').isNotEmpty
+            ? WebFormsHelper.cleanText(semSpan!.text)
+            : (RegExp(r'Semester\s*:\s*([A-Za-z0-9]+)', caseSensitive: false)
+                    .firstMatch(hdrText)
+                    ?.group(1) ??
+                '');
+        final sgpaVal = _parseDouble(
+          RegExp(r'SGPA\s*:\s*(\d+(?:\.\d+)?)', caseSensitive: false)
+                  .firstMatch(hdrText)
+                  ?.group(1) ??
+              '0',
+        );
+
+        final table = idx == null
+            ? hdr.nextElementSibling?.querySelector('table')
+            : container.querySelector(
+                '#ContentPlaceHolder1_wucResult1_dlResult_Repeater1_$idx',
+              );
+        final subjects = _parseResultSubjectTable(table);
+        if (subjects.isEmpty) continue;
+        parsed.add(SemesterResult(
+          semester: semVal.isEmpty ? 'Sem ${parsed.length + 1}' : 'Sem $semVal',
+          session: '',
+          sgpa: sgpaVal > 0 ? sgpaVal : overallCgpa,
+          cgpa: overallCgpa > 0 ? overallCgpa : sgpaVal,
+          subjects: subjects,
+        ));
+      }
+    } else {
+      // Legacy fallback: single table inside dlResult
+      final subjects = _parseResultSubjectTable(container.querySelector('table'));
+      if (subjects.isNotEmpty) {
+        final semLabel = WebFormsHelper.textBySelector(
+          doc,
+          '#ContentPlaceHolder1_wucResult1_dlResult_lblSem_0',
+        );
+        parsed.add(SemesterResult(
+          semester: semLabel.isEmpty ? 'Latest' : 'Sem $semLabel',
+          session: '',
+          sgpa: overallCgpa,
+          cgpa: overallCgpa,
+          subjects: subjects,
+        ));
+      }
+    }
+
+    if (parsed.isEmpty) return const [];
+    // CUIMS renders newest semester first; sort ascending so charts & latestCgpa align.
+    parsed.sort((a, b) {
+      final na = int.tryParse(RegExp(r'\d+').firstMatch(a.semester)?.group(0) ?? '');
+      final nb = int.tryParse(RegExp(r'\d+').firstMatch(b.semester)?.group(0) ?? '');
+      if (na != null && nb != null) return na.compareTo(nb);
+      return 0;
+    });
+    return parsed;
+  }
+
+  List<SubjectGrade> _parseResultSubjectTable(Element? table) {
+    if (table == null) return const [];
     final subjects = <SubjectGrade>[];
-    for (final r in rows) {
+    for (final r in WebFormsHelper.extractTableRows(table)) {
       if (r.length < 4) continue;
       final code = r[0];
-      if (code.toLowerCase().contains('code') || code.isEmpty) continue;
+      if (code.toLowerCase().contains('subject code') ||
+          code.toLowerCase() == 'code' ||
+          code.isEmpty) {
+        continue;
+      }
       subjects.add(SubjectGrade(
         subjectCode: code,
         subjectName: r[1],
@@ -456,47 +729,103 @@ class CuimsParsers {
         grade: r[3],
       ));
     }
-    if (subjects.isEmpty) return const [];
-
-    final semLabel = WebFormsHelper.textBySelector(
-      doc,
-      '#ContentPlaceHolder1_wucResult1_dlResult_lblSem_0',
-    );
-    return [
-      SemesterResult(
-        semester: semLabel.isEmpty ? 'Latest' : semLabel,
-        session: '',
-        sgpa: overallCgpa,
-        cgpa: overallCgpa,
-        subjects: subjects,
-      ),
-    ];
+    return subjects;
   }
 
-  List<ExamScheduleEntry> parseDateSheet(String rawHtml, {String category = 'Regular'}) {
+  /// Parses `frmStudentDatesheet.aspx` (real 12-col layout + legacy 4-6 col fallback).
+  /// Strictly scrubs Online-CBT auto-login URLs (`amcatglobal.aspiringminds.com/?data=...`)
+  /// so embedded credentials/tokens are NEVER stored.
+  List<ExamScheduleEntry> parseDateSheet(
+    String rawHtml, {
+    String category = 'Regular',
+  }) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
     final panel = doc.querySelector(
-      bundle.selector('dateSheetPanel', '#ContentPlaceHolder1_wucStudentDateSheet_upPnale'),
+      bundle.selector(
+        'dateSheetPanel',
+        '#ContentPlaceHolder1_wucStudentDateSheet_upPnale',
+      ),
     );
     final table = panel?.querySelector('table') ?? doc.querySelector('table');
-    final rows = WebFormsHelper.extractTableRows(table);
-    final entries = <ExamScheduleEntry>[];
+    if (table == null) return const [];
 
-    for (final r in rows) {
-      if (r.length < 4) continue;
-      final code = r[0];
-      if (code.toLowerCase().contains('code') || code.isEmpty) continue;
-      entries.add(ExamScheduleEntry(
-        subjectCode: code,
-        subjectName: r[1],
-        date: r[2],
-        timeSlot: r[3],
-        room: r.length > 4 ? r[4] : '',
-        seatNo: r.length > 5 ? r[5] : '',
-        category: category,
-      ));
+    final entries = <ExamScheduleEntry>[];
+    final trs = table.querySelectorAll('tr');
+    for (final tr in trs) {
+      if (tr.querySelectorAll('th').isNotEmpty) continue;
+      final tds = tr.querySelectorAll('td');
+      if (tds.length < 4) continue;
+      final cells = tds.map((c) => WebFormsHelper.cleanText(c.text)).toList();
+
+      if (cells.length >= 10) {
+        // Real 12-col layout:
+        // [0] Exam Type, [1] datesheettype, [2] Course code, [3] Course Name,
+        // [4] SlotNo, [5] UID, [6] New SlotNo, [7] Exam Date, [8] Exam Timing,
+        // [9] Exam Venue (may contain auto-login CBT link!), [10] Mode, [11] Error Reporting
+        final rawVenueHtml = tds[9].innerHtml;
+        final rawVenueText = cells[9];
+        final mode = cells.length > 10 ? cells[10] : '';
+        final safeVenue = _scrubExamVenue(
+          rawHtml: rawVenueHtml,
+          rawText: rawVenueText,
+          mode: mode,
+        );
+        entries.add(ExamScheduleEntry(
+          category: cells[0].isNotEmpty ? cells[0] : category,
+          subjectCode: cells[2],
+          subjectName: cells[3],
+          seatNo: cells[6].isNotEmpty ? cells[6] : cells[4],
+          date: cells[7],
+          timeSlot: cells[8],
+          room: safeVenue,
+        ));
+      } else {
+        final code = cells[0];
+        if (code.toLowerCase().contains('code') || code.isEmpty) continue;
+        final rawVenueHtml = tds.length > 4 ? tds[4].innerHtml : '';
+        final rawVenueText = cells.length > 4 ? cells[4] : '';
+        entries.add(ExamScheduleEntry(
+          subjectCode: code,
+          subjectName: cells[1],
+          date: cells[2],
+          timeSlot: cells[3],
+          room: _scrubExamVenue(
+            rawHtml: rawVenueHtml,
+            rawText: rawVenueText,
+            mode: category,
+          ),
+          seatNo: cells.length > 5 ? cells[5] : '',
+          category: category,
+        ));
+      }
     }
     return entries;
+  }
+
+  String _scrubExamVenue({
+    required String rawHtml,
+    required String rawText,
+    required String mode,
+  }) {
+    final lowerHtml = rawHtml.toLowerCase();
+    final lowerText = rawText.toLowerCase();
+    final isCbtToken = lowerHtml.contains('amcatglobal.aspiringminds.com') ||
+        lowerHtml.contains('?data=') ||
+        lowerHtml.contains('isautologin') ||
+        lowerText.contains('online exam link') ||
+        lowerText.contains('amcatglobal.aspiringminds.com') ||
+        lowerText.contains('?data=');
+    if (isCbtToken) {
+      final blockMatch = RegExp(
+        r'block\s*(?:no\.?\s*[-:]?\s*)([A-Za-z0-9-]+)',
+        caseSensitive: false,
+      ).firstMatch(rawText);
+      if (blockMatch != null) {
+        return 'Online-CBT (Block ${blockMatch.group(1)})';
+      }
+      return 'Online-CBT';
+    }
+    return rawText;
   }
 
   List<CourseInfo> parseCourses(String rawHtml) {
@@ -505,20 +834,36 @@ class CuimsParsers {
           bundle.selector('coursesGrid', '#ContentPlaceHolder1_gvMyCourses'),
         ) ??
         doc.querySelector(
-          bundle.selector('courseDetailGrid', '#ContentPlaceHolder1_grdCourseDetail'),
+          bundle.selector(
+            'courseDetailGrid',
+            '#ContentPlaceHolder1_grdCourseDetail',
+          ),
         );
     final rows = WebFormsHelper.extractTableRows(table);
     final list = <CourseInfo>[];
     for (final r in rows) {
       if (r.length < 3) continue;
       if (r[0].toLowerCase().contains('code') || r[0].isEmpty) continue;
-      list.add(CourseInfo(
-        courseCode: r[0],
-        courseName: r[1],
-        credits: _parseDouble(r[2]),
-        faculty: r.length > 3 ? r[3] : '',
-        section: r.length > 4 ? r[4] : '',
-      ));
+      final isReal5Col =
+          r.length >= 4 && double.tryParse(r[2].replaceAll(',', '').trim()) == null;
+      if (isReal5Col) {
+        // Real gvMyCourses: [0] Course Code, [1] Course Name, [2] Section, [3] Type, [4] Lecture Plan
+        list.add(CourseInfo(
+          courseCode: r[0],
+          courseName: r[1],
+          credits: 0,
+          section: r[2],
+          category: r[3],
+        ));
+      } else {
+        list.add(CourseInfo(
+          courseCode: r[0],
+          courseName: r[1],
+          credits: _parseDouble(r[2]),
+          faculty: r.length > 3 ? r[3] : '',
+          section: r.length > 4 ? r[4] : '',
+        ));
+      }
     }
     return list;
   }
@@ -529,7 +874,9 @@ class CuimsParsers {
     final demand = _parseDouble(kv['total demand'] ?? kv['total fee'] ?? '0');
     final paid = _parseDouble(kv['total paid'] ?? kv['amount paid'] ?? '0');
     final balance = _parseDouble(
-      kv['balance'] ?? kv['balance due'] ?? '${(demand - paid).clamp(0, double.infinity)}',
+      kv['balance'] ??
+          kv['balance due'] ??
+          '${(demand - paid).clamp(0, double.infinity)}',
     );
 
     final rDoc = WebFormsHelper.parseHtml(receiptsHtml);
@@ -542,16 +889,33 @@ class CuimsParsers {
     final rows = WebFormsHelper.extractTableRows(table);
     final receipts = <FeeReceipt>[];
     for (final r in rows) {
-      if (r.length < 4) continue;
-      if (r[0].toLowerCase().contains('receipt') || r[0].isEmpty) continue;
-      receipts.add(FeeReceipt(
-        receiptNo: r[0],
-        date: r[1],
-        head: r[2],
-        amount: _parseDouble(r[3]),
-        mode: r.length > 4 ? r[4] : '',
-        status: r.length > 5 ? r[5] : 'Paid',
-      ));
+      if (r.length < 3) continue;
+      final c0Low = r[0].toLowerCase();
+      if (c0Low.contains('receipt') || c0Low.contains('financial') || r[0].isEmpty) {
+        continue;
+      }
+      final isRealCuims = RegExp(r'^\d{4}-\d{4}$').hasMatch(r[0]);
+      if (isRealCuims) {
+        // Real gvAccountStudentReceiptList:
+        // [0] Financial Year, [1] Receipt No, [2] Receipt Date, [3] Download
+        receipts.add(FeeReceipt(
+          semester: r[0],
+          receiptNo: r[1],
+          date: r[2],
+          head: 'CUIMS Fee Receipt (${r[0]})',
+          amount: 0,
+          status: 'Paid',
+        ));
+      } else if (r.length >= 4) {
+        receipts.add(FeeReceipt(
+          receiptNo: r[0],
+          date: r[1],
+          head: r[2],
+          amount: _parseDouble(r[3]),
+          mode: r.length > 4 ? r[4] : '',
+          status: r.length > 5 ? r[5] : 'Paid',
+        ));
+      }
     }
     return FeeSummary(
       totalDemand: demand,
@@ -566,11 +930,16 @@ class CuimsParsers {
     final doc = WebFormsHelper.parseHtml(rawHtml);
     final kv = _extractKeyValuePairs(doc);
     final hostelName = kv['hostel name'] ?? kv['hostel'] ?? '';
+    final status = (kv['hostel status'] ?? '').toLowerCase();
+    final allocated = hostelName.isNotEmpty &&
+        !hostelName.toLowerCase().contains('not allocated') &&
+        !hostelName.toLowerCase().contains('n/a') &&
+        !status.contains('not');
     return HostelInfo(
-      isAllocated: hostelName.isNotEmpty,
+      isAllocated: allocated,
       hostelName: hostelName,
       roomNo: kv['room no'] ?? kv['room no.'] ?? kv['room'] ?? '',
-      block: kv['block'] ?? kv['tower'] ?? '',
+      block: kv['block'] ?? kv['tower'] ?? kv['hostel reporting status'] ?? '',
       seaterType: kv['seater'] ?? kv['room type'] ?? '',
       wardenName: kv['warden'] ?? kv['warden name'] ?? '',
       wardenPhone: kv['warden contact'] ?? kv['warden phone'] ?? '',
@@ -582,20 +951,37 @@ class CuimsParsers {
   List<MoocCoordinator> parseMoocCoordinators(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
     final table = doc.querySelector(
-      bundle.selector('moocGrid', '#ContentPlaceHolder1_grdMoocs'),
-    );
+          bundle.selector('moocGrid', '#ContentPlaceHolder1_grdMoocs'),
+        ) ??
+        doc.querySelector('table');
     final rows = WebFormsHelper.extractTableRows(table);
     final list = <MoocCoordinator>[];
     for (final r in rows) {
       if (r.length < 2) continue;
-      if (r[0].toLowerCase().contains('dept') || r[0].isEmpty) continue;
-      list.add(MoocCoordinator(
-        department: r[0],
-        coordinatorName: r[1],
-        email: r.length > 2 ? r[2] : '',
-        phone: r.length > 3 ? r[3] : '',
-        platform: r.length > 4 ? r[4] : 'NPTEL / SWAYAM',
-      ));
+      final c0Low = r[0].toLowerCase();
+      if (c0Low.contains('dept') || c0Low.contains('institute') || r[0].isEmpty) {
+        continue;
+      }
+      if (r.length >= 5) {
+        // Real 7-col layout: [0] Institute, [1] Program, [2] Coordinator, [3] Email, [4] Phone, [5] Room, [6] Block
+        list.add(MoocCoordinator(
+          department: '${r[0]} — ${r[1]}'.trim(),
+          coordinatorName: r[2],
+          email: r[3],
+          phone: r[4],
+          platform: r.length >= 7
+              ? 'Room ${r[5]}, Block ${r[6]}'
+              : 'NPTEL / SWAYAM',
+        ));
+      } else {
+        list.add(MoocCoordinator(
+          department: r[0],
+          coordinatorName: r[1],
+          email: r.length > 2 ? r[2] : '',
+          phone: r.length > 3 ? r[3] : '',
+          platform: 'NPTEL / SWAYAM',
+        ));
+      }
     }
     return list;
   }
@@ -603,7 +989,8 @@ class CuimsParsers {
   List<NoticeItem> parseNotices(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
     final list = <NoticeItem>[];
-    final items = doc.querySelectorAll('[id*="lvActiveNotice"] [id*="lbltitleActive"]');
+    final items =
+        doc.querySelectorAll('[id*="lvActiveNotice"] [id*="lbltitleActive"]');
     for (var i = 0; i < items.length; i++) {
       final title = WebFormsHelper.cleanText(items[i].text);
       if (title.isEmpty) continue;
@@ -618,17 +1005,35 @@ class CuimsParsers {
     return list;
   }
 
-  List<SubjectMarks> parseMarksFromDelta(String deltaResponse) {
-    final buf = StringBuffer();
-    for (final part in WebFormsHelper.parseUpdatePanelDelta(deltaResponse)) {
-      if (part.type == 'updatePanel') buf.writeln(part.content);
+  /// Parses `Previous Leave` 6-col table from `frmStudentHostelLeave.aspx`:
+  /// `[0] Applied on`, `[1] Name`, `[2] Type`, `[3] Purpose`, `[4] Remarks`, `[5] Action`.
+  List<LeaveRecord> parseHostelLeaves(String rawHtml) {
+    final doc = WebFormsHelper.parseHtml(rawHtml);
+    final tables = doc.querySelectorAll('table');
+    for (final table in tables) {
+      final rows = WebFormsHelper.extractTableRows(table, skipHeader: false);
+      if (rows.length < 2) continue;
+      final hdr = rows.first.map((h) => h.toLowerCase()).toList();
+      if (hdr.any((h) => h.contains('applied on')) &&
+          hdr.any((h) => h.contains('purpose'))) {
+        final out = <LeaveRecord>[];
+        for (var i = 1; i < rows.length; i++) {
+          final r = rows[i];
+          if (r.length < 4) continue;
+          out.add(LeaveRecord(
+            id: 'hl_$i',
+            type: r[2].isEmpty ? 'Hostel Leave' : r[2],
+            fromDate: r[0],
+            toDate: r[0],
+            reason: r[3],
+            status: r.length > 4 && r[4].isNotEmpty ? r[4] : 'Recorded',
+          ));
+        }
+        return out;
+      }
     }
-    final html = buf.isEmpty ? deltaResponse : buf.toString();
-    return parseMarks(html);
+    return const [];
   }
-
-  List<LeaveRecord> parseHostelLeaves(String rawHtml) =>
-      parseLeaves(rawHtml, leaveType: 'Hostel Leave');
 
   List<LeaveRecord> parseLeaves(String rawHtml, {required String leaveType}) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
@@ -639,7 +1044,8 @@ class CuimsParsers {
     for (var i = 0; i < rows.length; i++) {
       final r = rows[i];
       if (r.length < 4) continue;
-      if (r[0].toLowerCase().contains('date') || r[0].toLowerCase().contains('sr')) {
+      if (r[0].toLowerCase().contains('date') ||
+          r[0].toLowerCase().contains('sr')) {
         continue;
       }
       list.add(LeaveRecord(
@@ -678,34 +1084,86 @@ class CuimsParsers {
     required String start,
     required String end,
     required String cellText,
+    required Map<String, String> titleByCode,
   }) {
+    // Real CUIMS cell format: `<CODE>:<L|P|T>::GP-<Group>: By <Faculty>(<Emp>) at <Room>`
+    final liveMatch = RegExp(
+      r'^([A-Za-z0-9-]+):([LPT])::(?:GP-([^:\s]+))?:\s*By\s+(.+?)\(([^)]*)\)\s*at\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(cellText);
+    if (liveMatch != null) {
+      final code = liveMatch.group(1)!.trim();
+      final sType = liveMatch.group(2)!.toUpperCase();
+      final group = (liveMatch.group(3) ?? '').trim();
+      final teacher = liveMatch.group(4)!.trim();
+      final room = liveMatch.group(6)!.trim();
+      return TimetableSlot(
+        dayOfWeek: day,
+        startTime: start,
+        endTime: end,
+        subjectCode: code,
+        subjectName: titleByCode[code.toUpperCase()] ?? code,
+        sessionType: sType,
+        group: group,
+        teacherName: teacher,
+        room: room,
+      );
+    }
+
+    // Fallback for alternate/legacy cell formats
     final codeMatch = RegExp(
       r'\b(?:\d{2}[A-Z]{2,5}-?\d{3}[A-Z]?|[A-Z]{2,5}-?\d{3,4}[A-Z]?)\b',
     ).firstMatch(cellText);
+    final code = codeMatch?.group(0) ?? '';
     final typeMatch = RegExp(r'\(([LPT])\)').firstMatch(cellText);
-    final roomMatch = RegExp(r'Room[:\s-]*([A-Za-z0-9-]+)', caseSensitive: false)
-        .firstMatch(cellText);
+    final roomMatch =
+        RegExp(r'Room[:\s-]*([A-Za-z0-9-]+)', caseSensitive: false)
+            .firstMatch(cellText);
     return TimetableSlot(
       dayOfWeek: day,
       startTime: start,
       endTime: end,
-      subjectCode: codeMatch?.group(0) ?? '',
-      subjectName: cellText.split('(').first.trim(),
+      subjectCode: code,
+      subjectName: titleByCode[code.toUpperCase()] ??
+          cellText.split('(').first.trim(),
       sessionType: typeMatch?.group(1) ?? 'L',
       room: roomMatch?.group(1) ?? '',
     );
   }
 
+  /// Parses CUIMS timetable time ranges (including afternoon slots like `1:40 - 2:30 PM`
+  /// and noon-spanning slots like `11:10 - 12:00 PM`) into 24-hour `HH:mm`.
   (String, String) _extractTimeRange(String raw) {
-    final matches =
-        RegExp(r'(\d{1,2})[:.](\d{2})').allMatches(raw).toList(growable: false);
-    if (matches.length >= 2) {
-      return (
-        '${matches[0].group(1)!.padLeft(2, '0')}:${matches[0].group(2)}',
-        '${matches[1].group(1)!.padLeft(2, '0')}:${matches[1].group(2)}',
-      );
+    final matches = RegExp(r'(\d{1,2})[:.](\d{2})(?:\s*(AM|PM))?', caseSensitive: false)
+        .allMatches(raw)
+        .toList(growable: false);
+    if (matches.length < 2) return ('09:30', '10:20');
+
+    var sh = int.tryParse(matches[0].group(1)!) ?? 9;
+    final sm = matches[0].group(2)!;
+    final sMer = matches[0].group(3)?.toUpperCase();
+
+    var eh = int.tryParse(matches[1].group(1)!) ?? 10;
+    final em = matches[1].group(2)!;
+    final eMer = matches[1].group(3)?.toUpperCase();
+
+    if (eMer == 'PM' && eh < 12) eh += 12;
+    if (eMer == 'AM' && eh == 12) eh = 0;
+
+    if (sMer == 'PM' && sh < 12) {
+      sh += 12;
+    } else if (sMer == 'AM' && sh == 12) {
+      sh = 0;
+    } else if (sMer == null && eMer == 'PM' && sh < 8 && eh >= 12) {
+      // Afternoon slots omit AM/PM on start time (`1:40 - 2:30 PM` -> 13:40 - 14:30),
+      // while morning-to-noon (`11:10 - 12:00 PM`) stays 11:10 - 12:00.
+      sh += 12;
     }
-    return ('09:30', '10:20');
+
+    return (
+      '${sh.toString().padLeft(2, '0')}:$sm',
+      '${eh.toString().padLeft(2, '0')}:$em',
+    );
   }
 
   String? _matchDay(String header) {
@@ -724,6 +1182,12 @@ class CuimsParsers {
     if (up.startsWith('P')) return 'P';
     if (up.startsWith('T')) return 'T';
     return 'L';
+  }
+
+  int _parseIntAny(Object? v) {
+    if (v is num) return v.round();
+    if (v == null) return 0;
+    return _parseInt(v.toString());
   }
 
   int _parseInt(String s) =>
