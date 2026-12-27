@@ -39,6 +39,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
   String _attendanceSession = '';
   bool _homeVisited = false;
   String _cachedHomeHtml = '';
+  String _lastPageUrl = '';
   final Map<String, String> _dynamicMenuHrefs = {};
 
   String _endpointFor(String key, String fallback) =>
@@ -192,6 +193,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     }
     _homeVisited = true;
     _cachedHomeHtml = data.body;
+    _lastPageUrl = data.finalUri.toString();
     _extractDynamicMenu(data.body);
     return const PortalOk(null);
   }
@@ -370,6 +372,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
             !WebFormsHelper.isErrorPage(d.body, finalUri: d.finalUri)) {
           _homeVisited = true;
           _cachedHomeHtml = d.body;
+          _lastPageUrl = d.finalUri.toString();
           _extractDynamicMenu(d.body);
           return;
         }
@@ -386,6 +389,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
           !WebFormsHelper.isErrorPage(d.body, finalUri: d.finalUri)) {
         _homeVisited = true;
         _cachedHomeHtml = d.body;
+        _lastPageUrl = d.finalUri.toString();
         _extractDynamicMenu(d.body);
       }
     }
@@ -445,6 +449,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     try {
       _homeVisited = false;
       _cachedHomeHtml = '';
+      _lastPageUrl = '';
       _dynamicMenuHrefs.clear();
       _attendanceEncryptedUid = '';
       _attendanceSession = '';
@@ -478,9 +483,11 @@ class CuimsMohaliAdapter implements PortalAdapter {
             );
           }
           var imgUrl = step2Uri.resolve(imgSrc).toString();
+          PortalHttpTrace? captchaTrace;
           final bytesRes = await _transport.getBytes(
             imgUrl,
             headers: {'Referer': step2Uri.toString()},
+            onTrace: (t) => captchaTrace = t,
           );
           if (bytesRes.isErr) return PortalErr(bytesRes.failureOrNull!);
           final initialBytes = bytesRes.dataOrNull!;
@@ -490,6 +497,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
             captchaFile,
             initialBytes,
             finalUri: Uri.parse(imgUrl),
+            httpTrace: captchaTrace?.toJson(),
           );
           final solved = await captchaSolver.solve(
             CaptchaChallenge(
@@ -678,6 +686,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
   Future<void> logout() async {
     _homeVisited = false;
     _cachedHomeHtml = '';
+    _lastPageUrl = '';
     _dynamicMenuHrefs.clear();
     _attendanceEncryptedUid = '';
     _attendanceSession = '';
@@ -695,9 +704,10 @@ class CuimsMohaliAdapter implements PortalAdapter {
       if (homeCheck.isErr) return PortalErr(homeCheck.failureOrNull!);
     }
     final endpointPath = _endpointFor(endpointKey, fallback);
+    final refererUrl = _lastPageUrl.isNotEmpty ? _lastPageUrl : _homeUrl;
     var res = await _transport.get(
       endpointPath,
-      headers: _homeRefererHeaders,
+      headers: {'Referer': refererUrl},
     );
     if (res.isErr) {
       if (captureFile != null) {
@@ -717,7 +727,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
       await Future<void>.delayed(const Duration(milliseconds: 3500));
       final retryRes = await _transport.get(
         endpointPath,
-        headers: _homeRefererHeaders,
+        headers: {'Referer': _homeUrl},
       );
       if (retryRes.isOk) {
         res = retryRes;
@@ -727,6 +737,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
     }
 
     final expired = WebFormsHelper.isLoginPage(data.body, finalUri: data.finalUri);
+    if (!expired && !errored && data.statusCode < 400) {
+      _lastPageUrl = data.finalUri.toString();
+    }
     if (captureFile != null) {
       final traceJson = data.trace?.toJson();
       if (retried && traceJson != null) {

@@ -663,5 +663,113 @@ void main() {
       expect(captured['GET /page']?['content-type'], isNull);
       expect(getRes.dataOrNull?.trace?.sentHeaderNames, isNot(contains('X-Requested-With')));
     });
+
+    test('LenientCookieJar rejects empty values, emits clean headers & integer-only lengths', () {
+      final jar = LenientCookieJar();
+      jar.saveFromHeaders(
+        Uri.parse('https://students.cuchd.in/Login.aspx'),
+        [
+          'ASP.NET_SessionId=SESSION_VALUE_24_BYTES__; Path=/',
+          'UIMSLoginCookie12/27/2026=DATE_COOKIE_VALUE; Path=/',
+          'EmptyCookie=; Path=/',
+        ],
+      );
+      final uri = Uri.parse('https://students.cuchd.in/StudentHome.aspx');
+      final hdr = jar.cookieHeaderFor(uri);
+      expect(hdr, isNot(contains('EmptyCookie')));
+      expect(hdr.endsWith(';'), isFalse);
+      final lengths = jar.cookieValueLengthsFor(uri);
+      expect(lengths['ASP.NET_SessionId'], 24);
+      expect(lengths['UIMSLoginCookie12/27/2026'], 17);
+      expect(lengths.containsKey('EmptyCookie'), isFalse);
+
+      // Corrupt persisted JSON with an empty cookie value must be ignored on hydrate.
+      final jar2 = LenientCookieJar()
+        ..loadFromJsonString(
+          '{"v":1,"hosts":{"students.cuchd.in":[{"name":"ASP.NET_SessionId","value":"","path":"/"},{"name":"Valid","value":"abc","path":"/"}]}}',
+        );
+      expect(jar2.cookieHeaderFor(uri), 'Valid=abc');
+      expect(jar2.cookieValueLengthsFor(uri), {'Valid': 3});
+
+      // Empty Set-Cookie on /Login.aspx removes the abandoned cookie instead of storing "".
+      jar.saveFromHeaders(
+        Uri.parse('https://students.cuchd.in/Login.aspx'),
+        ['ASP.NET_SessionId=; Path=/'],
+      );
+      expect(jar.cookieValueLengthsFor(uri).containsKey('ASP.NET_SessionId'), isFalse);
+    });
+
+    test('PortalTransport sends scoped Chrome Sec-Fetch headers and records cookieValueLengths', () async {
+      final captured = <String, Map<String, String>>{};
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final hdrs = <String, String>{};
+        req.headers.forEach((k, v) => hdrs[k.toLowerCase()] = v.join(','));
+        captured['${req.method} ${req.uri.path}'] = hdrs;
+        if (req.uri.path == '/post-redir') {
+          req.response.statusCode = 302;
+          req.response.headers.add('Set-Cookie', 'ASP.NET_SessionId=SESSION1234567890; Path=/');
+          req.response.headers.add('Location', '/after-redir');
+        } else {
+          req.response.statusCode = 200;
+          req.response.write('ok');
+        }
+        await req.response.close();
+      });
+
+      final base = 'http://127.0.0.1:${server.port}';
+      final bundle = PortalBundle(
+        bundleVersion: 4,
+        portalId: 'test',
+        baseUrl: base,
+        headers: const {'Accept': 'text/html'},
+        pacing: const PacingConfig(minDelayMs: 0, jitterMs: 0),
+        endpoints: const {},
+        selectors: const {},
+      );
+      final transport = PortalTransport(
+        bundle: bundle,
+        allowInsecureLocalhostForTests: true,
+      );
+
+      final redirRes = await transport.postForm(
+        '/post-redir',
+        const {'k': 'v'},
+        headers: {'Origin': base, 'Referer': '$base/login'},
+      );
+      expect(redirRes.isOk, isTrue);
+      // Redirect GET must NOT carry Origin or Content-Type from the POST.
+      expect(captured['GET /after-redir']?['origin'], isNull);
+      expect(captured['GET /after-redir']?['content-type'], isNull);
+      expect(captured['GET /after-redir']?['sec-fetch-dest'], 'document');
+      expect(captured['GET /after-redir']?['upgrade-insecure-requests'], '1');
+
+      final getRes = await transport.get('/page', headers: {'Referer': '$base/after-redir'});
+      expect(getRes.isOk, isTrue);
+      expect(captured['GET /page']?['sec-fetch-site'], 'same-origin');
+      expect(captured['GET /page']?['sec-fetch-mode'], 'navigate');
+      expect(captured['GET /page']?['sec-fetch-dest'], 'document');
+      expect(captured['GET /page']?['upgrade-insecure-requests'], '1');
+      expect(getRes.dataOrNull?.trace?.cookieValueLengths, {'ASP.NET_SessionId': 17});
+      expect(getRes.dataOrNull?.trace?.toJson().toString(), isNot(contains('SESSION1234567890')));
+
+      final wmRes = await transport.postJson('/wm', const {'a': 1}, headers: {'Referer': '$base/page'});
+      expect(wmRes.isOk, isTrue);
+      expect(captured['POST /wm']?['sec-fetch-mode'], 'cors');
+      expect(captured['POST /wm']?['sec-fetch-dest'], 'empty');
+      expect(captured['POST /wm']?['upgrade-insecure-requests'], isNull);
+
+      PortalHttpTrace? imgTrace;
+      final imgRes = await transport.getBytes(
+        '/img',
+        headers: {'Referer': '$base/page'},
+        onTrace: (t) => imgTrace = t,
+      );
+      expect(imgRes.isOk, isTrue);
+      expect(captured['GET /img']?['sec-fetch-dest'], 'image');
+      expect(captured['GET /img']?['sec-fetch-mode'], 'no-cors');
+      expect(imgTrace?.cookieValueLengths, {'ASP.NET_SessionId': 17});
+    });
   });
 }

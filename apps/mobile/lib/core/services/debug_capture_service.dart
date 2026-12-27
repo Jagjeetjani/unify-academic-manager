@@ -93,6 +93,7 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
     Uint8List bytes, {
     required Uri finalUri,
     bool? succeeded,
+    Map<String, dynamic>? httpTrace,
   }) async {
     if (!kDebugMode) return;
     try {
@@ -108,6 +109,7 @@ class DebugCaptureService implements CuimsDebugCaptureSink {
         'finalUrl': finalUri.toString(),
         'byteLength': bytes.length,
         if (succeeded != null) 'captchaSucceeded': succeeded,
+        if (httpTrace != null) 'httpTrace': httpTrace,
         'capturedAtUtc': DateTime.now().toUtc().toIso8601String(),
       };
     } catch (e) {

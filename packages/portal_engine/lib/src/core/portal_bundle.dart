@@ -157,15 +157,19 @@ class PortalBundle {
 
   /// Safe built-in fallback bundle for CU Mohali.
   factory PortalBundle.cuimsDefault() => const PortalBundle(
-        bundleVersion: 3,
+        bundleVersion: 4,
         portalId: 'cuims_mohali',
         baseUrl: 'https://students.cuchd.in',
         headers: {
           'User-Agent':
               'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36',
           'Accept':
-              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
           'Accept-Language': 'en-US,en;q=0.9',
+          'sec-ch-ua':
+              '"Chromium";v="135", "Not-A.Brand";v="8", "Google Chrome";v="135"',
+          'sec-ch-ua-mobile': '?1',
+          'sec-ch-ua-platform': '"Android"',
         },
         pacing: PacingConfig(),
         endpoints: {

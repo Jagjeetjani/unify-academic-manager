@@ -49,6 +49,7 @@ abstract interface class CuimsDebugCaptureSink {
     Uint8List bytes, {
     required Uri finalUri,
     bool? succeeded,
+    Map<String, dynamic>? httpTrace,
   });
 
   Future<void> updateMeta(String key, Map<String, dynamic> patch);

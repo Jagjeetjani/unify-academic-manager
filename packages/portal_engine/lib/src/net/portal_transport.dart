@@ -43,6 +43,7 @@ class PortalHttpTrace {
     required this.requestedPath,
     required this.redirectChain,
     required this.sentCookieNames,
+    this.cookieValueLengths = const {},
     required this.receivedSetCookies,
     required this.sentRefererPath,
     required this.sentHeaderNames,
@@ -51,6 +52,8 @@ class PortalHttpTrace {
   final String requestedPath;
   final List<PortalRedirectHop> redirectChain;
   final List<String> sentCookieNames;
+  /// Integer value lengths per cookie name only — NEVER raw cookie values.
+  final Map<String, int> cookieValueLengths;
   final List<PortalSetCookieMeta> receivedSetCookies;
   final String sentRefererPath;
   final List<String> sentHeaderNames;
@@ -59,6 +62,7 @@ class PortalHttpTrace {
         'requestedPath': requestedPath,
         'redirectChain': redirectChain.map((h) => h.toJson()).toList(),
         'sentCookieNames': sentCookieNames,
+        'cookieValueLengths': cookieValueLengths,
         'receivedSetCookieNames':
             receivedSetCookies.map((c) => c.toJson()).toList(),
         if (sentRefererPath.isNotEmpty) 'sentReferer': sentRefererPath,
@@ -119,7 +123,9 @@ class _StoredCookie {
   static _StoredCookie? fromJson(Map<String, dynamic> j) {
     final name = j['name'] as String?;
     final value = j['value'] as String?;
-    if (name == null || name.isEmpty || value == null) return null;
+    if (name == null || name.isEmpty || value == null || value.isEmpty) {
+      return null;
+    }
     final expRaw = j['expiresAtUtc'] as String?;
     return _StoredCookie(
       name: name,
@@ -271,9 +277,17 @@ class LenientCookieJar {
       ..sort((a, b) => a.path.length.compareTo(b.path.length));
     final out = <String, String>{};
     for (final c in matches) {
+      if (c.value.isEmpty) continue;
       out[c.name] = c.value;
     }
     return Map<String, String>.unmodifiable(out);
+  }
+
+  /// Returns sorted cookie name -> integer value length ONLY (never values).
+  Map<String, int> cookieValueLengthsFor(Uri uri) {
+    final cookies = cookiesFor(uri);
+    final names = cookies.keys.toList()..sort();
+    return {for (final n in names) n: cookies[n]!.length};
   }
 
   String cookieHeaderFor(Uri uri) {
@@ -453,6 +467,69 @@ class PortalTransport {
     return scrubUriForTrace(u);
   }
 
+  static bool _isSameOrigin(Uri target, Map<String, String>? headers) {
+    final ref = headers?['Referer'] ?? headers?['referer'];
+    if (ref == null || ref.trim().isEmpty) return false;
+    final refUri = Uri.tryParse(ref.trim());
+    if (refUri == null || !refUri.hasAuthority) return false;
+    return refUri.scheme == target.scheme &&
+        refUri.host.toLowerCase() == target.host.toLowerCase() &&
+        refUri.port == target.port;
+  }
+
+  static bool _hasHeaderCaseInsensitive(Map<String, String> map, String name) {
+    final low = name.toLowerCase();
+    return map.keys.any((k) => k.toLowerCase() == low);
+  }
+
+  static Map<String, String> _documentNavHeaders(
+    Uri uri,
+    Map<String, String>? callerHeaders, {
+    bool isFormPost = false,
+  }) {
+    final out = <String, String>{...?callerHeaders};
+    final sameOrigin = _isSameOrigin(uri, out);
+    if (!_hasHeaderCaseInsensitive(out, 'Upgrade-Insecure-Requests')) {
+      out['Upgrade-Insecure-Requests'] = '1';
+    }
+    if (!_hasHeaderCaseInsensitive(out, 'Sec-Fetch-Site')) {
+      out['Sec-Fetch-Site'] = sameOrigin ? 'same-origin' : 'none';
+    }
+    if (!_hasHeaderCaseInsensitive(out, 'Sec-Fetch-Mode')) {
+      out['Sec-Fetch-Mode'] = 'navigate';
+    }
+    if (!_hasHeaderCaseInsensitive(out, 'Sec-Fetch-User')) {
+      out['Sec-Fetch-User'] = '?1';
+    }
+    if (!_hasHeaderCaseInsensitive(out, 'Sec-Fetch-Dest')) {
+      out['Sec-Fetch-Dest'] = 'document';
+    }
+    if (isFormPost && !_hasHeaderCaseInsensitive(out, 'Cache-Control')) {
+      out['Cache-Control'] = 'max-age=0';
+    }
+    return out;
+  }
+
+  static Map<String, String> _stripRequestOnlyHeaders(
+    Map<String, String>? headers,
+  ) {
+    if (headers == null || headers.isEmpty) return const {};
+    const drop = {
+      'origin',
+      'content-type',
+      'content-length',
+      'cache-control',
+      'x-requested-with',
+      'x-microsoftajax',
+    };
+    final out = <String, String>{};
+    for (final entry in headers.entries) {
+      if (drop.contains(entry.key.toLowerCase())) continue;
+      out[entry.key] = entry.value;
+    }
+    return out;
+  }
+
   Future<PortalResult<PortalHttpResponse>> _followGet(
     Uri startUri, {
     Map<String, String>? headers,
@@ -460,16 +537,29 @@ class PortalTransport {
     List<PortalRedirectHop>? initialHops,
     List<PortalSetCookieMeta>? initialSetCookies,
     Uri? traceOriginUri,
+    List<String>? initialSentCookies,
+    Map<String, int>? initialCookieLengths,
+    List<String>? initialSentHeaderNames,
+    String? initialSentReferer,
   }) async {
     var uri = startUri;
     final hops = <PortalRedirectHop>[...?initialHops];
     final setCookies = <PortalSetCookieMeta>[...?initialSetCookies];
     final origin = traceOriginUri ?? startUri;
-    final sentCookies = _cookieJar.cookiesFor(origin).keys.toList()..sort();
-    final sentHeaderNames = (headers?.keys.toList() ?? <String>[])..sort();
-    final sentReferer = _scrubHeaderPath(
-      headers?['Referer'] ?? headers?['referer'],
+    final navHeaders = _documentNavHeaders(
+      uri,
+      _stripRequestOnlyHeaders(headers),
     );
+    final sentCookies = initialSentCookies ??
+        (_cookieJar.cookiesFor(origin).keys.toList()..sort());
+    final cookieLengths =
+        initialCookieLengths ?? _cookieJar.cookieValueLengthsFor(origin);
+    final sentHeaderNames = initialSentHeaderNames ??
+        (navHeaders.keys.toList()..sort());
+    final sentReferer = initialSentReferer ??
+        _scrubHeaderPath(
+          navHeaders['Referer'] ?? navHeaders['referer'],
+        );
 
     for (var hop = 0; hop <= maxHops; hop++) {
       if (!_isAllowedUri(uri)) {
@@ -480,9 +570,12 @@ class PortalTransport {
           ),
         );
       }
+      final hopHeaders = hop == 0
+          ? navHeaders
+          : _documentNavHeaders(uri, _stripRequestOnlyHeaders(headers));
       final res = await _dio.get<String>(
         uri.toString(),
-        options: Options(headers: headers, responseType: ResponseType.plain),
+        options: Options(headers: hopHeaders, responseType: ResponseType.plain),
       );
       final status = res.statusCode ?? 0;
       setCookies.addAll(
@@ -500,6 +593,7 @@ class PortalTransport {
               requestedPath: scrubUriForTrace(origin),
               redirectChain: hops,
               sentCookieNames: sentCookies,
+              cookieValueLengths: cookieLengths,
               receivedSetCookies: setCookies,
               sentRefererPath: sentReferer,
               sentHeaderNames: sentHeaderNames,
@@ -523,6 +617,7 @@ class PortalTransport {
           requestedPath: scrubUriForTrace(origin),
           redirectChain: hops,
           sentCookieNames: sentCookies,
+          cookieValueLengths: cookieLengths,
           receivedSetCookies: setCookies,
           sentRefererPath: sentReferer,
           sentHeaderNames: sentHeaderNames,
@@ -578,13 +673,32 @@ class PortalTransport {
       }
       return _executeWithRetry(() async {
         await _pacer.pace();
+        final isDeltaAjax = headers != null &&
+            _hasHeaderCaseInsensitive(headers, 'X-MicrosoftAjax');
+        final postHeaders = isDeltaAjax
+            ? <String, String>{
+                'Accept': '*/*',
+                'Sec-Fetch-Site': 'same-origin',
+                'Sec-Fetch-Mode': 'cors',
+                'Sec-Fetch-Dest': 'empty',
+                ...headers,
+              }
+            : _documentNavHeaders(uri, headers, isFormPost: true);
         final sentCookies = _cookieJar.cookiesFor(uri).keys.toList()..sort();
+        final cookieLengths = _cookieJar.cookieValueLengthsFor(uri);
+        final sentHeaderNames = ([
+          'Content-Type',
+          ...postHeaders.keys,
+        ])..sort();
+        final sentReferer = _scrubHeaderPath(
+          postHeaders['Referer'] ?? postHeaders['referer'],
+        );
         final res = await _dio.post<String>(
           uri.toString(),
           data: fields,
           options: Options(
             contentType: Headers.formUrlEncodedContentType,
-            headers: headers,
+            headers: postHeaders,
             responseType: ResponseType.plain,
           ),
         );
@@ -595,12 +709,14 @@ class PortalTransport {
           final loc = res.headers.value('location');
           if (loc != null && loc.isNotEmpty) {
             final next = uri.resolve(loc);
+            // Strip Origin/Content-Type/Cache-Control on redirect GET (browser behavior).
+            final redirectHeaders = <String, String>{
+              ..._stripRequestOnlyHeaders(headers),
+              'Referer': uri.toString(),
+            };
             final r = await _followGet(
               next,
-              headers: {
-                'Referer': uri.toString(),
-                ...?headers,
-              },
+              headers: redirectHeaders,
               initialHops: [
                 PortalRedirectHop(
                   status: status,
@@ -609,6 +725,10 @@ class PortalTransport {
               ],
               initialSetCookies: setCookies,
               traceOriginUri: uri,
+              initialSentCookies: sentCookies,
+              initialCookieLengths: cookieLengths,
+              initialSentHeaderNames: sentHeaderNames,
+              initialSentReferer: sentReferer,
             );
             if (r.isErr) throw r.failureOrNull!;
             return r.dataOrNull!;
@@ -623,14 +743,10 @@ class PortalTransport {
             requestedPath: scrubUriForTrace(uri),
             redirectChain: const [],
             sentCookieNames: sentCookies,
+            cookieValueLengths: cookieLengths,
             receivedSetCookies: setCookies,
-            sentRefererPath: _scrubHeaderPath(
-              headers?['Referer'] ?? headers?['referer'],
-            ),
-            sentHeaderNames: ([
-              'Content-Type',
-              ...?headers?.keys,
-            ])..sort(),
+            sentRefererPath: sentReferer,
+            sentHeaderNames: sentHeaderNames,
           ),
         );
       });
@@ -656,9 +772,15 @@ class PortalTransport {
       return _executeWithRetry(() async {
         await _pacer.pace();
         final sentCookies = _cookieJar.cookiesFor(uri).keys.toList()..sort();
+        final cookieLengths = _cookieJar.cookieValueLengthsFor(uri);
+        final originHeader = '${uri.scheme}://${uri.authority}';
         final mergedHeaders = <String, String>{
           'X-Requested-With': 'XMLHttpRequest',
           'Accept': 'application/json, text/javascript, */*; q=0.01',
+          'Origin': originHeader,
+          'Sec-Fetch-Site': 'same-origin',
+          'Sec-Fetch-Mode': 'cors',
+          'Sec-Fetch-Dest': 'empty',
           ...?headers,
         };
         final res = await _dio.post<String>(
@@ -679,6 +801,7 @@ class PortalTransport {
             requestedPath: scrubUriForTrace(uri),
             redirectChain: const [],
             sentCookieNames: sentCookies,
+            cookieValueLengths: cookieLengths,
             receivedSetCookies: LenientCookieJar.inspectSetCookieHeaders(
               res.headers['set-cookie'],
             ),
@@ -698,6 +821,7 @@ class PortalTransport {
   Future<PortalResult<Uint8List>> getBytes(
     String pathOrUrl, {
     Map<String, String>? headers,
+    void Function(PortalHttpTrace trace)? onTrace,
   }) {
     return queue.run(() async {
       final uri = _resolve(pathOrUrl);
@@ -711,10 +835,33 @@ class PortalTransport {
       }
       try {
         await _pacer.pace();
+        final sentCookies = _cookieJar.cookiesFor(uri).keys.toList()..sort();
+        final cookieLengths = _cookieJar.cookieValueLengthsFor(uri);
+        final imgHeaders = <String, String>{
+          'Accept':
+              'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+          'Sec-Fetch-Site': _isSameOrigin(uri, headers) ? 'same-origin' : 'none',
+          'Sec-Fetch-Mode': 'no-cors',
+          'Sec-Fetch-Dest': 'image',
+          ...?headers,
+        };
         final res = await _dio.get<List<int>>(
           uri.toString(),
-          options: Options(headers: headers, responseType: ResponseType.bytes),
+          options: Options(headers: imgHeaders, responseType: ResponseType.bytes),
         );
+        onTrace?.call(PortalHttpTrace(
+          requestedPath: scrubUriForTrace(uri),
+          redirectChain: const [],
+          sentCookieNames: sentCookies,
+          cookieValueLengths: cookieLengths,
+          receivedSetCookies: LenientCookieJar.inspectSetCookieHeaders(
+            res.headers['set-cookie'],
+          ),
+          sentRefererPath: _scrubHeaderPath(
+            imgHeaders['Referer'] ?? imgHeaders['referer'],
+          ),
+          sentHeaderNames: imgHeaders.keys.toList()..sort(),
+        ));
         final bytes = res.data;
         if (bytes == null || bytes.isEmpty) {
           return const PortalErr(
