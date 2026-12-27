@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../onboarding/biometric_lock_overlay.dart';
 
@@ -52,11 +53,95 @@ class _MainShellState extends ConsumerState<MainShell> with WidgetsBindingObserv
       return const BiometricLockOverlay();
     }
     final badges = state.unreadAlertsCount + state.unreadNoticesCount;
+    final ctrl = ref.read(appControllerProvider.notifier);
 
     return Scaffold(
       body: Column(
         children: [
-          if (state.isSyncing) const LinearProgressIndicator(minHeight: 2.5),
+          if (state.isSyncing) ...[
+            LinearProgressIndicator(
+              minHeight: 2.5,
+              value: state.syncProgress > 0 && state.syncProgress < 1
+                  ? state.syncProgress
+                  : null,
+            ),
+            if (state.syncStage.isNotEmpty)
+              Container(
+                width: double.infinity,
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                child: Text(
+                  state.syncStage,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+          ],
+          if (!state.isSyncing && state.errorMessage != null)
+            SafeArea(
+              bottom: false,
+              child: Container(
+                width: double.infinity,
+                color: CuPalette.danger.withValues(alpha: 0.12),
+                padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline_rounded, size: 16, color: CuPalette.danger),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        state.errorMessage!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: CuPalette.danger, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: ctrl.dismissError,
+                      icon: const Icon(Icons.close_rounded, size: 16, color: CuPalette.danger),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (!state.isSyncing &&
+              state.errorMessage == null &&
+              state.syncWarnings.isNotEmpty)
+            SafeArea(
+              bottom: false,
+              child: Container(
+                width: double.infinity,
+                color: CuPalette.warning.withValues(alpha: 0.12),
+                padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.warning_amber_rounded, size: 16, color: CuPalette.warning),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        state.syncWarnings.length == 1
+                            ? state.syncWarnings.first
+                            : '${state.syncWarnings.length} sections kept cached: ${state.syncWarnings.first}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: CuPalette.warning, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: ctrl.dismissSyncWarnings,
+                      icon: const Icon(Icons.close_rounded, size: 16, color: CuPalette.warning),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           Expanded(child: widget.navigationShell),
         ],
       ),

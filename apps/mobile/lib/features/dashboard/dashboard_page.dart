@@ -68,6 +68,32 @@ class DashboardPage extends ConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: [
+            if (state.isDemoMode) ...[
+              SurfaceCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                color: CuPalette.info.withValues(alpha: 0.1),
+                borderColor: CuPalette.info.withValues(alpha: 0.3),
+                onTap: () => context.push('/login'),
+                child: const Row(
+                  children: [
+                    Icon(Icons.science_outlined, size: 16, color: CuPalette.info),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Demo Mode · Sign in to CUIMS',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: CuPalette.info,
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.arrow_forward_ios_rounded, size: 13, color: CuPalette.info),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
             // Overall Ring + KPI pills
             SurfaceCard(
               padding: const EdgeInsets.all(18),
@@ -228,42 +254,51 @@ class DashboardPage extends ConsumerWidget {
                   child: const Text('Week'),
                 ),
               ),
-              SizedBox(
-                height: 92,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: todaySlots.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (ctx, i) {
-                    final slot = todaySlots[i];
-                    return SizedBox(
-                      width: 170,
-                      child: SurfaceCard(
-                        padding: const EdgeInsets.all(12),
-                        onTap: () => context.go('/timetable'),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < todaySlots.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        SizedBox(
+                          width: 176,
+                          child: SurfaceCard(
+                            padding: const EdgeInsets.all(12),
+                            onTap: () => context.go('/timetable'),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(slot.startTime, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                                const Spacer(),
-                                SubjectTypeChip(type: slot.sessionType),
+                                Row(
+                                  children: [
+                                    Text(todaySlots[i].startTime, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                    const Spacer(),
+                                    SubjectTypeChip(type: todaySlots[i].sessionType),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  todaySlots[i].subjectName,
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  todaySlots[i].room,
+                                  style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurfaceVariant),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ],
                             ),
-                            Text(
-                              slot.subjectName,
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(slot.room, style: TextStyle(fontSize: 11.5, color: theme.colorScheme.onSurfaceVariant)),
-                          ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ],

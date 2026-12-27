@@ -86,7 +86,16 @@ class OnboardingPage extends ConsumerWidget {
                   textAlign: TextAlign.center,
                 ),
               ],
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
+              Text(
+                'Independent student-built tool. Not affiliated with Chandigarh University.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
             ],
           ),
         ),

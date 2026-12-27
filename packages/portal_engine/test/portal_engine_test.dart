@@ -181,6 +181,35 @@ void main() {
       expect(ics, contains('LOCATION:B1-304'));
     });
 
+    test('parses real 12h and 24h exam timeSlot values and falls back safely', () {
+      final ics = IcsExporter.exportDateSheet(const [
+        ExamScheduleEntry(
+          subjectCode: 'CS1',
+          subjectName: 'Algorithms',
+          date: '2027-02-22',
+          timeSlot: '01:30 PM - 04:30 PM',
+        ),
+        ExamScheduleEntry(
+          subjectCode: 'CS2',
+          subjectName: 'Networks',
+          date: '2027-02-23',
+          timeSlot: '10:00 - 12:00',
+        ),
+        ExamScheduleEntry(
+          subjectCode: 'CS3',
+          subjectName: 'DBMS',
+          date: '2027-02-24',
+          timeSlot: 'TBA',
+        ),
+      ]);
+      expect(ics, contains('DTSTART:20270222T133000'));
+      expect(ics, contains('DTEND:20270222T163000'));
+      expect(ics, contains('DTSTART:20270223T100000'));
+      expect(ics, contains('DTEND:20270223T120000'));
+      expect(ics, contains('DTSTART:20270224T093000'));
+      expect(ics, contains('DTEND:20270224T110000'));
+    });
+
     test('verifies Ed25519 detached bundle signatures', () async {
       final algo = Ed25519();
       final keyPair = await algo.newKeyPair();

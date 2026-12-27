@@ -77,8 +77,7 @@ class IcsExporter {
     for (var i = 0; i < exams.length; i++) {
       final e = exams[i];
       final parsedDate = DateTime.tryParse(e.date) ?? now;
-      final start = DateTime(parsedDate.year, parsedDate.month, parsedDate.day, 9, 30);
-      final end = start.add(const Duration(minutes: 90));
+      final (start, end) = parseExamTimeSlot(parsedDate, e.timeSlot);
       sb
         ..writeln('BEGIN:VEVENT')
         ..writeln('UID:cupulse-exam-$i-${e.subjectCode}@cupulse.local')
@@ -92,6 +91,52 @@ class IcsExporter {
     }
     sb.writeln('END:VCALENDAR');
     return sb.toString();
+  }
+
+  /// Parses common CUIMS exam timeSlot strings (12h or 24h ranges, or single start time).
+  /// Falls back to `09:30–11:00` if unparseable.
+  static (DateTime start, DateTime end) parseExamTimeSlot(
+    DateTime date,
+    String timeSlot,
+  ) {
+    final day = DateTime(date.year, date.month, date.day);
+    final matches = RegExp(
+      r'\b(\d{1,2}):(\d{2})(?:\s*(AM|PM|am|pm))?\b',
+    ).allMatches(timeSlot).toList();
+    if (matches.isEmpty) {
+      final start = DateTime(day.year, day.month, day.day, 9, 30);
+      return (start, start.add(const Duration(minutes: 90)));
+    }
+
+    (int h, int m)? parseMatch(RegExpMatch m) {
+      var hour = int.tryParse(m.group(1) ?? '');
+      final min = int.tryParse(m.group(2) ?? '');
+      if (hour == null || min == null || min < 0 || min > 59) return null;
+      final mer = m.group(3)?.toUpperCase();
+      if (mer != null) {
+        if (hour < 1 || hour > 12) return null;
+        if (mer == 'PM' && hour != 12) hour += 12;
+        if (mer == 'AM' && hour == 12) hour = 0;
+      } else if (hour < 0 || hour > 23) {
+        return null;
+      }
+      return (hour, min);
+    }
+
+    final first = parseMatch(matches.first);
+    if (first == null) {
+      final start = DateTime(day.year, day.month, day.day, 9, 30);
+      return (start, start.add(const Duration(minutes: 90)));
+    }
+    final start = DateTime(day.year, day.month, day.day, first.$1, first.$2);
+    if (matches.length >= 2) {
+      final second = parseMatch(matches[1]);
+      if (second != null) {
+        final end = DateTime(day.year, day.month, day.day, second.$1, second.$2);
+        if (end.isAfter(start)) return (start, end);
+      }
+    }
+    return (start, start.add(const Duration(minutes: 90)));
   }
 
   static DateTime _withHhMm(DateTime day, String hhmm) {

@@ -82,7 +82,7 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.read(appControllerProvider.notifier).refreshSnapshot(),
+        onRefresh: () => ref.read(appControllerProvider.notifier).refreshAttendance(),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
           children: [
@@ -180,6 +180,20 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                       StatusPill(
                         label: s.percentage >= target ? 'Skip $skip' : 'Need $need',
                         color: c,
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: hidden.contains(s.subjectCode) ? 'Unhide subject' : 'Mute subject',
+                        onPressed: () => ref
+                            .read(appControllerProvider.notifier)
+                            .toggleHideSubject(s.subjectCode),
+                        icon: Icon(
+                          hidden.contains(s.subjectCode)
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),

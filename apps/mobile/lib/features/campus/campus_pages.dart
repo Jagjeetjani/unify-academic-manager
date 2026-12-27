@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -53,7 +55,11 @@ class DateSheetPage extends ConsumerWidget {
               itemBuilder: (ctx, i) {
                 final e = exams[i];
                 final dt = DateTime.tryParse(e.date);
-                final daysLeft = dt?.difference(DateTime.now()).inDays;
+                final now = DateTime.now();
+                final todayDate = DateTime(now.year, now.month, now.day);
+                final daysLeft = dt == null
+                    ? null
+                    : DateTime(dt.year, dt.month, dt.day).difference(todayDate).inDays;
                 return SurfaceCard(
                   padding: const EdgeInsets.all(14),
                   child: Row(
@@ -166,11 +172,12 @@ class FeesPage extends ConsumerWidget {
                   child: Column(
                     children: [
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          _FeeCol('Total Demand', fmt.format(fees.totalDemand), Theme.of(context).colorScheme.onSurface),
-                          _FeeCol('Paid', fmt.format(fees.totalPaid), CuPalette.safe),
-                          _FeeCol('Balance', fmt.format(fees.balanceDue), fees.balanceDue > 0 ? CuPalette.danger : CuPalette.safe),
+                          Expanded(child: _FeeCol('Total Demand', fmt.format(fees.totalDemand), Theme.of(context).colorScheme.onSurface)),
+                          const SizedBox(width: 8),
+                          Expanded(child: _FeeCol('Paid', fmt.format(fees.totalPaid), CuPalette.safe)),
+                          const SizedBox(width: 8),
+                          Expanded(child: _FeeCol('Balance', fmt.format(fees.balanceDue), fees.balanceDue > 0 ? CuPalette.danger : CuPalette.safe)),
                         ],
                       ),
                       if (fees.dueDate.isNotEmpty) ...[
@@ -230,8 +237,14 @@ class _FeeCol extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Column(
         children: [
-          Text(val, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: color)),
-          Text(label, style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(val, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: color)),
+          ),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(label, style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          ),
         ],
       );
 }
@@ -397,28 +410,34 @@ class ProfileIdCardPage extends ConsumerWidget {
                       const SizedBox(height: 18),
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: QrImageView(data: p.uid, size: 78, padding: EdgeInsets.zero),
+                          _StudentAvatar(
+                            name: p.name,
+                            photoBase64: p.photoBase64,
+                            photoUrl: p.photoUrl,
                           ),
-                          const SizedBox(width: 16),
+                          const SizedBox(width: 14),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(p.name, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+                                Text(p.name, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800)),
                                 const SizedBox(height: 3),
-                                Text(p.uid, style: const TextStyle(color: CuPalette.brandDark, fontSize: 15, fontWeight: FontWeight.w700)),
+                                Text(p.uid, style: const TextStyle(color: CuPalette.brandDark, fontSize: 14.5, fontWeight: FontWeight.w700)),
                                 const SizedBox(height: 4),
-                                Text('${p.section} • Sem ${p.semester}', style: const TextStyle(color: Colors.white70, fontSize: 12.5)),
+                                Text('${p.section} • Sem ${p.semester}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
                                 if (p.validUpto.isNotEmpty)
-                                  Text('Valid upto ${p.validUpto}', style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
+                                  Text('Valid upto ${p.validUpto}', style: const TextStyle(color: Colors.white54, fontSize: 11)),
                               ],
                             ),
+                          ),
+                          const SizedBox(width: 10),
+                          Container(
+                            padding: const EdgeInsets.all(5),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: QrImageView(data: p.uid, size: 64, padding: EdgeInsets.zero),
                           ),
                         ],
                       ),
@@ -476,6 +495,77 @@ class ProfileIdCardPage extends ConsumerWidget {
               ],
             ),
     );
+  }
+}
+
+class _StudentAvatar extends StatelessWidget {
+  const _StudentAvatar({
+    required this.name,
+    required this.photoBase64,
+    required this.photoUrl,
+  });
+
+  final String name;
+  final String photoBase64;
+  final String photoUrl;
+
+  String _initials() {
+    final parts = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+    if (parts.isEmpty) return 'CU';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+  }
+
+  Widget _fallback() => CircleAvatar(
+        radius: 28,
+        backgroundColor: CuPalette.brand.withValues(alpha: 0.25),
+        child: Text(
+          _initials(),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final b64 = photoBase64.trim();
+    if (b64.isNotEmpty) {
+      try {
+        final cleaned = b64.contains(',') ? b64.split(',').last : b64;
+        final Uint8List bytes = base64Decode(cleaned);
+        if (bytes.isNotEmpty) {
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(28),
+            child: Image.memory(
+              bytes,
+              width: 56,
+              height: 56,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => _fallback(),
+            ),
+          );
+        }
+      } catch (_) {
+        return _fallback();
+      }
+    }
+    final url = photoUrl.trim();
+    if (url.startsWith('https://')) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: Image.network(
+          url,
+          width: 56,
+          height: 56,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => _fallback(),
+        ),
+      );
+    }
+    return _fallback();
   }
 }
 

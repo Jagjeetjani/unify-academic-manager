@@ -1,5 +1,6 @@
 package com.cupulse.academics.widget
 
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
+import com.cupulse.academics.MainActivity
 import com.cupulse.academics.R
 import es.antonborri.home_widget.HomeWidgetProvider
 import org.json.JSONObject
@@ -41,6 +43,19 @@ class CuPulseTimetableWidget : HomeWidgetProvider() {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                 data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
             }
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                widgetId,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+            views.setOnClickPendingIntent(R.id.widget_empty, pendingIntent)
+            views.setPendingIntentTemplate(R.id.widget_list, pendingIntent)
+
             @Suppress("DEPRECATION")
             views.setRemoteAdapter(R.id.widget_list, serviceIntent)
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
@@ -113,6 +128,7 @@ class TimetableRemoteViewsFactory(
             R.id.item_meta,
             listOf(s.room, s.teacher).filter { it.isNotBlank() }.joinToString(" • "),
         )
+        views.setOnClickFillInIntent(R.id.item_root, Intent())
         return views
     }
 

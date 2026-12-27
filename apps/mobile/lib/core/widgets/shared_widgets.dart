@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
@@ -291,61 +292,137 @@ class DialogCaptchaSolver implements CaptchaSolver {
   @override
   Future<String?> solve(CaptchaChallenge challenge) async {
     if (!context.mounted) return null;
-    final ctrl = TextEditingController();
-    final result = await showDialog<String>(
+    return showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      builder: (_) => _CaptchaDialog(challenge: challenge),
+    );
+  }
+}
+
+class _CaptchaDialog extends StatefulWidget {
+  const _CaptchaDialog({required this.challenge});
+  final CaptchaChallenge challenge;
+
+  @override
+  State<_CaptchaDialog> createState() => _CaptchaDialogState();
+}
+
+class _CaptchaDialogState extends State<_CaptchaDialog> {
+  final _ctrl = TextEditingController();
+  late Uint8List _imageBytes = widget.challenge.imageBytes;
+  bool _reloading = false;
+  String? _reloadError;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final reloadFn = widget.challenge.onReload;
+    if (reloadFn == null || _reloading) return;
+    setState(() {
+      _reloading = true;
+      _reloadError = null;
+    });
+    try {
+      final fresh = await reloadFn();
+      if (!mounted) return;
+      if (fresh != null && fresh.isNotEmpty) {
+        setState(() {
+          _imageBytes = fresh;
+          _ctrl.clear();
+        });
+      } else {
+        setState(() => _reloadError = 'Could not reload CAPTCHA.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _reloadError = 'Could not reload CAPTCHA.');
+    } finally {
+      if (mounted) setState(() => _reloading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
         title: const Text('Enter CUIMS CAPTCHA'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (challenge.previousRejected)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10),
-                child: Text(
-                  'Previous code was rejected. Please try again.',
-                  style: TextStyle(color: CuPalette.danger, fontSize: 13),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.challenge.previousRejected)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    'Previous code was rejected. Please try again.',
+                    style: TextStyle(color: CuPalette.danger, fontSize: 13),
+                  ),
                 ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.memory(
+                        _imageBytes,
+                        height: 64,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text('CAPTCHA image preview unavailable'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (widget.challenge.onReload != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Reload CAPTCHA',
+                      onPressed: _reloading ? null : _reload,
+                      icon: _reloading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                ],
               ),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.memory(
-                challenge.imageBytes,
-                height: 64,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('CAPTCHA image preview unavailable'),
+              if (_reloadError != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _reloadError!,
+                  style: const TextStyle(color: CuPalette.danger, fontSize: 12),
                 ),
+              ],
+              const SizedBox(height: 14),
+              TextField(
+                controller: _ctrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.none,
+                decoration: const InputDecoration(
+                  labelText: 'Characters shown above',
+                  hintText: 'Case-sensitive code',
+                ),
+                onSubmitted: (v) => Navigator.pop(context, v),
               ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: ctrl,
-              autofocus: true,
-              textCapitalization: TextCapitalization.none,
-              decoration: const InputDecoration(
-                labelText: 'Characters shown above',
-                hintText: 'Case-sensitive code',
-              ),
-              onSubmitted: (v) => Navigator.pop(ctx, v),
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(context),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            onPressed: _reloading ? null : () => Navigator.pop(context, _ctrl.text),
             child: const Text('Submit'),
           ),
         ],
-      ),
-    );
-    ctrl.dispose();
-    return result;
-  }
+      );
 }
