@@ -1,8 +1,9 @@
+import 'package:cu_pulse/app/theme.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
 import 'package:cu_pulse/main.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_db/local_db.dart';
@@ -165,6 +166,12 @@ void main() {
       subjects: [
         ...lastSem.subjects,
         const SubjectGrade(
+          subjectCode: '23HST-309',
+          subjectName: 'Professional Ethics',
+          credits: 2,
+          grade: 'C+',
+        ),
+        const SubjectGrade(
           subjectCode: '23GP-301',
           subjectName: 'Community Service',
           credits: 1,
@@ -214,8 +221,14 @@ void main() {
     expect(find.text('SEMESTER 5'), findsOneWidget);
     expect(find.text('SGPA 9.05'), findsOneWidget);
     expect(find.text('Sort: Impact ↓'), findsOneWidget);
-    expect(find.text('O · 10.0'), findsOneWidget);
-    expect(find.text('A+ · 9.0'), findsWidgets);
+    expect(find.text('O'), findsOneWidget);
+    expect(find.text('A+'), findsWidgets);
+    expect(find.text('C+'), findsOneWidget);
+    expect(find.textContaining('· 10.0'), findsNothing);
+    expect(find.textContaining('· 9.0'), findsNothing);
+    // Verify C+ uses Apple System Orange tint instead of neutral gray
+    final cPlusText = tester.widget<Text>(find.text('C+'));
+    expect(cPlusText.style?.color, CuPalette.warning);
     // Qualifying course renders sleek "Pass" pill and never "0 pts" or "QUALIFIED"
     expect(find.text('Pass'), findsOneWidget);
     expect(find.text('0 pts'), findsNothing);

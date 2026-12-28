@@ -37,10 +37,11 @@ Color creditBandColor(BuildContext context, String rawGrade) {
   }
   return switch (g) {
     'O' || 'A+' => isDark ? const Color(0xFF10B981) : const Color(0xFF059669),
-    'A' => CuPalette.green(context),
+    'A' || 'A-' => CuPalette.green(context),
     'B+' => isDark ? const Color(0xFF64D2FF) : const Color(0xFF32ADE6),
-    'B' => CuPalette.blue(context),
-    'C' || 'D' || 'P' => CuPalette.orange(context),
+    'B' || 'B-' => CuPalette.blue(context),
+    'C+' || 'C' || 'C-' || 'D+' || 'D' || 'E' || 'P' =>
+      CuPalette.orange(context),
     'F' || 'I' || 'AB' => CuPalette.red(context),
     _ => isDark ? const Color(0xFF636366) : const Color(0xFF8E8E93),
   };
@@ -69,13 +70,42 @@ _GradeBandKey _bandForGrade(String rawGrade) {
   if (isQualifyingGrade(g)) return _GradeBandKey.pass;
   return switch (g) {
     'O' || 'A+' => _GradeBandKey.top,
-    'A' => _GradeBandKey.a,
+    'A' || 'A-' => _GradeBandKey.a,
     'B+' => _GradeBandKey.bPlus,
-    'B' => _GradeBandKey.b,
-    'C' || 'D' || 'P' => _GradeBandKey.mid,
+    'B' || 'B-' => _GradeBandKey.b,
+    'C+' || 'C' || 'C-' || 'D+' || 'D' || 'E' || 'P' => _GradeBandKey.mid,
     'F' || 'I' || 'AB' => _GradeBandKey.fail,
     _ => _GradeBandKey.pass,
   };
+}
+
+/// Relative sort rank for grade ordering so `C+` sits cleanly between `B` and `C`
+/// without altering `GpaCalculator.defaultCuScale`.
+double _gradeSortRank(SubjectGrade sg) {
+  final g = sg.grade.trim().toUpperCase();
+  const ranks = <String, double>{
+    'O': 100,
+    'A+': 90,
+    'A': 80,
+    'A-': 77,
+    'B+': 70,
+    'B': 60,
+    'B-': 57,
+    'C+': 55,
+    'C': 50,
+    'C-': 47,
+    'D+': 45,
+    'D': 40,
+    'P': 40,
+    'E': 30,
+    'F': 0,
+    'I': 0,
+    'AB': 0,
+  };
+  final explicit = ranks[g];
+  if (explicit != null) return explicit;
+  if (sg.gradePoints != null) return sg.gradePoints! * 10.0;
+  return GpaCalculator.pointsForGrade(g) * 10.0;
 }
 
 String _semesterKicker(String rawSemester) {
@@ -90,8 +120,8 @@ String _semesterKicker(String rawSemester) {
 
 /// Hybrid Results tab showcase:
 /// - Option 1: Rounded credit-weight horizontal distribution bar + dot legend
-/// - Option 3: Clean credit-share ledger (zero left square badges, mini credit bar,
-///   single right-aligned grade/points or `Pass` pill)
+/// - Option 3: Clean credit-share ledger (zero left square badges, grade-only
+///   or `Pass` right-side pill)
 class SemesterCreditLedger extends StatefulWidget {
   const SemesterCreditLedger({
     super.key,
@@ -109,9 +139,6 @@ class SemesterCreditLedger extends StatefulWidget {
 class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
   _LedgerSortMode _sortMode = _LedgerSortMode.impact;
 
-  double _pointsFor(SubjectGrade sg) =>
-      sg.gradePoints ?? GpaCalculator.pointsForGrade(sg.grade);
-
   List<SubjectGrade> _sortedSubjects() {
     final copy = [...widget.semester.subjects];
     copy.sort((a, b) {
@@ -121,13 +148,13 @@ class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
         final crCmp = b.credits.compareTo(a.credits);
         if (crCmp != 0) return crCmp;
         if (aQual != bQual) return aQual ? 1 : -1;
-        final ptCmp = _pointsFor(b).compareTo(_pointsFor(a));
-        if (ptCmp != 0) return ptCmp;
+        final rkCmp = _gradeSortRank(b).compareTo(_gradeSortRank(a));
+        if (rkCmp != 0) return rkCmp;
         return a.subjectName.toLowerCase().compareTo(b.subjectName.toLowerCase());
       } else {
         if (aQual != bQual) return aQual ? 1 : -1;
-        final ptCmp = _pointsFor(b).compareTo(_pointsFor(a));
-        if (ptCmp != 0) return ptCmp;
+        final rkCmp = _gradeSortRank(b).compareTo(_gradeSortRank(a));
+        if (rkCmp != 0) return rkCmp;
         final crCmp = b.credits.compareTo(a.credits);
         if (crCmp != 0) return crCmp;
         return a.subjectName.toLowerCase().compareTo(b.subjectName.toLowerCase());
@@ -158,7 +185,8 @@ class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
         _GradeBandKey.a => 'A',
         _GradeBandKey.bPlus => 'B+',
         _GradeBandKey.b => 'B',
-        _GradeBandKey.mid => 'C/D/P',
+        _GradeBandKey.mid =>
+          grades.length == 2 ? grades.join('/') : 'C–P',
         _GradeBandKey.fail => 'F',
         _GradeBandKey.pass => 'Pass',
       };
@@ -344,7 +372,6 @@ class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
               for (final sg in sorted)
                 _CreditLedgerRow(
                   subject: sg,
-                  totalSemCredits: totalCr,
                   blurred: widget.blurred,
                 ),
             ],
@@ -407,12 +434,10 @@ class _CreditWeightBar extends StatelessWidget {
 class _CreditLedgerRow extends StatelessWidget {
   const _CreditLedgerRow({
     required this.subject,
-    required this.totalSemCredits,
     required this.blurred,
   });
 
   final SubjectGrade subject;
-  final double totalSemCredits;
   final bool blurred;
 
   @override
@@ -422,23 +447,18 @@ class _CreditLedgerRow extends StatelessWidget {
     final rawGrade = subject.grade.trim().toUpperCase();
     final bandColor = creditBandColor(context, rawGrade);
     final pillColor = blurred ? CuPalette.secondaryLabel(context) : bandColor;
-    final pts =
-        subject.gradePoints ?? GpaCalculator.pointsForGrade(rawGrade);
     final code = subject.subjectCode.trim();
     final metaLabel = code.isEmpty
         ? '${formatCredits(subject.credits)} cr'
         : '$code · ${formatCredits(subject.credits)} cr';
-    final share = (totalSemCredits > 0 && subject.credits > 0)
-        ? (subject.credits / totalSemCredits).clamp(0.07, 1.0)
-        : 0.0;
 
     final String pillText;
     if (qualifying) {
       pillText = 'Pass';
     } else if (blurred) {
-      pillText = '•• · ••';
+      pillText = '••';
     } else {
-      pillText = '$rawGrade · ${pts.toStringAsFixed(1)}';
+      pillText = rawGrade;
     }
 
     return Padding(
@@ -459,7 +479,7 @@ class _CreditLedgerRow extends StatelessWidget {
                     height: 1.24,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 5),
                 Row(
                   children: [
                     Container(
@@ -471,32 +491,19 @@ class _CreditLedgerRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      metaLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: CuPalette.secondaryLabel(context),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    if (share > 0) ...[
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            minWidth: 28,
-                            maxWidth: 84,
-                          ),
-                          child: _MiniCreditShareBar(
-                            fraction: share,
-                            color: bandColor,
-                          ),
+                    Flexible(
+                      child: Text(
+                        metaLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: CuPalette.secondaryLabel(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
-                    ],
+                    ),
                   ],
                 ),
               ],
@@ -504,6 +511,8 @@ class _CreditLedgerRow extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Container(
+            constraints: const BoxConstraints(minWidth: 44),
+            alignment: Alignment.center,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: pillColor.withValues(alpha: isDark ? 0.20 : 0.13),
@@ -513,6 +522,7 @@ class _CreditLedgerRow extends StatelessWidget {
               pillText,
               maxLines: 1,
               softWrap: false,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -523,40 +533,6 @@ class _CreditLedgerRow extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _MiniCreditShareBar extends StatelessWidget {
-  const _MiniCreditShareBar({required this.fraction, required this.color});
-  final double fraction;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final track = CuPalette.secondaryFill(context);
-    return LayoutBuilder(
-      builder: (_, constraints) {
-        final w = constraints.maxWidth;
-        if (w <= 0) return const SizedBox.shrink();
-        return Container(
-          height: 5,
-          width: w,
-          decoration: BoxDecoration(
-            color: track,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          alignment: Alignment.centerLeft,
-          child: Container(
-            height: 5,
-            width: (w * fraction.clamp(0.07, 1.0)).clamp(5.0, w),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(999),
-            ),
-          ),
-        );
-      },
     );
   }
 }
