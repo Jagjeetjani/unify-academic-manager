@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../shell/main_shell.dart';
+import 'class_detail_sheet.dart';
 import 'timetable_helpers.dart';
 
 class TimetablePage extends ConsumerStatefulWidget {
@@ -50,6 +51,19 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     return '$dayUpper · $count $word · $range';
   }
 
+  void _saveNote(String key, String text) {
+    final prefs = ref.read(appControllerProvider).preferences;
+    final nextNotes = Map<String, String>.from(prefs.classNotes);
+    if (text.isEmpty) {
+      nextNotes.remove(key);
+    } else {
+      nextNotes[key] = text;
+    }
+    ref.read(appControllerProvider.notifier).updatePreferences(
+          prefs.copyWith(classNotes: nextNotes),
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
@@ -62,11 +76,13 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       );
     }
 
-    final use24Hour = state.preferences.use24HourTime;
-    final todayWd = DateTime.now().weekday;
-    final todayName = todayWd >= 1 && todayWd <= 7
-        ? _allWeekDays[todayWd - 1]
+    final prefs = state.preferences;
+    final use24Hour = prefs.use24HourTime;
+    final now = DateTime.now();
+    final todayName = now.weekday >= 1 && now.weekday <= 7
+        ? _allWeekDays[now.weekday - 1]
         : 'Mon';
+    final isViewingToday = _selectedDay == todayName;
 
     final dayRawSlots = snap.timetable
         .where((s) => s.dayOfWeek == _selectedDay)
@@ -152,7 +168,15 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
           Expanded(
             child: _weekMode
                 ? _buildWeekOverview(snap.timetable, use24Hour: use24Hour)
-                : _buildDaySchedule(mergedSlots, use24Hour: use24Hour),
+                : _buildDaySchedule(
+                    mergedSlots,
+                    attendance: snap.attendance,
+                    targetPercent: prefs.targetAttendance,
+                    classNotes: prefs.classNotes,
+                    use24Hour: use24Hour,
+                    isViewingToday: isViewingToday,
+                    nowMinutes: now.hour * 60 + now.minute,
+                  ),
           ),
         ],
       ),
@@ -161,7 +185,12 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
 
   Widget _buildDaySchedule(
     List<MergedTimetableSlot> slots, {
+    required List<SubjectAttendance> attendance,
+    required double targetPercent,
+    required Map<String, String> classNotes,
     required bool use24Hour,
+    required bool isViewingToday,
+    required int nowMinutes,
   }) {
     if (slots.isEmpty) {
       return EmptyHint(
@@ -170,15 +199,45 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         subtitle: 'Free day',
       );
     }
+
+    final nextIdx = isViewingToday
+        ? slots.indexWhere((s) => s.startMinutes > nowMinutes)
+        : -1;
     final bottomPad =
         kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
+
     return ListView.builder(
       padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
       itemCount: slots.length,
       itemBuilder: (ctx, i) {
         final slot = slots[i];
+        final prev = i > 0 ? slots[i - 1] : null;
+        final gapMins = prev != null ? slot.startMinutes - prev.endMinutes : 0;
+        final prevBlock = prev != null ? extractBlockCode(prev.room) : null;
+        final nextBlock = extractBlockCode(slot.room);
+        final blockChanged =
+            prevBlock != null && nextBlock != null && prevBlock != nextBlock;
+        final showGapDivider =
+            prev != null && (gapMins >= 15 || blockChanged);
+
         final isDark = CuPalette.isDark(context);
-        final color = CuPalette.sessionTypeColor(slot.sessionType, dark: isDark);
+        final baseColor =
+            CuPalette.sessionTypeColor(slot.sessionType, dark: isDark);
+        final isPast = isViewingToday && nowMinutes > slot.endMinutes;
+        final isOngoing = isViewingToday &&
+            nowMinutes >= slot.startMinutes &&
+            nowMinutes <= slot.endMinutes;
+        final isNext = isViewingToday && i == nextIdx;
+        final minsLeft = isOngoing ? (slot.endMinutes - nowMinutes) : 0;
+        final elapsedProgress = isOngoing &&
+                slot.endMinutes > slot.startMinutes
+            ? ((nowMinutes - slot.startMinutes) /
+                    (slot.endMinutes - slot.startMinutes))
+                .clamp(0.0, 1.0)
+            : 0.0;
+
+        final att = matchAttendanceForSlot(slot.primary, attendance);
+        final noteText = classNotes[slot.noteKey] ?? '';
         final room = formatRoomLabel(slot.room);
         final group = formatGroupLabel(slot.group);
         final metaParts = [
@@ -187,103 +246,211 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
           if (group.isNotEmpty) group,
         ].join(' · ');
 
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: CuGroupedCard(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                _TimeColumn(
-                  startTime: slot.startTime,
-                  endTime: slot.endTime,
-                  use24Hour: use24Hour,
-                ),
-                Container(
-                  width: 3,
-                  height: 52,
-                  margin: const EdgeInsets.symmetric(horizontal: 11),
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(999),
+        final card = CuGroupedCard(
+          padding: const EdgeInsets.all(14),
+          borderColor: isOngoing
+              ? baseColor.withValues(alpha: isDark ? 0.65 : 0.45)
+              : null,
+          onTap: () => showClassDetailSheet(
+            ctx,
+            slot: slot,
+            attendance: att,
+            targetPercent: targetPercent,
+            use24Hour: use24Hour,
+            initialNote: noteText,
+            onSaveNote: (text) => _saveNote(slot.noteKey, text),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _TimeColumn(
+                    startTime: slot.startTime,
+                    endTime: slot.endTime,
+                    use24Hour: use24Hour,
                   ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          SubjectTypeChip(type: slot.sessionType),
-                          if (slot.subjectCode.trim().isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                slot.subjectCode.trim(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: CuPalette.secondaryLabel(context),
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
+                  Container(
+                    width: 3,
+                    height: 52,
+                    margin: const EdgeInsets.symmetric(horizontal: 11),
+                    decoration: BoxDecoration(
+                      color: isPast
+                          ? CuPalette.tertiaryLabel(context)
+                          : baseColor,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  SubjectTypeChip(type: slot.sessionType),
+                                  if (slot.subjectCode.trim().isNotEmpty) ...[
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        slot.subjectCode.trim(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: CuPalette.secondaryLabel(
+                                              context),
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   ],
-                                ),
+                                  if (slot.isMerged) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            CuPalette.secondaryFill(context),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        '${slot.slotCount} slots',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: CuPalette.secondaryLabel(
+                                              context),
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
+                            if (att != null) ...[
+                              const SizedBox(width: 6),
+                              _AttendanceCornerPill(
+                                attendance: att,
+                                targetPercent: targetPercent,
+                              ),
+                            ],
                           ],
-                          if (slot.isMerged) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: CuPalette.secondaryFill(context),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                '${slot.slotCount} slots',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                  color: CuPalette.secondaryLabel(context),
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          slot.subjectName,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: CuType.rowTitle.copyWith(
+                            color: CuPalette.label(context),
+                            height: 1.22,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          metaParts,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: CuPalette.secondaryLabel(context),
+                          ),
+                        ),
+                        if (isOngoing || isNext || noteText.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (isOngoing)
+                                _LiveStatusPill(minutesLeft: minsLeft),
+                              if (isNext)
+                                StatusPill(
+                                  label:
+                                      'In ${formatDurationCompact(slot.startMinutes - nowMinutes)}',
+                                  color: CuPalette.blue(context),
                                 ),
-                              ),
-                            ),
-                          ],
+                              if (noteText.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: CuPalette.secondaryFill(context)
+                                        .withValues(alpha: isDark ? 0.8 : 0.65),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.sticky_note_2_outlined,
+                                        size: 11.5,
+                                        color:
+                                            CuPalette.secondaryLabel(context),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Flexible(
+                                        child: Text(
+                                          noteText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w500,
+                                            color: CuPalette.label(context),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
                         ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        slot.subjectName,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: CuType.rowTitle.copyWith(
-                          color: CuPalette.label(context),
-                          height: 1.22,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        metaParts,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CuPalette.secondaryLabel(context),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
+                ],
+              ),
+              if (isOngoing) ...[
+                const SizedBox(height: 10),
+                CuSlimProgressBar(
+                  progress: elapsedProgress,
+                  color: baseColor,
+                  height: 4,
                 ),
               ],
-            ),
+            ],
           ),
+        );
+
+        return Column(
+          children: [
+            if (showGapDivider)
+              _GapDivider(
+                gapMins: gapMins,
+                prevBlock: blockChanged ? prevBlock : null,
+                nextBlock: blockChanged ? nextBlock : null,
+              ),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: isPast ? Opacity(opacity: 0.58, child: card) : card,
+            ),
+          ],
         );
       },
     );
@@ -378,6 +545,163 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
   }
 }
 
+class _AttendanceCornerPill extends StatelessWidget {
+  const _AttendanceCornerPill({
+    required this.attendance,
+    required this.targetPercent,
+  });
+
+  final SubjectAttendance attendance;
+  final double targetPercent;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
+    if (attendance.delivered <= 0) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: CuPalette.secondaryFill(context),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          '—',
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: CuPalette.secondaryLabel(context),
+          ),
+        ),
+      );
+    }
+
+    final pct = attendance.percentage;
+    final safeSkip = AttendancePredictor.safeToSkip(
+      effectiveAttended: attendance.effectiveAttended,
+      delivered: attendance.delivered,
+      targetPercent: targetPercent,
+    );
+    final Color color;
+    if (pct < targetPercent) {
+      color = CuPalette.red(context);
+    } else if (safeSkip == 0) {
+      color = CuPalette.orange(context);
+    } else {
+      color = CuPalette.green(context);
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.2 : 0.13),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        '${pct.round()}%',
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveStatusPill extends StatelessWidget {
+  const _LiveStatusPill({required this.minutesLeft});
+  final int minutesLeft;
+
+  @override
+  Widget build(BuildContext context) {
+    final red = CuPalette.red(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: red.withValues(alpha: CuPalette.isDark(context) ? 0.22 : 0.12),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 5.5,
+            height: 5.5,
+            decoration: BoxDecoration(color: red, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            'LIVE · ${minutesLeft}m left',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: red,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GapDivider extends StatelessWidget {
+  const _GapDivider({
+    required this.gapMins,
+    required this.prevBlock,
+    required this.nextBlock,
+  });
+
+  final int gapMins;
+  final String? prevBlock;
+  final String? nextBlock;
+
+  @override
+  Widget build(BuildContext context) {
+    final blockChanged = prevBlock != null && nextBlock != null;
+    final parts = <String>[
+      if (gapMins >= 15) '${formatDurationCompact(gapMins)} break',
+      if (blockChanged) 'Move: $prevBlock → $nextBlock',
+    ];
+    final label = parts.join(' · ');
+    final secondary = CuPalette.secondaryLabel(context);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Divider(height: 0.6, color: CuPalette.separator(context)),
+          ),
+          const SizedBox(width: 8),
+          Icon(
+            blockChanged
+                ? Icons.directions_walk_rounded
+                : Icons.schedule_rounded,
+            size: 12.5,
+            color: secondary,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: secondary,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Divider(height: 0.6, color: CuPalette.separator(context)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _DayPill extends StatelessWidget {
   const _DayPill({
     required this.day,
@@ -397,12 +721,12 @@ class _DayPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = CuPalette.isDark(context);
     final blue = CuPalette.blue(context);
-    final bg = selected
-        ? blue
-        : CuPalette.cardBg(context);
+    final bg = selected ? blue : CuPalette.cardBg(context);
     final border = selected
         ? Colors.transparent
-        : (isDark ? CuPalette.cardBorder(context) : Colors.black.withValues(alpha: 0.06));
+        : (isDark
+            ? CuPalette.cardBorder(context)
+            : Colors.black.withValues(alpha: 0.06));
     final fg = selected ? Colors.white : CuPalette.label(context);
     final subFg = selected
         ? Colors.white.withValues(alpha: 0.85)
