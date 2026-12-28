@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../app/theme.dart';
@@ -18,7 +19,7 @@ class HorizonRulerScrubber extends StatelessWidget {
   final int maxDays;
   final ValueChanged<int> onChanged;
 
-  static const double _trackHeight = 44.0;
+  static const double _trackHeight = 48.0;
   static const double _sidePad = 14.0;
   static const double _pillWidth = 64.0;
   static const double _pillHeight = 22.0;
@@ -170,9 +171,9 @@ class _RulerTickPainter extends CustomPainter {
     final usable = (size.width - sidePad * 2).clamp(1.0, double.infinity);
     final needleX = sidePad + usable * ((value - minDays) / span);
 
-    // Subtle blue wash to the left of the needle
+    // Subtle blue wash to the left of the needle across the tick band
     canvas.drawRect(
-      Rect.fromLTRB(0, 0, needleX, size.height),
+      Rect.fromLTRB(0, 0, needleX, 28.0),
       Paint()..color = accent.withValues(alpha: fillWashAlpha),
     );
 
@@ -183,47 +184,54 @@ class _RulerTickPainter extends CustomPainter {
       if (minDays < 21 && maxDays > 21) 21,
       maxDays,
     };
+
+    // Band 1: Ticks (top: 6dp to bottom: 28dp)
     for (var day = minDays; day <= maxDays; day++) {
       final x = sidePad + usable * ((day - minDays) / span);
       final isMajor = majors.contains(day);
       final tickH = isMajor ? 14.0 : 8.0;
-      const topY = 7.0;
+      const tickBottom = 26.0;
       canvas.drawLine(
-        Offset(x, topY),
-        Offset(x, topY + tickH),
+        Offset(x, tickBottom - tickH),
+        Offset(x, tickBottom),
         Paint()
           ..color = isMajor ? majorTickColor : tickColor
           ..strokeWidth = isMajor ? 1.4 : 1.0
           ..strokeCap = StrokeCap.round,
       );
-
-      if (isMajor) {
-        final tp = TextPainter(
-          text: TextSpan(
-            text: '${day}d',
-            style: TextStyle(
-              fontSize: 9.5,
-              fontWeight: FontWeight.w600,
-              color: labelColor,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        final dx = (x - tp.width / 2).clamp(4.0, size.width - 4.0 - tp.width);
-        tp.paint(canvas, Offset(dx, topY + tickH + 4.0));
-      }
     }
 
-    // Crisp 2dp vertical System Blue needle
+    // Crisp 2dp vertical System Blue needle strictly inside tick band (y: 4..28dp)
     canvas.drawLine(
-      Offset(needleX, 2),
-      Offset(needleX, size.height - 2),
+      Offset(needleX, 4.0),
+      Offset(needleX, 28.0),
       Paint()
         ..color = accent
         ..strokeWidth = 2.0
         ..strokeCap = StrokeCap.round,
     );
+
+    // Band 2: Labels (y: 30..44dp) — needle never crosses any digits
+    for (final day in majors) {
+      final x = sidePad + usable * ((day - minDays) / span);
+      final isActive = day == value;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${day}d',
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+            color: isActive ? accent : labelColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final dx = (x - tp.width / 2.0)
+          .clamp(4.0, math.max(4.0, size.width - 4.0 - tp.width))
+          .toDouble();
+      tp.paint(canvas, Offset(dx, 30.5));
+    }
   }
 
   @override

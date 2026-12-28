@@ -135,6 +135,37 @@ class SubjectPredictorTab extends StatelessWidget {
         ? '•••% → •••%'
         : '${subject.delivered <= 0 ? '—' : '${series.startPercent.toStringAsFixed(1)}%'} → ${series.finalDelivered <= 0 ? '—' : '${series.endPercent.toStringAsFixed(1)}%'}';
 
+    final String statusText;
+    final Color statusColor;
+    if (hideValues) {
+      statusText = 'Hidden';
+      statusColor = CuPalette.secondaryLabel(context);
+    } else if (!hasClasses) {
+      statusText = 'No classes yet';
+      statusColor = CuPalette.secondaryLabel(context);
+    } else if (series.firstHitGoalPoint != null) {
+      final p = series.firstHitGoalPoint!;
+      statusText =
+          'Hits $goalPercent% · ${DateFormat('MMM d').format(p.occurrence.date)}';
+      statusColor = CuPalette.green(context);
+    } else if (series.firstDropBelowGoalPoint != null) {
+      final p = series.firstDropBelowGoalPoint!;
+      statusText =
+          'Below $goalPercent% · ${DateFormat('MMM d').format(p.occurrence.date)}';
+      statusColor = CuPalette.red(context);
+    } else if (series.endPercent >= goal) {
+      statusText = series.projectedSafeSkip > 0
+          ? 'Safe · Skip ${series.projectedSafeSkip} more'
+          : 'At $goalPercent% goal';
+      statusColor = CuPalette.green(context);
+    } else {
+      final recovering = series.endPercent > series.startPercent + 0.05;
+      statusText = horizonDays == 0
+          ? 'Need ${series.projectedNeedToRecover} more to reach $goalPercent%'
+          : 'Need ${series.projectedNeedToRecover} more after ${DateFormat('MMM d').format(horizonEnd)}';
+      statusColor = recovering ? CuPalette.orange(context) : CuPalette.red(context);
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -182,17 +213,17 @@ class SubjectPredictorTab extends StatelessWidget {
                   StatusPill(label: deltaLabel, color: deltaColor),
                 ],
               ),
+              const SizedBox(height: 6),
+              StatusPill(label: statusText, color: statusColor),
               const SizedBox(height: 10),
 
-              // Trajectory Line Chart
+              // Smooth Area Trajectory Chart (zero floating overlays)
               SizedBox(
                 height: 150,
                 width: double.infinity,
                 child: _TrajectoryLineChart(
                   series: series,
                   goalPercent: goal,
-                  horizonDays: horizonDays,
-                  horizonEnd: horizonEnd,
                   hideValues: hideValues,
                   hasClasses: hasClasses,
                 ),
@@ -325,62 +356,21 @@ class _TrajectoryLineChart extends StatelessWidget {
   const _TrajectoryLineChart({
     required this.series,
     required this.goalPercent,
-    required this.horizonDays,
-    required this.horizonEnd,
     required this.hideValues,
     required this.hasClasses,
   });
 
   final TrajectorySeries series;
   final double goalPercent;
-  final int horizonDays;
-  final DateTime horizonEnd;
   final bool hideValues;
   final bool hasClasses;
 
   @override
   Widget build(BuildContext context) {
     final isDark = CuPalette.isDark(context);
-    final green = CuPalette.green(context);
-    final red = CuPalette.red(context);
-    final blue = CuPalette.blue(context);
-    final neutralLine = isDark
-        ? Colors.white.withValues(alpha: 0.48)
-        : Colors.black.withValues(alpha: 0.35);
     final goalLineColor = isDark
-        ? Colors.white.withValues(alpha: 0.36)
-        : Colors.black.withValues(alpha: 0.25);
-
-    String calloutText;
-    Color calloutColor;
-    double? calloutPointIdx;
-
-    if (!hasClasses) {
-      calloutText = 'No classes yet';
-      calloutColor = CuPalette.secondaryLabel(context);
-    } else if (series.firstHitGoalPoint != null) {
-      final p = series.firstHitGoalPoint!;
-      calloutText =
-          'Hits ${goalPercent.round()}% · ${DateFormat('MMM d').format(p.occurrence.date)}';
-      calloutColor = green;
-      calloutPointIdx = (series.points.indexOf(p) + 1).toDouble();
-    } else if (series.firstDropBelowGoalPoint != null) {
-      final p = series.firstDropBelowGoalPoint!;
-      calloutText =
-          'Below ${goalPercent.round()}% · ${DateFormat('MMM d').format(p.occurrence.date)}';
-      calloutColor = red;
-      calloutPointIdx = (series.points.indexOf(p) + 1).toDouble();
-    } else if (series.endPercent >= goalPercent) {
-      calloutText = series.projectedSafeSkip > 0
-          ? 'Safe · Skip ${series.projectedSafeSkip} more'
-          : 'At ${goalPercent.round()}% goal';
-      calloutColor = green;
-    } else {
-      calloutText = horizonDays == 0
-          ? 'Need ${series.projectedNeedToRecover} more to reach ${goalPercent.round()}%'
-          : 'Need ${series.projectedNeedToRecover} more after ${DateFormat('MMM d').format(horizonEnd)}';
-      calloutColor = red;
-    }
+        ? Colors.white.withValues(alpha: 0.34)
+        : Colors.black.withValues(alpha: 0.22);
 
     return CustomPaint(
       painter: _TrajectoryPainter(
@@ -392,14 +382,11 @@ class _TrajectoryLineChart extends StatelessWidget {
         cardBg: CuPalette.cardBg(context),
         labelColor: CuPalette.label(context),
         secondaryColor: CuPalette.secondaryLabel(context),
-        green: green,
-        red: red,
-        blue: blue,
-        neutralLine: neutralLine,
+        green: CuPalette.green(context),
+        orange: CuPalette.orange(context),
+        red: CuPalette.red(context),
+        blue: CuPalette.blue(context),
         goalLineColor: goalLineColor,
-        calloutText: hideValues ? 'Hidden' : calloutText,
-        calloutColor: hideValues ? CuPalette.secondaryLabel(context) : calloutColor,
-        calloutPointIdx: hideValues ? null : calloutPointIdx,
       ),
     );
   }
@@ -416,13 +403,10 @@ class _TrajectoryPainter extends CustomPainter {
     required this.labelColor,
     required this.secondaryColor,
     required this.green,
+    required this.orange,
     required this.red,
     required this.blue,
-    required this.neutralLine,
     required this.goalLineColor,
-    required this.calloutText,
-    required this.calloutColor,
-    required this.calloutPointIdx,
   });
 
   final TrajectorySeries series;
@@ -434,19 +418,75 @@ class _TrajectoryPainter extends CustomPainter {
   final Color labelColor;
   final Color secondaryColor;
   final Color green;
+  final Color orange;
   final Color red;
   final Color blue;
-  final Color neutralLine;
   final Color goalLineColor;
-  final String calloutText;
-  final Color calloutColor;
-  final double? calloutPointIdx;
+
+  /// Builds a Fritsch-Carlson monotone cubic spline through [pts] so flat
+  /// segments (like neutral Leave classes) never overshoot or ripple.
+  Path _buildMonotonePath(List<Offset> pts) {
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    final n = pts.length;
+    if (n == 2) {
+      path.lineTo(pts[1].dx, pts[1].dy);
+      return path;
+    }
+
+    final deltas = List<double>.filled(n - 1, 0.0);
+    for (var i = 0; i < n - 1; i++) {
+      final dx = pts[i + 1].dx - pts[i].dx;
+      deltas[i] = dx.abs() < 1e-6 ? 0.0 : (pts[i + 1].dy - pts[i].dy) / dx;
+    }
+
+    final tangents = List<double>.filled(n, 0.0);
+    tangents[0] = deltas[0];
+    tangents[n - 1] = deltas[n - 2];
+    for (var i = 1; i < n - 1; i++) {
+      if (deltas[i - 1] * deltas[i] <= 0.0) {
+        tangents[i] = 0.0;
+      } else {
+        tangents[i] = (deltas[i - 1] + deltas[i]) / 2.0;
+      }
+    }
+
+    for (var i = 0; i < n - 1; i++) {
+      final d = deltas[i];
+      if (d.abs() < 1e-6) {
+        tangents[i] = 0.0;
+        tangents[i + 1] = 0.0;
+      } else {
+        final a = tangents[i] / d;
+        final b = tangents[i + 1] / d;
+        final sq = a * a + b * b;
+        if (sq > 9.0) {
+          final tau = 3.0 / math.sqrt(sq);
+          tangents[i] = tau * a * d;
+          tangents[i + 1] = tau * b * d;
+        }
+      }
+    }
+
+    for (var i = 0; i < n - 1; i++) {
+      final dx = pts[i + 1].dx - pts[i].dx;
+      final c1 = Offset(
+        pts[i].dx + dx / 3.0,
+        pts[i].dy + tangents[i] * dx / 3.0,
+      );
+      final c2 = Offset(
+        pts[i + 1].dx - dx / 3.0,
+        pts[i + 1].dy - tangents[i + 1] * dx / 3.0,
+      );
+      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, pts[i + 1].dx, pts[i + 1].dy);
+    }
+    return path;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     const padLeft = 10.0;
-    const padRight = 38.0;
-    const padTop = 26.0;
+    const padRight = 10.0;
+    const padTop = 20.0;
     const padBottom = 22.0;
     final chartW = (size.width - padLeft - padRight).clamp(1.0, double.infinity);
     final chartH = (size.height - padTop - padBottom).clamp(1.0, double.infinity);
@@ -460,15 +500,20 @@ class _TrajectoryPainter extends CustomPainter {
 
     final minVal = math.min(values.reduce(math.min), goalPercent);
     final maxVal = math.max(values.reduce(math.max), goalPercent);
-    final yMin = (minVal - 4.0).clamp(0.0, 96.0);
-    final yMax = (maxVal + 4.0).clamp(yMin + 4.0, 100.0);
+    var yMin = (minVal - 2.5).clamp(0.0, 100.0);
+    var yMax = (maxVal + 2.5).clamp(0.0, 100.0);
+    if (yMax - yMin < 8.0) {
+      final mid = (minVal + maxVal) / 2.0;
+      yMin = (mid - 4.0).clamp(0.0, 92.0);
+      yMax = (yMin + 8.0).clamp(8.0, 100.0);
+    }
 
     double yFor(double pct) {
       final frac = ((pct - yMin) / (yMax - yMin)).clamp(0.0, 1.0);
       return padTop + chartH * (1.0 - frac);
     }
 
-    // Horizontal dashed goal line + right-side label
+    // Horizontal dashed goal line + muted top-left label
     final goalY = yFor(goalPercent);
     final dashPaint = Paint()
       ..color = goalLineColor
@@ -488,25 +533,20 @@ class _TrajectoryPainter extends CustomPainter {
 
     final goalTp = TextPainter(
       text: TextSpan(
-        text: '${goalPercent.round()}%\nGoal',
+        text: '${goalPercent.round()}% Goal',
         style: TextStyle(
-          fontSize: 9.0,
+          fontSize: 9.5,
           fontWeight: FontWeight.w600,
           color: secondaryColor,
-          height: 1.15,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
-      textAlign: TextAlign.left,
       textDirection: TextDirection.ltr,
     )..layout();
-    goalTp.paint(
-      canvas,
-      Offset(
-        padLeft + chartW + 5,
-        (goalY - goalTp.height / 2).clamp(2.0, baseY - goalTp.height),
-      ),
-    );
+    final goalLabelY = (goalY - goalTp.height - 4.0)
+        .clamp(2.0, math.max(2.0, baseY - goalTp.height - 2.0))
+        .toDouble();
+    goalTp.paint(canvas, Offset(padLeft, goalLabelY));
 
     // X-axis baseline
     canvas.drawLine(
@@ -516,6 +556,16 @@ class _TrajectoryPainter extends CustomPainter {
         ..color = goalLineColor.withValues(alpha: 0.45)
         ..strokeWidth = 0.7,
     );
+
+    // Curve semantic color: Green (>= goal), Orange (recovering), Red (flat/falling below)
+    final Color curveColor;
+    if (series.endPercent >= goalPercent) {
+      curveColor = green;
+    } else if (series.endPercent > series.startPercent + 0.05) {
+      curveColor = orange;
+    } else {
+      curveColor = red;
+    }
 
     // Build plotted points: index 0 = start, 1..N = occurrences
     final coords = <Offset>[];
@@ -535,58 +585,64 @@ class _TrajectoryPainter extends CustomPainter {
       }
     }
 
-    // Crossing vertical hairline
-    if (calloutPointIdx != null &&
-        calloutPointIdx! >= 0 &&
-        calloutPointIdx! < coords.length) {
-      final cp = coords[calloutPointIdx!.toInt()];
-      canvas.drawLine(
-        Offset(cp.dx, padTop - 2),
-        Offset(cp.dx, cp.dy),
+    // Smooth monotone curve + delicate vertical area gradient
+    if (coords.length >= 2) {
+      final linePath = _buildMonotonePath(coords);
+      final fillPath = Path.from(linePath)
+        ..lineTo(coords.last.dx, baseY)
+        ..lineTo(coords.first.dx, baseY)
+        ..close();
+
+      final topAlpha = isDark ? 0.24 : 0.18;
+      canvas.drawPath(
+        fillPath,
         Paint()
-          ..color = calloutColor.withValues(alpha: 0.45)
-          ..strokeWidth = 1.0,
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              curveColor.withValues(alpha: topAlpha),
+              curveColor.withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromLTRB(0, padTop, size.width, baseY)),
+      );
+
+      canvas.drawPath(
+        linePath,
+        Paint()
+          ..color = curveColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
       );
     }
 
-    // Polyline segments colored green when >= goal, soft red/neutral when below
-    for (var i = 1; i < coords.length; i++) {
-      final isAbove = pcts[i] >= goalPercent;
-      final segColor = isAbove
-          ? green
-          : (pcts[i] < pcts[i - 1] ? red : neutralLine);
-      canvas.drawLine(
-        coords[i - 1],
-        coords[i],
-        Paint()
-          ..color = segColor
-          ..strokeWidth = 2.2
-          ..strokeCap = StrokeCap.round,
-      );
+    void drawHaloDot(Offset c, Color color, double radius) {
+      canvas.drawCircle(c, radius + 2.0, Paint()..color = cardBg);
+      canvas.drawCircle(c, radius, Paint()..color = color);
     }
 
-    // Intermediate dots (Leave occurrences rendered in Apple System Blue)
+    // Selective meaningful intermediate dots only (skip normal Present classes)
+    final hitGoalId = series.firstHitGoalPoint?.occurrence.id;
     for (var i = 1; i < coords.length - 1; i++) {
-      final isLeave = series.points[i - 1].status == UpcomingLectureStatus.leave;
-      final dotColor = isLeave
-          ? blue
-          : (pcts[i] >= goalPercent ? green : red);
-      canvas.drawCircle(
-        coords[i],
-        3.2,
-        Paint()..color = dotColor,
-      );
+      final pt = series.points[i - 1];
+      if (pt.occurrence.id == hitGoalId) {
+        drawHaloDot(coords[i], green, 4.0);
+      } else if (pt.status == UpcomingLectureStatus.absent) {
+        drawHaloDot(coords[i], red, 4.0);
+      } else if (pt.status == UpcomingLectureStatus.leave) {
+        drawHaloDot(coords[i], blue, 4.0);
+      }
     }
 
-    // Start & end halo dots + tabular % labels
+    // Start & end dots + collision-free tabular % labels
     if (coords.isNotEmpty) {
-      void drawHaloDot(Offset c, Color color) {
-        canvas.drawCircle(c, 5.5, Paint()..color = cardBg);
-        canvas.drawCircle(c, 4.0, Paint()..color = color);
-      }
-
-      final startColor = pcts.first >= goalPercent ? green : red;
-      drawHaloDot(coords.first, startColor);
+      drawHaloDot(
+        coords.first,
+        curveColor.withValues(alpha: 0.85),
+        coords.length == 1 ? 4.5 : 3.5,
+      );
 
       final startTp = TextPainter(
         text: TextSpan(
@@ -600,28 +656,45 @@ class _TrajectoryPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final startLy = coords.first.dy > padTop + 18
-          ? coords.first.dy - startTp.height - 6
-          : coords.first.dy + 7;
+
+      // Place start % on the opposite side of the curve slope and clear of top-left goal label
+      final isRising = coords.length > 1 && coords[1].dy < coords.first.dy - 0.5;
+      var startLy = isRising
+          ? coords.first.dy + 7.0
+          : coords.first.dy - startTp.height - 6.0;
+      if (startLy > baseY - startTp.height - 2.0) {
+        startLy = coords.first.dy - startTp.height - 6.0;
+      } else if (startLy < 2.0) {
+        startLy = coords.first.dy + 7.0;
+      }
+      final overlapsGoalLabel = coords.length > 1 &&
+          (startLy - goalLabelY).abs() < startTp.height + 2.0;
+      if (overlapsGoalLabel) {
+        final below = coords.first.dy + 7.0;
+        startLy = below <= baseY - startTp.height - 2.0
+            ? below
+            : math.max(2.0, goalLabelY - startTp.height - 2.0);
+      }
+      final startLx = (coords.length == 1
+              ? coords.first.dx - startTp.width / 2.0
+              : coords.first.dx)
+          .clamp(padLeft, padLeft + chartW - startTp.width)
+          .toDouble();
       startTp.paint(
         canvas,
         Offset(
-          (coords.length == 1
-                  ? coords.first.dx - startTp.width / 2
-                  : coords.first.dx)
-              .clamp(2.0, padLeft + chartW - startTp.width)
-              .toDouble(),
-          startLy.clamp(padTop - 4, baseY - startTp.height - 2),
+          startLx,
+          startLy.clamp(2.0, math.max(2.0, baseY - startTp.height - 2.0)).toDouble(),
         ),
       );
 
       if (coords.length > 1) {
-        final endIsLeave =
-            series.points.last.status == UpcomingLectureStatus.leave;
-        final endColor = endIsLeave
+        final lastStatus = series.points.last.status;
+        final endColor = lastStatus == UpcomingLectureStatus.leave
             ? blue
-            : (pcts.last >= goalPercent ? green : red);
-        drawHaloDot(coords.last, endColor);
+            : (lastStatus == UpcomingLectureStatus.absent ? red : curveColor);
+        drawHaloDot(coords.last, endColor, 4.5);
+
         final endTp = TextPainter(
           text: TextSpan(
             text: '${pcts.last.toStringAsFixed(1)}%',
@@ -634,72 +707,30 @@ class _TrajectoryPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        final endLy = coords.last.dy > padTop + 18
-            ? coords.last.dy - endTp.height - 6
-            : coords.last.dy + 7;
+
+        // Right-aligned cleanly above the final endpoint dot
+        var endLy = coords.last.dy - 18.0;
+        if (endLy < 2.0) {
+          endLy = coords.last.dy + 8.0;
+        }
+        final endLx = (coords.last.dx - endTp.width)
+            .clamp(padLeft, size.width - padRight - endTp.width)
+            .toDouble();
         endTp.paint(
           canvas,
           Offset(
-            (coords.last.dx - endTp.width + 6)
-                .clamp(2.0, size.width - endTp.width - 2),
-            endLy.clamp(padTop - 4, baseY - endTp.height - 2),
+            endLx,
+            endLy.clamp(2.0, math.max(2.0, baseY - endTp.height - 2.0)).toDouble(),
           ),
         );
       }
     }
 
-    // Callout badge pinned cleanly along top inside canvas (never clipped)
-    final calloutTp = TextPainter(
-      text: TextSpan(
-        text: calloutText,
-        style: TextStyle(
-          fontSize: 10.0,
-          fontWeight: FontWeight.w700,
-          color: calloutColor,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    final pillW = calloutTp.width + 14;
-    final pillH = calloutTp.height + 5;
-    final desiredX = calloutPointIdx != null &&
-            calloutPointIdx! >= 0 &&
-            calloutPointIdx! < coords.length
-        ? coords[calloutPointIdx!.toInt()].dx - pillW / 2
-        : padLeft + (chartW - pillW) / 2;
-    final pillLeft = desiredX
-        .clamp(padLeft, math.max(padLeft, padLeft + chartW - pillW))
-        .toDouble();
-    final pillRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(pillLeft, 2, pillW, pillH),
-      const Radius.circular(999),
-    );
-    canvas.drawRRect(
-      pillRect,
-      Paint()..color = calloutColor.withValues(alpha: isDark ? 0.22 : 0.13),
-    );
-    calloutTp.paint(canvas, Offset(pillLeft + 7, 4.5));
-
-    // X-axis date labels (3–4 non-overlapping formatted labels, or Today when empty)
-    if (series.points.isNotEmpty) {
-      final fmt = DateFormat('MMM d');
-      final indices = <int>{0};
-      if (series.points.length >= 4) {
-        indices.add(series.points.length ~/ 3);
-        indices.add((series.points.length * 2) ~/ 3);
-      } else if (series.points.length >= 3) {
-        indices.add(1);
-      }
-      indices.add(series.points.length - 1);
-      final sortedIdx = indices.toList()..sort();
-
-      double lastRight = -100.0;
-      for (final idx in sortedIdx) {
-        final x = xForIndex(idx + 1);
-        final tp = TextPainter(
+    // X-axis date labels: exactly 3 evenly spaced labels (Start, Middle, End) or Today
+    final fmt = DateFormat('MMM d');
+    TextPainter makeAxisTp(String text) => TextPainter(
           text: TextSpan(
-            text: fmt.format(series.points[idx].occurrence.date),
+            text: text,
             style: TextStyle(
               fontSize: 9.5,
               fontWeight: FontWeight.w500,
@@ -709,27 +740,38 @@ class _TrajectoryPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        final left = (x - tp.width / 2)
-            .clamp(2.0, math.max(2.0, size.width - 2.0 - tp.width))
-            .toDouble();
-        if (left > lastRight + 8.0) {
-          tp.paint(canvas, Offset(left, baseY + 6));
-          lastRight = left + tp.width;
-        }
-      }
+
+    if (series.points.isEmpty) {
+      final tp = makeAxisTp('Today');
+      tp.paint(canvas, Offset(xForIndex(0) - tp.width / 2.0, baseY + 6.0));
+    } else if (series.points.length == 1) {
+      final startTp = makeAxisTp('Today');
+      final endTp = makeAxisTp(fmt.format(series.points.first.occurrence.date));
+      startTp.paint(canvas, Offset(padLeft, baseY + 6.0));
+      endTp.paint(canvas, Offset(padLeft + chartW - endTp.width, baseY + 6.0));
+    } else if (series.points.length == 2) {
+      final startTp = makeAxisTp(fmt.format(series.points.first.occurrence.date));
+      final endTp = makeAxisTp(fmt.format(series.points.last.occurrence.date));
+      startTp.paint(canvas, Offset(padLeft, baseY + 6.0));
+      endTp.paint(canvas, Offset(padLeft + chartW - endTp.width, baseY + 6.0));
     } else {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: 'Today',
-          style: TextStyle(
-            fontSize: 9.5,
-            fontWeight: FontWeight.w500,
-            color: secondaryColor,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(xForIndex(0) - tp.width / 2, baseY + 6));
+      final midIdx = series.points.length ~/ 2;
+      final startTp = makeAxisTp(fmt.format(series.points.first.occurrence.date));
+      final midTp = makeAxisTp(fmt.format(series.points[midIdx].occurrence.date));
+      final endTp = makeAxisTp(fmt.format(series.points.last.occurrence.date));
+
+      final startLeft = padLeft;
+      final endLeft = padLeft + chartW - endTp.width;
+      final midLeft = (xForIndex(midIdx + 1) - midTp.width / 2.0)
+          .clamp(startLeft + startTp.width + 8.0, endLeft - midTp.width - 8.0)
+          .toDouble();
+
+      startTp.paint(canvas, Offset(startLeft, baseY + 6.0));
+      if (midLeft >= startLeft + startTp.width + 6.0 &&
+          midLeft + midTp.width <= endLeft - 6.0) {
+        midTp.paint(canvas, Offset(midLeft, baseY + 6.0));
+      }
+      endTp.paint(canvas, Offset(endLeft, baseY + 6.0));
     }
   }
 
@@ -739,8 +781,10 @@ class _TrajectoryPainter extends CustomPainter {
       old.goalPercent != goalPercent ||
       old.hideValues != hideValues ||
       old.hasClasses != hasClasses ||
+      old.green != green ||
+      old.orange != orange ||
+      old.red != red ||
       old.blue != blue ||
-      old.calloutText != calloutText ||
       old.isDark != isDark;
 }
 
