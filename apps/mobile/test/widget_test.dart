@@ -1,4 +1,5 @@
 import 'package:cu_pulse/core/state/app_controller.dart';
+import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,7 +77,7 @@ void main() {
     expect(find.text('Academics'), findsWidgets);
   });
 
-  testWidgets('Academics Marks tab renders Performance Radar and collapsible accordion', (tester) async {
+  testWidgets('Academics Marks tab renders Internal Standing and inset accordions', (tester) async {
     final demoRes = await tester.runAsync(
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
@@ -104,19 +105,42 @@ void main() {
     await tester.tap(find.text('Academics').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('Performance Radar'), findsOneWidget);
+    expect(find.text('INTERNAL STANDING'), findsOneWidget);
+    expect(find.text('Ranked Subjects'), findsOneWidget);
+    expect(find.text('Highest ↓'), findsOneWidget);
+    // Ranked Benchmark Chart displays full subject names, never raw codes
+    expect(
+      find.descendant(
+        of: find.byType(InternalStandingCard),
+        matching: find.text('Operating Systems'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(InternalStandingCard),
+        matching: find.textContaining('23CSH-312'),
+      ),
+      findsNothing,
+    );
     // All subjects start collapsed by default
     expect(find.text('MST 1'), findsNothing);
 
-    // Scroll down so Operating Systems clears the floating dock overlay
-    await tester.drag(find.text('Performance Radar'), const Offset(0, -260));
+    // Toggle sort order to Needs Focus ↑
+    await tester.tap(find.text('Highest ↓'));
+    await tester.pumpAndSettle();
+    expect(find.text('Needs Focus ↑'), findsOneWidget);
+
+    // Scroll down so Subject Breakdown accordion row clears the floating dock overlay
+    await tester.drag(find.text('INTERNAL STANDING'), const Offset(0, -340));
     await tester.pumpAndSettle();
 
-    // Tap Operating Systems card header to expand its components
-    await tester.tap(find.text('Operating Systems (23CSH-312)'));
+    // Expand Operating Systems in the inset grouped accordion
+    await tester.tap(find.textContaining('23CSH-312').first);
     await tester.pumpAndSettle();
 
     expect(find.text('MST 1'), findsOneWidget);
     expect(find.text('Assignment 1'), findsOneWidget);
+    expect(find.textContaining('EST est. /58:'), findsOneWidget);
   });
 }

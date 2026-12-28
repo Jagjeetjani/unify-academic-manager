@@ -7,7 +7,7 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../shell/main_shell.dart';
-import 'widgets/performance_radar_card.dart';
+import 'widgets/internal_standing_card.dart';
 
 enum _AcademicsTab { marks, results }
 
@@ -22,7 +22,7 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
   final Map<String, String> _whatIfGrades = {};
   final Set<String> _expandedSubjectCodes = {};
   final Map<String, GlobalKey> _subjectCardKeys = {};
-  String? _selectedRadarCode;
+  String? _highlightedSubjectCode;
   _AcademicsTab _tab = _AcademicsTab.marks;
 
   GlobalKey _keyForSubject(String code) =>
@@ -40,7 +40,7 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
   void _focusSubjectCard(String code) {
     setState(() {
       _expandedSubjectCodes.add(code);
-      _selectedRadarCode = code;
+      _highlightedSubjectCode = code;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = _subjectCardKeys[code]?.currentContext;
@@ -53,15 +53,6 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
         );
       }
     });
-  }
-
-  String _formatFreshness(DateTime fetchedAt) {
-    final diff = DateTime.now().difference(fetchedAt);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    if (diff.inDays == 1) return 'Yesterday';
-    return '${diff.inDays}d ago';
   }
 
   @override
@@ -137,7 +128,6 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                 snap.marks,
                 hideCgpa,
                 state.syncWarnings,
-                snap.fetchedAt,
               )
             else
               ..._buildResultsSections(snap, hideCgpa, state.syncWarnings),
@@ -151,7 +141,6 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
     List<SubjectMarks> marks,
     bool blurred,
     List<String> warnings,
-    DateTime fetchedAt,
   ) {
     final marksWarn = warnings
         .where((w) => w.toLowerCase().contains('marks'))
@@ -183,84 +172,60 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
         : (RegExp(r'^\d+$').hasMatch(activeSessionRaw)
             ? 'Sem $activeSessionRaw'
             : activeSessionRaw);
-    final totalExams = marks.fold<int>(0, (s, m) => s + m.components.length);
     final allExpanded = marks.isNotEmpty &&
         marks.every((m) => _expandedSubjectCodes.contains(m.subjectCode));
 
     return [
-      PerformanceRadarCard(
+      InternalStandingCard(
         marks: marks,
         sessionLabel: activeSession,
         blurred: blurred,
-        selectedSubjectCode: _selectedRadarCode,
-        onSelectSubject: (code) => setState(() => _selectedRadarCode = code),
-        onViewSubject: _focusSubjectCard,
+        highlightedSubjectCode: _highlightedSubjectCode,
+        onSelectSubject: _focusSubjectCard,
       ),
-      const SizedBox(height: 12),
-
-      // Compact Metadata Strip
-      Row(
-        children: [
-          _MetaPill(
-            icon: Icons.menu_book_outlined,
-            label: '${marks.length} subject${marks.length == 1 ? '' : 's'}',
-          ),
-          const SizedBox(width: 8),
-          _MetaPill(
-            icon: Icons.description_outlined,
-            label: '$totalExams exam${totalExams == 1 ? '' : 's'}',
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              _formatFreshness(fetchedAt),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                color: CuPalette.secondaryLabel(context),
-              ),
-            ),
-          ),
-          IconButton(
+      CuSectionHeader(
+        title: 'Subject Breakdown',
+        padding: const EdgeInsets.fromLTRB(4, 18, 0, 4),
+        trailing: TextButton(
+          style: TextButton.styleFrom(
             visualDensity: VisualDensity.compact,
-            tooltip: allExpanded ? 'Collapse all' : 'Expand all',
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              setState(() {
-                if (allExpanded) {
-                  _expandedSubjectCodes.clear();
-                } else {
-                  _expandedSubjectCodes
-                      .addAll(marks.map((m) => m.subjectCode));
-                }
-              });
-            },
-            icon: Icon(
-              allExpanded
-                  ? Icons.unfold_less_rounded
-                  : Icons.unfold_more_rounded,
-              size: 20,
-              color: CuPalette.blue(context),
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            foregroundColor: CuPalette.blue(context),
           ),
-        ],
-      ),
-      const SizedBox(height: 8),
-
-      // Collapsible Subject Accordion Cards (all collapsed by default)
-      for (final m in marks)
-        Padding(
-          key: _keyForSubject(m.subjectCode),
-          padding: const EdgeInsets.only(bottom: 10),
-          child: _MarksAccordionCard(
-            marks: m,
-            blurred: blurred,
-            isExpanded: _expandedSubjectCodes.contains(m.subjectCode),
-            isHighlighted: _selectedRadarCode == m.subjectCode,
-            onToggle: () => _toggleSubject(m.subjectCode),
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            setState(() {
+              if (allExpanded) {
+                _expandedSubjectCodes.clear();
+              } else {
+                _expandedSubjectCodes
+                    .addAll(marks.map((m) => m.subjectCode));
+              }
+            });
+          },
+          child: Text(
+            allExpanded ? 'Collapse All' : 'Expand All',
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
+      ),
+      CuInsetGroupedList(
+        dividerIndent: 16,
+        children: [
+          for (final m in marks)
+            _MarksAccordionRow(
+              key: _keyForSubject(m.subjectCode),
+              marks: m,
+              blurred: blurred,
+              isExpanded: _expandedSubjectCodes.contains(m.subjectCode),
+              isHighlighted: _highlightedSubjectCode == m.subjectCode,
+              onToggle: () => _toggleSubject(m.subjectCode),
+            ),
+        ],
+      ),
     ];
   }
 
@@ -723,39 +688,9 @@ class _LegendDot extends StatelessWidget {
       );
 }
 
-class _MetaPill extends StatelessWidget {
-  const _MetaPill({required this.icon, required this.label});
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: CuPalette.secondaryFill(context).withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13.5, color: CuPalette.secondaryLabel(context)),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: CuPalette.label(context),
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-      );
-}
-
-class _MarksAccordionCard extends StatelessWidget {
-  const _MarksAccordionCard({
+class _MarksAccordionRow extends StatelessWidget {
+  const _MarksAccordionRow({
+    super.key,
     required this.marks,
     required this.blurred,
     required this.isExpanded,
@@ -769,24 +704,44 @@ class _MarksAccordionCard extends StatelessWidget {
   final bool isHighlighted;
   final VoidCallback onToggle;
 
+  String? _buildEstTargetText() {
+    if (blurred || marks.totalMax <= 0 || marks.totalMax > 60) return null;
+    final estMax = 100.0 - marks.totalMax;
+    if (estMax <= 0) return null;
+
+    String fmtNeed(double targetPct) {
+      final needed = targetPct - marks.totalObtained;
+      if (needed <= 0) return 'Secured';
+      if (needed > estMax) return '—';
+      return '≥ ${needed.ceil()}';
+    }
+
+    return 'EST est. /${formatMarkValue(estMax)}: A ${fmtNeed(75)} · A+ ${fmtNeed(85)}';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
     final scoreColor = blurred
         ? CuPalette.secondaryLabel(context)
         : marksScoreColor(context, marks.percentage);
-    final examCount = marks.components.length;
+    final count = marks.components.length;
+    final estText = _buildEstTargetText();
+    final metaParts = [
+      if (marks.subjectCode.trim().isNotEmpty) marks.subjectCode.trim(),
+      '$count assessment${count == 1 ? '' : 's'}',
+    ].join(' · ');
 
-    return CuGroupedCard(
-      padding: EdgeInsets.zero,
-      borderColor: isHighlighted
-          ? CuPalette.green(context).withValues(alpha: 0.55)
-          : null,
+    return ColoredBox(
+      color: isHighlighted
+          ? scoreColor.withValues(alpha: isDark ? 0.12 : 0.06)
+          : Colors.transparent,
       child: Column(
         children: [
           InkWell(
             onTap: onToggle,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+              padding: const EdgeInsets.fromLTRB(16, 13, 14, 13),
               child: Row(
                 children: [
                   Expanded(
@@ -794,66 +749,43 @@ class _MarksAccordionCard extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${marks.subjectName} (${marks.subjectCode})',
+                          marks.subjectName,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: CuType.rowTitle.copyWith(
                             color: CuPalette.label(context),
-                            height: 1.25,
+                            height: 1.24,
                           ),
                         ),
-                        const SizedBox(height: 5),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.description_outlined,
-                              size: 13.5,
-                              color: CuPalette.secondaryLabel(context),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              '$examCount exam${examCount == 1 ? '' : 's'}',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: CuPalette.secondaryLabel(context),
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              '  •  ',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: CuPalette.tertiaryLabel(context),
-                              ),
-                            ),
-                            Text(
-                              blurred
-                                  ? '••%'
-                                  : '${marks.percentage.toStringAsFixed(1)}%',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: scoreColor,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ],
+                        const SizedBox(height: 3),
+                        Text(
+                          metaParts,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: CuPalette.secondaryLabel(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
+                  StatusPill(
+                    label: blurred
+                        ? '••%'
+                        : '${marks.percentage.toStringAsFixed(1)}%',
+                    color: scoreColor,
+                  ),
+                  const SizedBox(width: 6),
                   AnimatedRotation(
                     turns: isExpanded ? 0.5 : 0.0,
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOutCubic,
                     child: Icon(
                       Icons.keyboard_arrow_down_rounded,
-                      size: 22,
+                      size: 20,
                       color: CuPalette.tertiaryLabel(context),
                     ),
                   ),
@@ -867,81 +799,150 @@ class _MarksAccordionCard extends StatelessWidget {
             alignment: Alignment.topCenter,
             child: !isExpanded
                 ? const SizedBox.shrink()
-                : AnimatedOpacity(
-                    duration: const Duration(milliseconds: 200),
-                    opacity: isExpanded ? 1.0 : 0.0,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                      child: Column(
-                        children: [
-                          Divider(
-                            height: 0.6,
-                            thickness: 0.6,
-                            color: CuPalette.separator(context),
-                          ),
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Text(
-                                'ASSESSMENTS',
-                                style: CuType.kicker.copyWith(
-                                  fontSize: 10.5,
-                                  color: CuPalette.secondaryLabel(context),
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 13),
+                    child: Column(
+                      children: [
+                        Divider(
+                          height: 0.6,
+                          thickness: 0.6,
+                          color: CuPalette.separator(context),
+                        ),
+                        const SizedBox(height: 8),
+                        for (final c in marks.components)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 5),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: blurred
+                                        ? CuPalette.tertiaryLabel(context)
+                                        : marksScoreColor(
+                                            context, c.percentage),
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
-                              ),
-                              const Spacer(),
-                              StatusPill(
-                                label: blurred
-                                    ? 'Hidden'
-                                    : '${marks.totalObtained.toStringAsFixed(1)} / ${marks.totalMax.toStringAsFixed(0)}',
-                                color: scoreColor,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          for (final c in marks.components)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 5),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    c.title,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      color: CuPalette.label(context),
+                                    ),
+                                  ),
+                                ),
+                                Text.rich(
+                                  TextSpan(
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                                     children: [
-                                      Expanded(
-                                        child: Text(
-                                          c.title,
-                                          style: const TextStyle(fontSize: 13),
+                                      TextSpan(
+                                        text: blurred
+                                            ? '••'
+                                            : formatMarkValue(c.obtained),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: CuPalette.label(context),
                                         ),
                                       ),
-                                      Text(
-                                        blurred
-                                            ? '•• / ••'
-                                            : '${c.obtained.toStringAsFixed(1)} / ${c.maxMarks.toStringAsFixed(0)}',
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          fontFeatures: [
-                                            FontFeature.tabularFigures(),
-                                          ],
+                                      TextSpan(
+                                        text: blurred
+                                            ? ' / ••'
+                                            : ' / ${formatMarkValue(c.maxMarks)}',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w400,
+                                          color:
+                                              CuPalette.secondaryLabel(context),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 4),
-                                  CuSlimProgressBar(
-                                    progress: blurred || c.maxMarks <= 0
-                                        ? 0
-                                        : (c.obtained / c.maxMarks),
-                                    color: blurred
-                                        ? CuPalette.secondaryFill(context)
-                                        : marksScoreColor(context, c.percentage),
-                                    height: 4.5,
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
-                        ],
-                      ),
+                          ),
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CuPalette.secondaryFill(context)
+                                .withValues(alpha: isDark ? 0.55 : 0.45),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text.rich(
+                                TextSpan(
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                  children: [
+                                    TextSpan(
+                                      text: 'Total: ',
+                                      style: TextStyle(
+                                        color:
+                                            CuPalette.secondaryLabel(context),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    TextSpan(
+                                      text: blurred
+                                          ? 'Hidden'
+                                          : formatMarkValue(
+                                              marks.totalObtained),
+                                      style: TextStyle(
+                                        color: CuPalette.label(context),
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (!blurred)
+                                      TextSpan(
+                                        text:
+                                            ' / ${formatMarkValue(marks.totalMax)}',
+                                        style: TextStyle(
+                                          color:
+                                              CuPalette.secondaryLabel(context),
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (estText != null)
+                                Text(
+                                  estText,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: CuPalette.blue(context),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
           ),
