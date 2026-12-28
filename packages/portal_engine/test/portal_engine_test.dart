@@ -569,6 +569,52 @@ void main() {
       expect(moocs.first.platform, 'Room 204, Block B1');
     });
 
+    test('Sprint 8 scrubbed fixtures verify fees, receipts, courses, hostel, empty leaves & moocs', () {
+      final courses = parsers.parseCourses(fixture('courses.html'));
+      expect(courses, hasLength(3));
+      expect(courses[0].category, 'Theory');
+      expect(courses[0].coursePlanUrl, 'cuims://lecture-plan');
+      expect(courses[1].category, 'Practical');
+      expect(courses[1].coursePlanUrl, isEmpty);
+      expect(courses[2].category, 'Theory/Practical');
+      expect(courses[2].coursePlanUrl, 'cuims://lecture-plan');
+
+      final fees = parsers.parseFeeStatements(
+        fixture('fees.html'),
+        fixture('fees_receipts.html'),
+      );
+      // Only the 2 SUCCESS payments (50000 + 45000.50) are summed; FAILED is excluded.
+      expect(fees.totalPaid, closeTo(95000.50, 0.01));
+      expect(fees.totalDemand, closeTo(95000.50, 0.01));
+      expect(fees.balanceDue, closeTo(0.0, 0.01));
+      expect(fees.dueDate, '2 paid • 1 failed online');
+      // 2 official receipts + 2 successful online payments.
+      expect(fees.receipts, hasLength(4));
+      expect(fees.receipts[0].receiptNo, 'UIE-100001');
+      expect(fees.receipts[2].receiptNo, 'TXN-DEMO-001');
+      expect(fees.receipts[2].amount, closeTo(50000, 0.01));
+      expect(fees.receipts[3].receiptNo, 'TXN-DEMO-002');
+      expect(fees.receipts[3].amount, closeTo(45000.50, 0.01));
+
+      final hostel = parsers.parseHostel(fixture('hostel.html'));
+      expect(hostel.isAllocated, isTrue);
+      expect(hostel.hostelName, 'Demo Hall');
+      expect(hostel.roomNo, 'A-101');
+      expect(hostel.seaterType, '4-Seater AC');
+      expect(hostel.block, 'Reported On Time');
+
+      // Phantom `["", "()", "", "", "", ""]` CUIMS placeholder row must be filtered out.
+      final leaves = parsers.parseHostelLeaves(fixture('hostel_leave.html'));
+      expect(leaves, isEmpty);
+
+      // Repeated header row inside MOOCs table must be skipped cleanly.
+      final moocs = parsers.parseMoocCoordinators(fixture('moocs.html'));
+      expect(moocs, hasLength(2));
+      expect(moocs[0].coordinatorName, 'Dr. Coord Alpha');
+      expect(moocs[0].platform, 'Room 204, Block B1');
+      expect(moocs[1].coordinatorName, 'Prof. Coord Beta');
+    });
+
     test('detectImageExtension distinguishes JPEG and PNG magic bytes', () {
       expect(WebFormsHelper.detectImageExtension([0xFF, 0xD8, 0xFF, 0xE0]), 'jpg');
       expect(WebFormsHelper.detectImageExtension([0x89, 0x50, 0x4E, 0x47]), 'png');

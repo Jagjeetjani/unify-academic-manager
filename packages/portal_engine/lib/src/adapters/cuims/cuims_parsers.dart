@@ -1020,12 +1020,18 @@ class CuimsParsers {
           r.length >= 4 && double.tryParse(r[2].replaceAll(',', '').trim()) == null;
       if (isReal5Col) {
         // Real gvMyCourses: [0] Course Code, [1] Course Name, [2] Section, [3] Type, [4] Lecture Plan
+        final codeLow = r[0].toLowerCase();
+        if (codeLow == 'total' || codeLow.contains('no record')) continue;
+        final lpCellHtml = table != null && list.length + 1 < table.querySelectorAll('tr').length
+            ? _courseLpTarget(table, r[0])
+            : '';
         list.add(CourseInfo(
           courseCode: r[0],
           courseName: r[1],
           credits: 0,
           section: r[2],
           category: r[3],
+          coursePlanUrl: lpCellHtml,
         ));
       } else {
         list.add(CourseInfo(
@@ -1043,13 +1049,69 @@ class CuimsParsers {
   FeeSummary parseFeeStatements(String detailsHtml, String receiptsHtml) {
     final dDoc = WebFormsHelper.parseHtml(detailsHtml);
     final kv = _extractKeyValuePairs(dDoc);
-    final demand = _parseDouble(kv['total demand'] ?? kv['total fee'] ?? '0');
-    final paid = _parseDouble(kv['total paid'] ?? kv['amount paid'] ?? '0');
-    final balance = _parseDouble(
+    var demand = _parseDouble(kv['total demand'] ?? kv['total fee'] ?? '0');
+    var paid = _parseDouble(kv['total paid'] ?? kv['amount paid'] ?? '0');
+    var balance = _parseDouble(
       kv['balance'] ??
           kv['balance due'] ??
           '${(demand - paid).clamp(0, double.infinity)}',
     );
+    var dueDate = kv['due date'] ?? '';
+
+    // Parse CUIMS `Online Fee Payment History` (`rPaymentHistory`) inside RadPageView1
+    // when no plain Balance Sheet totals are present in initial HTML.
+    final onlinePayments = <FeeReceipt>[];
+    var successCount = 0;
+    var failedCount = 0;
+    var onlinePaidSum = 0.0;
+    for (final tr in dDoc.querySelectorAll('tr')) {
+      final refEl = tr.querySelector('[id*="rPaymentHistory_lblTransactionREFNO_"]');
+      if (refEl == null) continue;
+      final refNo = WebFormsHelper.cleanText(refEl.text);
+      final mode = WebFormsHelper.cleanText(
+        tr.querySelector('[id*="rPaymentHistory_lblPaymentMode_"]')?.text ?? '',
+      );
+      final statusRaw = WebFormsHelper.cleanText(
+        tr.querySelector('[id*="rPaymentHistory_lblTransactionResponse_"]')?.text ?? '',
+      );
+      final dayPart = WebFormsHelper.cleanText(
+        tr.querySelector('.transactions-date')?.text ?? '',
+      );
+      final monthPart = WebFormsHelper.cleanText(
+        tr.querySelector('.transactions-month')?.text ?? '',
+      );
+      final dateStr = [dayPart, monthPart].where((s) => s.isNotEmpty).join(' ');
+      final rowText = WebFormsHelper.cleanText(tr.text);
+      final amtMatch = RegExp(
+        r'Total\s*:\s*(?:Rs\.?|INR|₹)?\s*([\d,]+(?:\.\d+)?)',
+        caseSensitive: false,
+      ).firstMatch(rowText);
+      final amount = _parseDouble(amtMatch?.group(1) ?? '0');
+      final isSuccess = statusRaw.toUpperCase().contains('SUCCESS');
+      final isFailed = statusRaw.toUpperCase().contains('FAIL');
+      if (isSuccess) {
+        successCount++;
+        onlinePaidSum += amount;
+        onlinePayments.add(FeeReceipt(
+          receiptNo: refNo,
+          date: dateStr,
+          head: 'Online Payment',
+          amount: amount,
+          mode: mode,
+          status: 'Paid',
+        ));
+      } else if (isFailed) {
+        failedCount++;
+      }
+    }
+    if (paid == 0 && onlinePaidSum > 0) {
+      paid = onlinePaidSum;
+      if (demand == 0) demand = onlinePaidSum;
+      balance = (demand - paid).clamp(0, double.infinity);
+    }
+    if (dueDate.isEmpty && (successCount > 0 || failedCount > 0)) {
+      dueDate = '$successCount paid • $failedCount failed online';
+    }
 
     final rDoc = WebFormsHelper.parseHtml(receiptsHtml);
     final table = rDoc.querySelector(
@@ -1074,7 +1136,7 @@ class CuimsParsers {
           semester: r[0],
           receiptNo: r[1],
           date: r[2],
-          head: 'CUIMS Fee Receipt (${r[0]})',
+          head: 'Official Receipt (${r[0]})',
           amount: 0,
           status: 'Paid',
         ));
@@ -1089,11 +1151,12 @@ class CuimsParsers {
         ));
       }
     }
+    receipts.addAll(onlinePayments);
     return FeeSummary(
       totalDemand: demand,
       totalPaid: paid,
       balanceDue: balance,
-      dueDate: kv['due date'] ?? '',
+      dueDate: dueDate,
       receipts: receipts,
     );
   }
@@ -1136,13 +1199,14 @@ class CuimsParsers {
       }
       if (r.length >= 5) {
         // Real 7-col layout: [0] Institute, [1] Program, [2] Coordinator, [3] Email, [4] Phone, [5] Room, [6] Block
+        if (r[2].trim().isEmpty) continue;
         list.add(MoocCoordinator(
-          department: '${r[0]} — ${r[1]}'.trim(),
-          coordinatorName: r[2],
-          email: r[3],
-          phone: r[4],
+          department: '${r[0].trim()} — ${r[1].trim()}'.trim(),
+          coordinatorName: r[2].trim(),
+          email: r[3].trim(),
+          phone: r[4].trim(),
           platform: r.length >= 7
-              ? 'Room ${r[5]}, Block ${r[6]}'
+              ? 'Room ${r[5].trim()}, Block ${r[6].trim()}'
               : 'NPTEL / SWAYAM',
         ));
       } else {
@@ -1192,13 +1256,25 @@ class CuimsParsers {
         for (var i = 1; i < rows.length; i++) {
           final r = rows[i];
           if (r.length < 4) continue;
+          final applied = r[0].trim();
+          final type = r[2].trim();
+          final purpose = r[3].trim();
+          final remarks = r.length > 4 ? r[4].trim() : '';
+          final joinedLow = '$applied $type $purpose $remarks'.toLowerCase();
+          // Skip blank CUIMS placeholder rows (e.g. `["", "()", "", "", "", ""]`).
+          if (applied.isEmpty && type.isEmpty && purpose.isEmpty) continue;
+          if (joinedLow.contains('no record') ||
+              joinedLow.contains('no data') ||
+              joinedLow.contains('no leave')) {
+            continue;
+          }
           out.add(LeaveRecord(
             id: 'hl_$i',
-            type: r[2].isEmpty ? 'Hostel Leave' : r[2],
-            fromDate: r[0],
-            toDate: r[0],
-            reason: r[3],
-            status: r.length > 4 && r[4].isNotEmpty ? r[4] : 'Recorded',
+            type: type.isEmpty ? 'Hostel Leave' : type,
+            fromDate: applied,
+            toDate: applied,
+            reason: purpose,
+            status: remarks.isNotEmpty ? remarks : 'Recorded',
           ));
         }
         return out;
@@ -1233,6 +1309,23 @@ class CuimsParsers {
   }
 
   // --- Helpers ---
+
+  String _courseLpTarget(Element table, String courseCode) {
+    final targetCode = courseCode.trim().toLowerCase();
+    for (final tr in table.querySelectorAll('tr').skip(1)) {
+      final tds = tr.querySelectorAll('td');
+      if (tds.length < 5) continue;
+      if (WebFormsHelper.cleanText(tds[0].text).toLowerCase() != targetCode) {
+        continue;
+      }
+      final lpHtml = tds[4].innerHtml.toLowerCase();
+      if (lpHtml.contains('btndownloadlp') || lpHtml.contains('__dopostback')) {
+        return 'cuims://lecture-plan';
+      }
+      break;
+    }
+    return '';
+  }
 
   Map<String, String> _extractKeyValuePairs(Document doc) {
     final map = <String, String>{};
