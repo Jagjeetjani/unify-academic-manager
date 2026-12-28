@@ -245,7 +245,7 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
   final ValueChanged<int> onSelect;
 
   static const _items = [
-    (Icons.space_dashboard_outlined, Icons.space_dashboard_rounded, 'Summary'),
+    (Icons.home_outlined, Icons.home_rounded, 'Home'),
     (Icons.fact_check_outlined, Icons.fact_check_rounded, 'Attendance'),
     (Icons.calendar_today_outlined, Icons.calendar_today_rounded, 'Timetable'),
     (Icons.school_outlined, Icons.school_rounded, 'Academics'),

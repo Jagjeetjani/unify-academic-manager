@@ -8,11 +8,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../app/theme.dart';
 import '../../core/services/screen_brightness_bridge.dart';
 import '../../core/state/app_controller.dart';
-import '../../core/widgets/code128_barcode.dart';
-import '../../core/widgets/shared_widgets.dart';
 import 'mess_pass_helpers.dart';
 
-/// Opens the iOS 26 Auto-Brightness Mess Pass modal sheet from the detached QR button.
+/// Opens the pure, auto-brightness iOS 26 Mess QR modal sheet.
 Future<void> showMessPassSheet(BuildContext context) {
   HapticFeedback.selectionClick();
   return showModalBottomSheet<void>(
@@ -38,8 +36,10 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
   double? _previousBrightness;
   bool _brightnessBoostApplied = false;
   bool _isResumed = true;
+  bool _revealUid = false;
 
   Timer? _pollTimer;
+  Timer? _clockTimer;
   MessBarcodeToken? _token;
   bool _loading = false;
   bool _sessionExpired = false;
@@ -49,19 +49,19 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final wantsBoost = ref.read(appControllerProvider).preferences.messMaxBrightness;
+    final wantsBoost =
+        ref.read(appControllerProvider).preferences.messMaxBrightness;
     if (wantsBoost) {
       _applyBrightnessBoost();
     }
     _fetchToken();
-    _startPolling();
+    _startTimers();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _pollTimer?.cancel();
-    _pollTimer = null;
+    _stopTimers();
     if (_brightnessBoostApplied) {
       unawaited(ScreenBrightnessBridge.restoreBrightness(_previousBrightness));
       _brightnessBoostApplied = false;
@@ -80,19 +80,40 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
           _applyBrightnessBoost();
         }
         _fetchToken();
-        _startPolling();
+        _startTimers();
       }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
       _isResumed = false;
-      _pollTimer?.cancel();
-      _pollTimer = null;
+      _stopTimers();
       if (_brightnessBoostApplied) {
         unawaited(ScreenBrightnessBridge.restoreBrightness(_previousBrightness));
         _brightnessBoostApplied = false;
       }
     }
+  }
+
+  void _startTimers() {
+    _stopTimers();
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: _pollIntervalSeconds),
+      (_) {
+        if (_isResumed && mounted && !_sessionExpired) {
+          _fetchToken();
+        }
+      },
+    );
+    _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _stopTimers() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _clockTimer?.cancel();
+    _clockTimer = null;
   }
 
   Future<void> _applyBrightnessBoost() async {
@@ -118,18 +139,6 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
       _brightnessBoostApplied = false;
     }
     if (mounted) setState(() {});
-  }
-
-  void _startPolling() {
-    _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(
-      const Duration(seconds: _pollIntervalSeconds),
-      (_) {
-        if (_isResumed && mounted && !_sessionExpired) {
-          _fetchToken();
-        }
-      },
-    );
   }
 
   Future<void> _fetchToken() async {
@@ -173,15 +182,34 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
       DateTime.now(),
       use24Hour: prefs.use24HourTime,
     );
-    final mode = prefs.messPassMode;
     final uid = profile?.uid.trim() ?? '';
     final payload = (_token?.code.trim().isNotEmpty == true)
         ? _token!.code.trim()
         : (uid.isNotEmpty ? uid : 'CU-DEMO-PASS');
-    final displayId = uid.isNotEmpty ? uid : payload;
+    final rawUid = uid.isNotEmpty ? uid : payload;
+    final masked = prefs.hideCgpa && !_revealUid;
+    final displayUid = masked
+        ? (rawUid.length > 4
+            ? '••••${rawUid.substring(rawUid.length - 4)}'
+            : '••••••')
+        : rawUid;
     final subtitle = (hostel != null && hostel.messName.trim().isNotEmpty)
         ? hostel.messName.trim()
-        : 'Student Meal Pass';
+        : 'Hostel Meal Pass';
+    final mealPillText = meal.isActive
+        ? '${meal.mealName} · ${meal.remainingLabel}'
+        : 'Next · ${meal.nextMealLabel} ${meal.nextMealTime}';
+    final isDark = CuPalette.isDark(context);
+    final mealColor =
+        meal.isActive ? CuPalette.green(context) : CuPalette.blue(context);
+    final tokenStatusText = _token?.isDemo == true
+        ? 'Demo pass · sample only'
+        : (_token != null
+            ? 'Live token · refreshes every 5s'
+            : 'Offline cached pass');
+    final tokenDotColor = _token?.isDemo == true
+        ? CuPalette.info
+        : (_token != null ? CuPalette.safe : Colors.black38);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Container(
@@ -192,14 +220,12 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
         color: CuPalette.cardBg(context),
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         border: Border.all(
-          color: CuPalette.isDark(context)
-              ? CuPalette.cardBorder(context)
-              : Colors.transparent,
+          color: isDark ? CuPalette.cardBorder(context) : Colors.transparent,
           width: 0.6,
         ),
       ),
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(18, 10, 18, 18 + bottomInset),
+        padding: EdgeInsets.fromLTRB(18, 10, 18, 20 + bottomInset),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -217,7 +243,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
               ),
             ),
 
-            // Header: Mess Pass + subtitle + circular X dismiss
+            // Header: Mess QR + Hostel/Mess subtitle + circular X dismiss
             Row(
               children: [
                 Expanded(
@@ -225,7 +251,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Mess Pass',
+                        'Mess QR',
                         style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w700,
@@ -247,7 +273,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Refresh pass',
+                  tooltip: 'Refresh Mess QR',
                   onPressed: _loading ? null : _fetchToken,
                   icon: _loading
                       ? const SizedBox(
@@ -294,10 +320,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                     vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color: (meal.isActive
-                            ? CuPalette.green(context)
-                            : CuPalette.blue(context))
-                        .withValues(alpha: CuPalette.isDark(context) ? 0.22 : 0.12),
+                    color: mealColor.withValues(alpha: isDark ? 0.22 : 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Row(
@@ -307,24 +330,20 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                         width: 6.5,
                         height: 6.5,
                         decoration: BoxDecoration(
-                          color: meal.isActive
-                              ? CuPalette.green(context)
-                              : CuPalette.blue(context),
+                          color: mealColor,
                           shape: BoxShape.circle,
                         ),
                       ),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          meal.displayText,
+                          mealPillText,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
-                            color: meal.isActive
-                                ? CuPalette.green(context)
-                                : CuPalette.blue(context),
+                            color: mealColor,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
@@ -343,9 +362,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                       color: (prefs.messMaxBrightness
                               ? CuPalette.orange(context)
                               : CuPalette.secondaryLabel(context))
-                          .withValues(
-                        alpha: CuPalette.isDark(context) ? 0.22 : 0.13,
-                      ),
+                          .withValues(alpha: isDark ? 0.22 : 0.13),
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Row(
@@ -377,19 +394,19 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
             ),
             const SizedBox(height: 16),
 
-            // PURE WHITE high-contrast scanner plate (ALWAYS #FFFFFF in Light, Dark & AMOLED)
+            // Single PURE-WHITE high-contrast QR plate (ALWAYS #FFFFFF in Light, Dark & AMOLED)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+              padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(22),
                 border: Border.all(color: Colors.black12, width: 0.8),
                 boxShadow: const [
                   BoxShadow(
                     color: Color(0x14000000),
-                    blurRadius: 16,
-                    offset: Offset(0, 4),
+                    blurRadius: 18,
+                    offset: Offset(0, 6),
                   ),
                 ],
               ),
@@ -400,11 +417,11 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                         const Icon(
                           Icons.lock_clock_outlined,
                           color: CuPalette.danger,
-                          size: 38,
+                          size: 40,
                         ),
                         const SizedBox(height: 10),
                         const Text(
-                          'Session expired — Sign in to refresh live mess pass',
+                          'Session expired — Sign in to refresh live Mess QR',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: Colors.black87,
@@ -425,72 +442,81 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (mode == 'both' || mode == 'qr') ...[
-                          Center(
-                            child: QrImageView(
-                              data: payload,
-                              size: mode == 'qr' ? 200 : 152,
-                              padding: EdgeInsets.zero,
-                              backgroundColor: Colors.white,
-                              eyeStyle: const QrEyeStyle(
-                                eyeShape: QrEyeShape.square,
-                                color: Colors.black,
-                              ),
-                              dataModuleStyle: const QrDataModuleStyle(
-                                dataModuleShape: QrDataModuleShape.square,
-                                color: Colors.black,
-                              ),
+                        Center(
+                          child: (_token != null &&
+                                  _token!.code.trim().isEmpty &&
+                                  _token!.imageBytes.isNotEmpty)
+                              ? Image.memory(
+                                  _token!.imageBytes,
+                                  height: 208,
+                                  width: 208,
+                                  fit: BoxFit.contain,
+                                  gaplessPlayback: true,
+                                )
+                              : QrImageView(
+                                  data: payload,
+                                  size: 212,
+                                  padding: EdgeInsets.zero,
+                                  backgroundColor: Colors.white,
+                                  eyeStyle: const QrEyeStyle(
+                                    eyeShape: QrEyeShape.square,
+                                    color: Colors.black,
+                                  ),
+                                  dataModuleStyle: const QrDataModuleStyle(
+                                    dataModuleShape: QrDataModuleShape.square,
+                                    color: Colors.black,
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(height: 16),
+                        GestureDetector(
+                          onTap: () {
+                            if (!prefs.hideCgpa) return;
+                            HapticFeedback.selectionClick();
+                            setState(() => _revealUid = !_revealUid);
+                          },
+                          child: Text(
+                            displayUid,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.1,
+                              fontFeatures: [FontFeature.tabularFigures()],
                             ),
-                          ),
-                        ],
-                        if (mode == 'both') ...[
-                          const SizedBox(height: 16),
-                          const Divider(height: 1, color: Color(0x1F000000)),
-                          const SizedBox(height: 14),
-                        ],
-                        if (mode == 'both' || mode == 'barcode') ...[
-                          if (_token != null && _token!.imageBytes.isNotEmpty)
-                            Image.memory(
-                              _token!.imageBytes,
-                              height: mode == 'barcode' ? 110 : 68,
-                              fit: BoxFit.contain,
-                              gaplessPlayback: true,
-                              errorBuilder: (_, __, ___) => Code128Barcode(
-                                data: payload,
-                                height: mode == 'barcode' ? 96 : 58,
-                              ),
-                            )
-                          else
-                            Code128Barcode(
-                              data: payload,
-                              height: mode == 'barcode' ? 96 : 58,
-                            ),
-                        ],
-                        const SizedBox(height: 12),
-                        Text(
-                          displayId,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.black,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.1,
-                            fontFeatures: [FontFeature.tabularFigures()],
                           ),
                         ),
-                        if (_token?.isDemo == true) ...[
-                          const SizedBox(height: 3),
-                          const Text(
-                            'DEMO PASS · NOT FOR LIVE SCAN',
-                            style: TextStyle(
-                              color: Colors.black45,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
+                        const SizedBox(height: 6),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: tokenDotColor,
+                                shape: BoxShape.circle,
+                              ),
                             ),
-                          ),
-                        ] else if (_error != null && _token == null) ...[
-                          const SizedBox(height: 4),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                tokenStatusText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.black54,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_error != null && _token == null) ...[
+                          const SizedBox(height: 6),
                           Text(
                             _error!,
                             textAlign: TextAlign.center,
@@ -503,26 +529,9 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                       ],
                     ),
             ),
-            const SizedBox(height: 14),
-
-            // Mode switcher persisted to AppPreferences.messPassMode
-            CuSegmentedControl<String>(
-              segments: const [
-                ('both', 'QR + Barcode'),
-                ('qr', 'QR Only'),
-                ('barcode', 'Barcode Only'),
-              ],
-              selected: mode,
-              onChanged: (next) {
-                HapticFeedback.selectionClick();
-                ref
-                    .read(appControllerProvider.notifier)
-                    .updatePreferences(prefs.copyWith(messPassMode: next));
-              },
-            ),
 
             if (prefs.messMaxBrightness) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Text(
                 'Screen brightness automatically restores when closed',
                 textAlign: TextAlign.center,

@@ -553,7 +553,7 @@ void main() {
     expect(find.text('CU PULSE · STUDENT ID'), findsOneWidget);
   });
 
-  testWidgets('Mess Pass sheet opens from detached QR button and switches modes cleanly', (tester) async {
+  testWidgets('Mess QR sheet opens from detached QR button cleanly without barcode', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -588,20 +588,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(MessPassSheet), findsOneWidget);
-    expect(find.text('Mess Pass'), findsOneWidget);
+    expect(find.text('Mess QR'), findsOneWidget);
     expect(find.text('Max Brightness'), findsOneWidget);
     expect(find.byType(QrImageView), findsOneWidget);
-    expect(find.byType(Code128Barcode), findsOneWidget);
-
-    await tester.tap(find.text('QR Only'));
-    await tester.pumpAndSettle();
-    expect(find.byType(QrImageView), findsOneWidget);
     expect(find.byType(Code128Barcode), findsNothing);
-
-    await tester.tap(find.text('Barcode Only'));
-    await tester.pumpAndSettle();
-    expect(find.byType(QrImageView), findsNothing);
-    expect(find.byType(Code128Barcode), findsOneWidget);
+    expect(find.text('QR + Barcode'), findsNothing);
   });
 
   testWidgets('Attendance urgency groups at 360dp & 3-tab Subject Detail Hub', (tester) async {
