@@ -1,6 +1,7 @@
 import 'package:cu_pulse/core/state/app_controller.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/main.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_db/local_db.dart';
@@ -142,5 +143,75 @@ void main() {
     expect(find.text('MST 1'), findsOneWidget);
     expect(find.text('Assignment 1'), findsOneWidget);
     expect(find.textContaining('EST est. /58:'), findsOneWidget);
+  });
+
+  testWidgets('Academics Results tab renders trajectory, sem pills, grade badges & GPA studio', (tester) async {
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Navigate to Academics -> Results & GPA
+    await tester.tap(find.text('Academics').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Results & GPA'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('CGPA'), findsWidgets);
+    expect(find.text('8.64'), findsOneWidget);
+    final sem1Pill = find.descendant(
+      of: find.byType(SingleChildScrollView),
+      matching: find.text('Sem 1'),
+    );
+    final sem5Pill = find.descendant(
+      of: find.byType(SingleChildScrollView),
+      matching: find.text('Sem 5'),
+    );
+    expect(sem1Pill, findsOneWidget);
+    expect(sem5Pill, findsOneWidget);
+    expect(find.text('SGPA 9.05'), findsOneWidget);
+    expect(find.text('Machine Learning'), findsOneWidget);
+    expect(find.text('10 pts'), findsOneWidget);
+
+    // Switch semester via pill chip
+    await tester.tap(sem1Pill);
+    await tester.pumpAndSettle();
+    expect(find.text('SGPA 8.12'), findsOneWidget);
+    expect(find.text('Programming in C'), findsOneWidget);
+
+    // Scroll to What-If & Target CGPA Studio and expand it
+    await tester.drag(find.byType(ListView).first, const Offset(0, -640));
+    await tester.pumpAndSettle();
+    expect(find.text('Simulate Grades'), findsNothing);
+
+    await tester.tap(find.text('What-If & Target CGPA Studio'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView).first, const Offset(0, -260));
+    await tester.pumpAndSettle();
+    expect(find.text('Simulate Grades'), findsOneWidget);
+    expect(find.text('Target CGPA'), findsOneWidget);
+
+    // Switch to Target CGPA mode and verify required SGPA callout renders
+    await tester.tap(find.text('Target CGPA'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('SGPA this semester'), findsOneWidget);
   });
 }

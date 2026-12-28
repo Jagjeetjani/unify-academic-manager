@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../shell/main_shell.dart';
+import 'widgets/gpa_studio_card.dart';
 import 'widgets/internal_standing_card.dart';
 
 enum _AcademicsTab { marks, results }
@@ -23,6 +24,7 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
   final Set<String> _expandedSubjectCodes = {};
   final Map<String, GlobalKey> _subjectCardKeys = {};
   String? _highlightedSubjectCode;
+  int? _selectedSemesterIndex;
   _AcademicsTab _tab = _AcademicsTab.marks;
 
   GlobalKey _keyForSubject(String code) =>
@@ -238,7 +240,8 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
     final resWarn = warnings
         .where((w) => w.toLowerCase().contains('result'))
         .firstOrNull;
-    if (results.isEmpty && snap.courses.where((c) => c.credits > 0).isEmpty) {
+    final simCourses = snap.courses.where((c) => c.credits > 0).toList();
+    if (results.isEmpty && simCourses.isEmpty) {
       return [
         const SizedBox(height: 60),
         EmptyHint(
@@ -257,86 +260,287 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
       ];
     }
 
-    final simCourses = snap.courses.where((c) => c.credits > 0).toList();
-    final simSubjects = simCourses
-        .map((c) => SubjectGrade(
-              subjectCode: c.courseCode,
-              subjectName: c.courseName,
-              credits: c.credits,
-              grade: _whatIfGrades[c.courseCode] ?? 'A',
-            ))
-        .toList();
-    final projSgpa = GpaCalculator.calculateSgpa(simSubjects);
-    final projCgpa = GpaCalculator.calculateProjectedCgpa(
-      completedSemesters: results,
-      simulatedSubjects: simSubjects,
-    );
     final delta = results.length >= 2
         ? results.last.cgpa - results[results.length - 2].cgpa
         : null;
+    final activeIdx = results.isEmpty
+        ? -1
+        : (_selectedSemesterIndex ?? (results.length - 1))
+            .clamp(0, results.length - 1);
+    final activeSem = activeIdx >= 0 ? results[activeIdx] : null;
+    final gradeProfile =
+        activeSem == null ? const <(String, int)>[] : _buildGradeProfile(activeSem.subjects);
+    final isDark = CuPalette.isDark(context);
 
     return [
+      // Dual-Line CGPA & SGPA Trajectory Card
       CuGroupedCard(
-        padding: const EdgeInsets.all(16),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Column(
+            Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'CURRENT CGPA',
-                  style: CuType.kicker.copyWith(
-                    color: CuPalette.secondaryLabel(context),
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'CGPA',
+                      style: CuType.kicker.copyWith(
+                        color: CuPalette.secondaryLabel(context),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          blurred
+                              ? '•.••'
+                              : (results.isEmpty
+                                  ? '—'
+                                  : snap.latestCgpa.toStringAsFixed(2)),
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.7,
+                            height: 1.05,
+                            color: CuPalette.label(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '/ 10',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            color: CuPalette.secondaryLabel(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  blurred
-                      ? '•.••'
-                      : (results.isEmpty
-                          ? '—'
-                          : snap.latestCgpa.toStringAsFixed(2)),
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.7,
-                    color: CuPalette.label(context),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Text(
-                  '${results.length} semester${results.length == 1 ? '' : 's'} completed',
-                  style: CuType.rowSubtitle.copyWith(
-                    color: CuPalette.secondaryLabel(context),
-                  ),
-                ),
-              ],
-            ),
-            const Spacer(),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
+                const Spacer(),
                 if (!blurred && delta != null)
                   StatusPill(
-                    label: '${delta >= 0 ? '+' : ''}${delta.toStringAsFixed(2)}',
+                    label:
+                        '${delta >= 0 ? '+' : ''}${delta.toStringAsFixed(2)}',
                     color: delta >= 0
                         ? CuPalette.green(context)
                         : CuPalette.orange(context),
-                  ),
-                if (simCourses.isNotEmpty) ...[
-                  const SizedBox(height: 6),
+                  )
+                else if (!blurred && results.isNotEmpty)
                   StatusPill(
-                    label: blurred
-                        ? 'Hidden'
-                        : 'Projected ${projCgpa.toStringAsFixed(2)}',
+                    label:
+                        '${results.length} Semester${results.length == 1 ? '' : 's'}',
                     color: CuPalette.blue(context),
                   ),
-                ],
               ],
             ),
+            if (results.length >= 2 && !blurred) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  _LegendDot(label: 'SGPA', color: CuPalette.blue(context)),
+                  const SizedBox(width: 14),
+                  _LegendDot(label: 'CGPA', color: CuPalette.pink(context)),
+                  const Spacer(),
+                  Text(
+                    'Tap point to switch semester',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: CuPalette.tertiaryLabel(context),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 184,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: Builder(builder: (_) {
+                    final allGpa = [
+                      for (final r in results) r.sgpa,
+                      for (final r in results) r.cgpa,
+                    ];
+                    final minGpa = allGpa.reduce((a, b) => a < b ? a : b);
+                    final chartMinY =
+                        (minGpa - 0.8).floorToDouble().clamp(4.0, 7.0);
+                    final blue = CuPalette.blue(context);
+                    final pink = CuPalette.pink(context);
+                    return LineChart(
+                      LineChartData(
+                        minY: chartMinY,
+                        maxY: 10.0,
+                        lineTouchData: LineTouchData(
+                          touchCallback: (event, response) {
+                            if (event is FlTapUpEvent &&
+                                response?.lineBarSpots != null &&
+                                response!.lineBarSpots!.isNotEmpty) {
+                              final tapped = response.lineBarSpots!.first.x
+                                  .round()
+                                  .clamp(0, results.length - 1);
+                              if (tapped != activeIdx) {
+                                HapticFeedback.selectionClick();
+                                setState(() => _selectedSemesterIndex = tapped);
+                              }
+                            }
+                          },
+                          touchTooltipData: LineTouchTooltipData(
+                            getTooltipItems: (spots) => spots.map((sp) {
+                              final idx =
+                                  sp.x.round().clamp(0, results.length - 1);
+                              final kind = sp.barIndex == 0 ? 'SGPA' : 'CGPA';
+                              return LineTooltipItem(
+                                '${results[idx].semester} • $kind ${sp.y.toStringAsFixed(2)}',
+                                const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                        gridData: FlGridData(
+                          show: true,
+                          drawVerticalLine: false,
+                          horizontalInterval: 1,
+                          getDrawingHorizontalLine: (_) => FlLine(
+                            color: CuPalette.separator(context),
+                            strokeWidth: 0.6,
+                          ),
+                        ),
+                        borderData: FlBorderData(show: false),
+                        titlesData: FlTitlesData(
+                          topTitles: const AxisTitles(
+                            sideTitles: SideTitles(showTitles: false),
+                          ),
+                          rightTitles: const AxisTitles(
+                            sideTitles: SideTitles(showTitles: false),
+                          ),
+                          leftTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 28,
+                              interval: 1,
+                              getTitlesWidget: (v, _) => Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Text(
+                                  v.toInt().toString(),
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: CuPalette.secondaryLabel(context),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          bottomTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              interval: 1,
+                              reservedSize: 26,
+                              getTitlesWidget: (v, _) {
+                                if ((v - v.round()).abs() > 0.01) {
+                                  return const SizedBox.shrink();
+                                }
+                                final i = v.round();
+                                if (i < 0 || i >= results.length) {
+                                  return const SizedBox.shrink();
+                                }
+                                final isActive = i == activeIdx;
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    results[i].semester,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: isActive
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: isActive
+                                          ? blue
+                                          : CuPalette.secondaryLabel(context),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        lineBarsData: [
+                          LineChartBarData(
+                            spots: [
+                              for (var i = 0; i < results.length; i++)
+                                FlSpot(i.toDouble(), results[i].sgpa),
+                            ],
+                            isCurved: true,
+                            color: blue,
+                            barWidth: 2.8,
+                            dotData: FlDotData(
+                              show: true,
+                              getDotPainter: (spot, _, __, index) =>
+                                  FlDotCirclePainter(
+                                radius: index == activeIdx ? 4.5 : 3.0,
+                                color: blue,
+                                strokeWidth: index == activeIdx ? 2.0 : 0.0,
+                                strokeColor: CuPalette.cardBg(context),
+                              ),
+                            ),
+                            belowBarData: BarAreaData(
+                              show: true,
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  blue.withValues(alpha: isDark ? 0.22 : 0.16),
+                                  blue.withValues(alpha: 0.0),
+                                ],
+                              ),
+                            ),
+                          ),
+                          LineChartBarData(
+                            spots: [
+                              for (var i = 0; i < results.length; i++)
+                                FlSpot(i.toDouble(), results[i].cgpa),
+                            ],
+                            isCurved: true,
+                            color: pink,
+                            barWidth: 2.4,
+                            dashArray: [5, 4],
+                            dotData: FlDotData(
+                              show: true,
+                              getDotPainter: (spot, _, __, index) =>
+                                  FlDotCirclePainter(
+                                radius: index == activeIdx ? 4.0 : 2.6,
+                                color: pink,
+                                strokeWidth: index == activeIdx ? 2.0 : 0.0,
+                                strokeColor: CuPalette.cardBg(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ],
           ],
         ),
       ),
+
       if (results.isEmpty) ...[
         const SizedBox(height: 12),
         EmptyHint(
@@ -353,311 +557,258 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
           ),
         ),
       ],
-      if (results.length >= 2 && !blurred) ...[
-        const CuSectionHeader(
-          title: 'SGPA & CGPA Trend',
-          padding: EdgeInsets.fromLTRB(4, 18, 4, 8),
-        ),
-        CuGroupedCard(
-          padding: const EdgeInsets.fromLTRB(10, 14, 18, 12),
-          child: Column(
+
+      // Horizontal Semester Pill Strip + Grade Profile Summary + Inset Grade List
+      if (activeSem != null) ...[
+        const SizedBox(height: 14),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
             children: [
-              Padding(
-                padding: const EdgeInsets.only(left: 8, bottom: 10),
-                child: Row(
-                  children: [
-                    _LegendDot(label: 'SGPA', color: CuPalette.blue(context)),
-                    const SizedBox(width: 14),
-                    _LegendDot(label: 'CGPA', color: CuPalette.pink(context)),
-                  ],
+              for (var i = 0; i < results.length; i++) ...[
+                _SemesterPillChip(
+                  label: results[i].semester,
+                  selected: i == activeIdx,
+                  onTap: () {
+                    if (i != activeIdx) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _selectedSemesterIndex = i);
+                    }
+                  },
+                ),
+                if (i < results.length - 1) const SizedBox(width: 8),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            children: [
+              Text(
+                blurred
+                    ? 'SGPA •.••'
+                    : 'SGPA ${activeSem.sgpa.toStringAsFixed(2)}',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.25,
+                  color: CuPalette.label(context),
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              SizedBox(
-                height: 192,
-                child: Builder(builder: (_) {
-                  final allGpa = [
-                    for (final r in results) r.sgpa,
-                    for (final r in results) r.cgpa,
-                  ];
-                  final minGpa = allGpa.reduce((a, b) => a < b ? a : b);
-                  final chartMinY =
-                      (minGpa - 0.8).floorToDouble().clamp(4.0, 7.0);
-                  return LineChart(
-                    LineChartData(
-                      minY: chartMinY,
-                      maxY: 10.0,
-                      lineTouchData: LineTouchData(
-                        touchTooltipData: LineTouchTooltipData(
-                          getTooltipItems: (spots) => spots.map((sp) {
-                            final idx =
-                                sp.x.round().clamp(0, results.length - 1);
-                            final kind = sp.barIndex == 0 ? 'SGPA' : 'CGPA';
-                            return LineTooltipItem(
-                              '${results[idx].semester} • $kind ${sp.y.toStringAsFixed(2)}',
-                              const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                      gridData: FlGridData(
-                        show: true,
-                        drawVerticalLine: false,
-                        horizontalInterval: 1,
-                        getDrawingHorizontalLine: (_) => FlLine(
-                          color: CuPalette.separator(context),
-                          strokeWidth: 0.6,
-                        ),
-                      ),
-                      borderData: FlBorderData(show: false),
-                      titlesData: FlTitlesData(
-                        topTitles: const AxisTitles(
-                          sideTitles: SideTitles(showTitles: false),
-                        ),
-                        rightTitles: const AxisTitles(
-                          sideTitles: SideTitles(showTitles: false),
-                        ),
-                        leftTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            reservedSize: 28,
-                            interval: 1,
-                            getTitlesWidget: (v, _) => Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: Text(
-                                v.toInt().toString(),
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: CuPalette.secondaryLabel(context),
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        bottomTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            interval: 1,
-                            reservedSize: 26,
-                            getTitlesWidget: (v, _) {
-                              if ((v - v.round()).abs() > 0.01) {
-                                return const SizedBox.shrink();
-                              }
-                              final i = v.round();
-                              if (i < 0 || i >= results.length) {
-                                return const SizedBox.shrink();
-                              }
-                              return Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: Text(
-                                  results[i].semester,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: CuPalette.secondaryLabel(context),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      lineBarsData: [
-                        LineChartBarData(
-                          spots: [
-                            for (var i = 0; i < results.length; i++)
-                              FlSpot(i.toDouble(), results[i].sgpa),
-                          ],
-                          isCurved: true,
-                          color: CuPalette.blue(context),
-                          barWidth: 2.8,
-                          dotData: const FlDotData(show: true),
-                        ),
-                        LineChartBarData(
-                          spots: [
-                            for (var i = 0; i < results.length; i++)
-                              FlSpot(i.toDouble(), results[i].cgpa),
-                          ],
-                          isCurved: true,
-                          color: CuPalette.pink(context),
-                          barWidth: 2.4,
-                          dashArray: [5, 4],
-                          dotData: const FlDotData(show: true),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
+              const Spacer(),
+              Text(
+                '${activeSem.subjects.length} subject${activeSem.subjects.length == 1 ? '' : 's'} · ${formatCredits(activeSem.totalCredits)} cr',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: CuPalette.secondaryLabel(context),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ],
           ),
         ),
-      ],
-      if (results.isNotEmpty) ...[
-        const CuSectionHeader(
-          title: 'Semester Breakdown',
-          padding: EdgeInsets.fromLTRB(4, 18, 4, 8),
-        ),
-        CuInsetGroupedList(
-          dividerIndent: 16,
-          children: [
-            for (final sem in results.reversed)
-              Theme(
-                data: Theme.of(context)
-                    .copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  tilePadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                  title: Text(
-                    sem.semester,
-                    style: CuType.rowTitle.copyWith(
-                      color: CuPalette.label(context),
-                    ),
-                  ),
-                  subtitle: Text(
-                    blurred
-                        ? 'SGPA •.•• · ${sem.totalCredits.toStringAsFixed(0)} cr'
-                        : '${sem.sgpa.toStringAsFixed(2)} SGPA · ${sem.totalCredits.toStringAsFixed(0)} cr',
-                    style: CuType.rowSubtitle.copyWith(
-                      fontSize: 12.5,
-                      color: CuPalette.secondaryLabel(context),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  trailing: Text(
-                    blurred ? '•.••' : '${sem.cgpa.toStringAsFixed(2)} CGPA',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: CuPalette.secondaryLabel(context),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  children: [
-                    for (final sg in sem.subjects)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    sg.subjectName,
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  Text(
-                                    '${sg.subjectCode} · ${sg.credits} cr',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: CuPalette.secondaryLabel(context),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            StatusPill(
-                              label: blurred ? '•' : sg.grade,
-                              color: CuPalette.blue(context),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ],
-      if (simCourses.isNotEmpty) ...[
-        const CuSectionHeader(
-          title: 'What-If GPA Studio',
-          padding: EdgeInsets.fromLTRB(4, 18, 4, 8),
-        ),
-        CuGroupedCard(
-          padding: const EdgeInsets.all(15),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        if (!blurred && gradeProfile.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      blurred
-                          ? 'Simulate grades below'
-                          : 'SGPA ${projSgpa.toStringAsFixed(2)}  ·  CGPA ${projCgpa.toStringAsFixed(2)}',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: CuPalette.label(context),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Divider(height: 0.6, color: CuPalette.separator(context)),
-              for (final c in simCourses)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${c.courseName} (${c.credits} cr)',
-                          style: const TextStyle(fontSize: 13.5),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: CuPalette.secondaryFill(context),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: DropdownButton<String>(
-                          value: _whatIfGrades[c.courseCode] ?? 'A',
-                          underline: const SizedBox.shrink(),
-                          isDense: true,
-                          items: GpaCalculator.orderedGrades
-                              .map((g) => DropdownMenuItem(
-                                    value: g,
-                                    child: Text(
-                                      g,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ))
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              setState(() => _whatIfGrades[c.courseCode] = v);
-                            }
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
+              for (final (grade, count) in gradeProfile)
+                StatusPill(
+                  label: '$count $grade',
+                  color: letterGradeColor(context, grade),
                 ),
             ],
           ),
+        ],
+        const SizedBox(height: 10),
+        if (activeSem.subjects.isEmpty)
+          CuGroupedCard(
+            child: Text(
+              'No subject grade entries recorded for ${activeSem.semester}.',
+              style: TextStyle(
+                fontSize: 13.5,
+                color: CuPalette.secondaryLabel(context),
+              ),
+            ),
+          )
+        else
+          CuInsetGroupedList(
+            dividerIndent: 66,
+            children: [
+              for (final sg in activeSem.subjects)
+                _GradeRow(subject: sg, blurred: blurred),
+            ],
+          ),
+      ],
+
+      // Collapsible What-If & Target CGPA Studio
+      if (results.isNotEmpty || simCourses.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        GpaStudioCard(
+          completedSemesters: results,
+          currentCgpa: results.isEmpty ? 0.0 : snap.latestCgpa,
+          simCourses: simCourses,
+          whatIfGrades: _whatIfGrades,
+          blurred: blurred,
+          onGradeChanged: (code, grade) {
+            setState(() => _whatIfGrades[code] = grade);
+          },
         ),
       ],
     ];
+  }
+
+  List<(String, int)> _buildGradeProfile(List<SubjectGrade> subjects) {
+    final counts = <String, int>{};
+    for (final sg in subjects) {
+      final key = sg.grade.trim().toUpperCase();
+      if (key.isEmpty) continue;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    final ordered = <(String, int)>[];
+    for (final g in GpaCalculator.orderedGrades) {
+      final c = counts.remove(g);
+      if (c != null && c > 0) ordered.add((g, c));
+    }
+    for (final entry in counts.entries) {
+      if (entry.value > 0) ordered.add((entry.key, entry.value));
+    }
+    return ordered;
+  }
+}
+
+class _SemesterPillChip extends StatelessWidget {
+  const _SemesterPillChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final blue = CuPalette.blue(context);
+    final bg = selected
+        ? blue
+        : CuPalette.secondaryFill(context)
+            .withValues(alpha: CuPalette.isDark(context) ? 0.85 : 0.72);
+    final fg = selected ? Colors.white : CuPalette.label(context);
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: fg,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GradeRow extends StatelessWidget {
+  const _GradeRow({required this.subject, required this.blurred});
+
+  final SubjectGrade subject;
+  final bool blurred;
+
+  @override
+  Widget build(BuildContext context) {
+    final grade = subject.grade.trim().toUpperCase();
+    final isDark = CuPalette.isDark(context);
+    final badgeColor = blurred
+        ? CuPalette.secondaryLabel(context)
+        : letterGradeColor(context, grade);
+    final passOnly = isPassOnlyGrade(grade);
+    final pts = subject.gradePoints ?? GpaCalculator.pointsForGrade(grade);
+    final subtitleParts = [
+      '${formatCredits(subject.credits)} credits',
+      if (subject.subjectCode.trim().isNotEmpty) subject.subjectCode.trim(),
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: badgeColor.withValues(alpha: isDark ? 0.2 : 0.13),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              blurred ? '•' : grade,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: badgeColor,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  subject.subjectName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: CuType.rowTitle.copyWith(
+                    color: CuPalette.label(context),
+                    height: 1.24,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitleParts,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: CuPalette.secondaryLabel(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            blurred
+                ? '•'
+                : (passOnly ? 'Pass' : '${formatCredits(pts)} pts'),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: CuPalette.secondaryLabel(context),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
