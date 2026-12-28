@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../../app/theme.dart';
+import '../../../core/widgets/unify_motion.dart';
 
 /// Calibrated academic marks semantic color bands (distinct from 75% attendance).
 /// - `>= 80%`: Apple System Green
@@ -123,28 +124,51 @@ class PolarPetalChart extends StatefulWidget {
 }
 
 class _PolarPetalChartState extends State<PolarPetalChart>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _selectAnim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 240),
+    duration: const Duration(milliseconds: 220),
     value: 1.0,
   );
+  late final AnimationController _bloomAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  );
+  bool _bloomStarted = false;
 
   String? _prevSelectedCode;
   List<_PetalHitTarget> _lastTargets = const [];
   _ChartGeometry? _lastGeometry;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_bloomStarted) {
+      _bloomStarted = true;
+      if (isReducedMotion(context)) {
+        _bloomAnim.value = 1.0;
+      } else {
+        _bloomAnim.forward();
+      }
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant PolarPetalChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedSubjectCode != widget.selectedSubjectCode) {
       _prevSelectedCode = oldWidget.selectedSubjectCode;
-      _selectAnim.forward(from: 0.0);
+      if (isReducedMotion(context)) {
+        _selectAnim.value = 1.0;
+      } else {
+        _selectAnim.forward(from: 0.0);
+      }
     }
   }
 
   @override
   void dispose() {
+    _bloomAnim.dispose();
     _selectAnim.dispose();
     super.dispose();
   }
@@ -247,46 +271,42 @@ class _PolarPetalChartState extends State<PolarPetalChart>
           outerRadius: outerRadius,
         );
 
-        return TweenAnimationBuilder<double>(
-          tween: Tween<double>(begin: 0.0, end: 1.0),
-          duration: const Duration(milliseconds: 480),
-          curve: Curves.easeOutCubic,
-          builder: (_, bloom, __) => AnimatedBuilder(
-            animation: _selectAnim,
-            builder: (_, __) {
-              final selT = Curves.easeOutCubic.transform(_selectAnim.value);
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: _handleTapDown,
-                child: SizedBox(
-                  width: width,
-                  height: chartHeight,
-                  child: CustomPaint(
-                    painter: _PolarPetalPainter(
-                      marks: widget.marks,
-                      petalColors: petalColors,
-                      averagePercentage: widget.averagePercentage,
-                      selectedSubjectCode: widget.selectedSubjectCode,
-                      prevSelectedCode: _prevSelectedCode,
-                      selectProgress: selT,
-                      bloomProgress: bloom,
-                      blurred: widget.blurred,
-                      isDark: isDark,
-                      cardColor: cardColor,
-                      labelColor: labelColor,
-                      secondaryColor: secondaryColor,
-                      guideColor: guideColor,
-                      ring80Color: ring80Color,
-                      leaderColor: leaderColor,
-                      hubRadius: hubRadius,
-                      outerRadius: outerRadius,
-                      onTargetsComputed: (targets) => _lastTargets = targets,
-                    ),
+        return AnimatedBuilder(
+          animation: Listenable.merge([_bloomAnim, _selectAnim]),
+          builder: (_, __) {
+            final bloom = _bloomAnim.value;
+            final selT = Curves.easeOutCubic.transform(_selectAnim.value);
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: _handleTapDown,
+              child: SizedBox(
+                width: width,
+                height: chartHeight,
+                child: CustomPaint(
+                  painter: _PolarPetalPainter(
+                    marks: widget.marks,
+                    petalColors: petalColors,
+                    averagePercentage: widget.averagePercentage,
+                    selectedSubjectCode: widget.selectedSubjectCode,
+                    prevSelectedCode: _prevSelectedCode,
+                    selectProgress: selT,
+                    bloomProgress: bloom,
+                    blurred: widget.blurred,
+                    isDark: isDark,
+                    cardColor: cardColor,
+                    labelColor: labelColor,
+                    secondaryColor: secondaryColor,
+                    guideColor: guideColor,
+                    ring80Color: ring80Color,
+                    leaderColor: leaderColor,
+                    hubRadius: hubRadius,
+                    outerRadius: outerRadius,
+                    onTargetsComputed: (targets) => _lastTargets = targets,
                   ),
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -646,13 +666,17 @@ class _PolarPetalPainter extends CustomPainter {
     }
     onTargetsComputed(targets);
 
-    // Draw petals in z-order (selected last so lift/glow renders cleanly on top).
+    // Draw petals in z-order with staggered clockwise radial bloom on first mount.
     for (final idx in drawOrder) {
       final d = labelDrafts[idx];
       final selWeight = _selectionWeightFor(marks[idx].subjectCode);
+      final staggerStart = n > 1 ? (idx / n) * 0.32 : 0.0;
+      final localT = ((bloomProgress - staggerStart) / (1.0 - staggerStart))
+          .clamp(0.0, 1.0);
+      final easedPetal = Curves.easeOutCubic.transform(localT);
       final popOut = 6.0 * selWeight;
       final rOut =
-          rIn + ((d.targetR - rIn).clamp(4.0, 200.0)) * bloomProgress + popOut * bloomProgress;
+          rIn + ((d.targetR - rIn).clamp(4.0, 200.0)) * easedPetal + popOut * easedPetal;
       final a0 = d.sectorStart + gapRad / 2;
       final a1 = d.sectorStart + d.sectorSweep - gapRad / 2;
       final path = _buildRoundedPetalPath(

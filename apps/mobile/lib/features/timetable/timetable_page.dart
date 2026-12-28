@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import '../shell/main_shell.dart';
 import 'class_detail_sheet.dart';
 import 'timetable_helpers.dart';
@@ -21,6 +22,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
   static const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   static const _allWeekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   late String _selectedDay;
+  int _dayDirection = 1;
   bool _weekMode = false;
 
   @override
@@ -140,43 +142,86 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-              child: Row(
-                children: [
-                  for (var i = 0; i < _days.length; i++) ...[
-                    Expanded(
-                      child: _DayPill(
-                        day: _days[i],
-                        count: snap.timetable
-                            .where((s) => s.dayOfWeek == _days[i])
-                            .length,
-                        selected: _days[i] == _selectedDay,
-                        isToday: _days[i] == todayName,
-                        onTap: () {
-                          if (_selectedDay != _days[i]) {
-                            HapticFeedback.selectionClick();
-                            setState(() => _selectedDay = _days[i]);
-                          }
-                        },
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(context),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Stack(
+                  children: [
+                    AnimatedAlign(
+                      alignment: Alignment(
+                        -1.0 +
+                            (2.0 *
+                                _days.indexOf(_selectedDay).clamp(0, _days.length - 1) /
+                                (_days.length - 1)),
+                        0,
+                      ),
+                      duration: isReducedMotion(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      child: FractionallySizedBox(
+                        widthFactor: 1 / _days.length,
+                        child: Container(
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: CuPalette.blue(context),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                        ),
                       ),
                     ),
-                    if (i < _days.length - 1) const SizedBox(width: 5),
+                    Row(
+                      children: [
+                        for (var i = 0; i < _days.length; i++)
+                          Expanded(
+                            child: _DayPill(
+                              day: _days[i],
+                              count: snap.timetable
+                                  .where((s) => s.dayOfWeek == _days[i])
+                                  .length,
+                              selected: _days[i] == _selectedDay,
+                              isToday: _days[i] == todayName,
+                              onTap: () {
+                                if (_selectedDay != _days[i]) {
+                                  final prevIdx = _days.indexOf(_selectedDay);
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _dayDirection = i >= prevIdx ? 1 : -1;
+                                    _selectedDay = _days[i];
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
-                ],
+                ),
               ),
             ),
           ],
           Expanded(
             child: _weekMode
                 ? _buildWeekOverview(snap.timetable, use24Hour: use24Hour)
-                : _buildDaySchedule(
-                    mergedSlots,
-                    attendance: snap.attendance,
-                    targetPercent: prefs.targetAttendance,
-                    subjectGoals: prefs.subjectGoals,
-                    classNotes: prefs.classNotes,
-                    use24Hour: use24Hour,
-                    isViewingToday: isViewingToday,
-                    nowMinutes: now.hour * 60 + now.minute,
+                : CuDirectionalSwitch(
+                    direction: _dayDirection,
+                    duration: const Duration(milliseconds: 200),
+                    child: KeyedSubtree(
+                      key: ValueKey('tt-day-$_selectedDay'),
+                      child: _buildDaySchedule(
+                        mergedSlots,
+                        attendance: snap.attendance,
+                        targetPercent: prefs.targetAttendance,
+                        subjectGoals: prefs.subjectGoals,
+                        classNotes: prefs.classNotes,
+                        use24Hour: use24Hour,
+                        isViewingToday: isViewingToday,
+                        nowMinutes: now.hour * 60 + now.minute,
+                      ),
+                    ),
                   ),
           ),
         ],
@@ -254,11 +299,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
           if (group.isNotEmpty) group,
         ].join(' · ');
 
-        final card = CuGroupedCard(
-          padding: const EdgeInsets.all(14),
-          borderColor: isOngoing
-              ? baseColor.withValues(alpha: isDark ? 0.65 : 0.45)
-              : null,
+        final card = CuPressable(
           onTap: () => showClassDetailSheet(
             ctx,
             slot: slot,
@@ -268,7 +309,12 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             initialNote: noteText,
             onSaveNote: (text) => _saveNote(slot.noteKey, text),
           ),
-          child: Column(
+          child: CuGroupedCard(
+            padding: const EdgeInsets.all(14),
+            borderColor: isOngoing
+                ? baseColor.withValues(alpha: isDark ? 0.65 : 0.45)
+                : null,
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
@@ -444,6 +490,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
               ],
             ],
           ),
+        ),
         );
 
         return Column(
@@ -633,12 +680,8 @@ class _LiveStatusPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 5.5,
-            height: 5.5,
-            decoration: BoxDecoration(color: red, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 4),
+          CuPulsingDot(color: red, size: 5.5),
+          const SizedBox(width: 3),
           Text(
             'LIVE · ${minutesLeft}m left',
             style: TextStyle(
@@ -737,69 +780,56 @@ class _DayPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = CuPalette.isDark(context);
     final blue = CuPalette.blue(context);
-    final bg = selected ? blue : CuPalette.cardBg(context);
-    final border = selected
-        ? Colors.transparent
-        : (isDark
-            ? CuPalette.cardBorder(context)
-            : Colors.black.withValues(alpha: 0.06));
     final fg = selected ? Colors.white : CuPalette.label(context);
     final subFg = selected
         ? Colors.white.withValues(alpha: 0.85)
         : CuPalette.secondaryLabel(context);
 
-    return Material(
-      color: bg,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: border == Colors.transparent
-            ? BorderSide.none
-            : BorderSide(color: border, width: 0.6),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                day,
-                maxLines: 1,
-                softWrap: false,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        height: 48,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedDefaultTextStyle(
+              duration: isReducedMotion(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: fg,
               ),
-              const SizedBox(height: 1),
-              Text(
-                count > 0 ? '$count' : '—',
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: subFg,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+              child: Text(day, maxLines: 1, softWrap: false),
+            ),
+            const SizedBox(height: 1),
+            AnimatedDefaultTextStyle(
+              duration: isReducedMotion(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: subFg,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
-              const SizedBox(height: 3),
-              Container(
-                width: 4,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: isToday
-                      ? (selected ? Colors.white : blue)
-                      : Colors.transparent,
-                  shape: BoxShape.circle,
-                ),
+              child: Text(count > 0 ? '$count' : '—', maxLines: 1),
+            ),
+            const SizedBox(height: 3),
+            Container(
+              width: 4,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isToday
+                    ? (selected ? Colors.white : blue)
+                    : Colors.transparent,
+                shape: BoxShape.circle,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

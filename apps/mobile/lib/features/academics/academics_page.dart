@@ -6,12 +6,26 @@ import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import '../shell/main_shell.dart';
 import 'widgets/gpa_studio_card.dart';
 import 'widgets/internal_standing_card.dart';
 import 'widgets/semester_credit_ledger.dart';
 
 enum _AcademicsTab { marks, results }
+
+class _HorizontalRevealClipper extends CustomClipper<Rect> {
+  const _HorizontalRevealClipper(this.fraction);
+  final double fraction;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width * fraction.clamp(0.0, 1.0), size.height);
+
+  @override
+  bool shouldReclip(covariant _HorizontalRevealClipper oldClipper) =>
+      oldClipper.fraction != fraction;
+}
 
 class AcademicsPage extends ConsumerStatefulWidget {
   const AcademicsPage({
@@ -27,13 +41,39 @@ class AcademicsPage extends ConsumerStatefulWidget {
   ConsumerState<AcademicsPage> createState() => _AcademicsPageState();
 }
 
-class _AcademicsPageState extends ConsumerState<AcademicsPage> {
+class _AcademicsPageState extends ConsumerState<AcademicsPage>
+    with SingleTickerProviderStateMixin {
   final Map<String, String> _whatIfGrades = {};
   final Set<String> _expandedSubjectCodes = {};
   final Map<String, GlobalKey> _subjectCardKeys = {};
   String? _highlightedSubjectCode;
   int? _selectedSemesterIndex;
   late _AcademicsTab _tab = _parseInitialTab(widget.initialTab);
+  AnimationController? _trendCtrl;
+  bool _trendStarted = false;
+
+  void _ensureTrendStarted() {
+    if (_trendStarted) return;
+    _trendStarted = true;
+    _trendCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 550),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (isReducedMotion(context)) {
+        _trendCtrl?.value = 1.0;
+      } else {
+        _trendCtrl?.forward();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _trendCtrl?.dispose();
+    super.dispose();
+  }
 
   static _AcademicsTab _parseInitialTab(String? raw) =>
       raw == 'results' ? _AcademicsTab.results : _AcademicsTab.marks;
@@ -315,21 +355,36 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
                       children: [
-                        Text(
-                          blurred
-                              ? '•.••'
-                              : (results.isEmpty
-                                  ? '—'
-                                  : snap.latestCgpa.toStringAsFixed(2)),
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.7,
-                            height: 1.05,
-                            color: CuPalette.label(context),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
+                        (blurred || results.isEmpty)
+                            ? Text(
+                                blurred ? '•.••' : '—',
+                                style: TextStyle(
+                                  fontSize: 32,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.7,
+                                  height: 1.05,
+                                  color: CuPalette.label(context),
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              )
+                            : CuAnimatedNumber(
+                                value: activeSem?.cgpa ?? snap.latestCgpa,
+                                builder: (_, v) => Text(
+                                  v.toStringAsFixed(2),
+                                  style: TextStyle(
+                                    fontSize: 32,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.7,
+                                    height: 1.05,
+                                    color: CuPalette.label(context),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
                         const SizedBox(width: 4),
                         Text(
                           '/ 10',
@@ -403,6 +458,7 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                 child: Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: Builder(builder: (_) {
+                    _ensureTrendStarted();
                     final allGpa = [
                       for (final r in results) r.sgpa,
                       for (final r in results) r.cgpa,
@@ -416,7 +472,19 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                         (chartMaxY - chartMinY) <= 1.8 ? 0.5 : 1.0;
                     final blue = CuPalette.blue(context);
                     final pink = CuPalette.pink(context);
-                    return LineChart(
+                    final ctrl = _trendCtrl;
+                    return AnimatedBuilder(
+                      animation: ctrl ?? const AlwaysStoppedAnimation<double>(1.0),
+                      builder: (_, child) {
+                        final raw = ctrl?.value ?? 1.0;
+                        final t = Curves.easeOutCubic.transform(raw);
+                        if (t >= 0.999) return child!;
+                        return ClipRect(
+                          clipper: _HorizontalRevealClipper(t),
+                          child: child,
+                        );
+                      },
+                      child: LineChart(
                       LineChartData(
                         minY: chartMinY,
                         maxY: chartMaxY,
@@ -585,6 +653,7 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                           ),
                         ],
                       ),
+                    ),
                     );
                   }),
                 ),

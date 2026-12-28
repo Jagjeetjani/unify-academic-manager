@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/shared_widgets.dart';
+import '../../../core/widgets/unify_motion.dart';
 import '../../timetable/timetable_helpers.dart';
 
 enum _HistoryFilter { all, present, absent, dlMl }
@@ -28,6 +29,7 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
   late DateTime _visibleMonth;
   DateTime? _selectedDate;
   _HistoryFilter _filter = _HistoryFilter.all;
+  int _monthDirection = 1;
 
   @override
   void initState() {
@@ -147,6 +149,7 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
                     onPressed: () {
                       HapticFeedback.selectionClick();
                       setState(() {
+                        _monthDirection = -1;
                         _visibleMonth = DateTime(
                           _visibleMonth.year,
                           _visibleMonth.month - 1,
@@ -172,6 +175,7 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
                     onPressed: () {
                       HapticFeedback.selectionClick();
                       setState(() {
+                        _monthDirection = 1;
                         _visibleMonth = DateTime(
                           _visibleMonth.year,
                           _visibleMonth.month + 1,
@@ -235,92 +239,95 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
               ),
               const SizedBox(height: 6),
 
-              // 7-Column Calendar Dot Grid
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: totalCells,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 7,
-                  mainAxisExtent: 42,
-                ),
-                itemBuilder: (_, idx) {
-                  final dayNum = idx - leadingBlanks + 1;
-                  if (dayNum < 1 || dayNum > daysInMonth) {
-                    return const SizedBox.shrink();
-                  }
-                  final dt =
-                      DateTime(_visibleMonth.year, _visibleMonth.month, dayNum);
-                  final iso = _isoDate(dt);
-                  final isSelected = selectedIso == iso;
-                  final dayEntries =
-                      (byDate[iso] ?? const <LectureEntry>[]).where(_matchesFilter).toList();
-                  final dots = dayEntries
-                      .take(3)
-                      .map((e) => _statusColor(context, e.status))
-                      .toList();
+              // 7-Column Calendar Dot Grid (directional slide between months)
+              CuDirectionalSwitch(
+                direction: _monthDirection,
+                duration: const Duration(milliseconds: 220),
+                child: GridView.builder(
+                  key: ValueKey('hist-grid-$monthTitle'),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: totalCells,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 7,
+                    mainAxisExtent: 42,
+                  ),
+                  itemBuilder: (_, idx) {
+                    final dayNum = idx - leadingBlanks + 1;
+                    if (dayNum < 1 || dayNum > daysInMonth) {
+                      return const SizedBox.shrink();
+                    }
+                    final dt =
+                        DateTime(_visibleMonth.year, _visibleMonth.month, dayNum);
+                    final iso = _isoDate(dt);
+                    final isSelected = selectedIso == iso;
+                    final dayEntries =
+                        (byDate[iso] ?? const <LectureEntry>[]).where(_matchesFilter).toList();
+                    final dots = dayEntries
+                        .take(3)
+                        .map((e) => _statusColor(context, e.status))
+                        .toList();
 
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      setState(() => _selectedDate = dt);
-                    },
-                    child: Container(
-                      margin: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: isSelected
-                            ? Border.all(color: blue, width: 1.5)
-                            : null,
-                        color: isSelected
-                            ? blue.withValues(alpha: 0.10)
-                            : Colors.transparent,
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            '$dayNum',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: isSelected || dots.isNotEmpty
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: isSelected
-                                  ? blue
-                                  : CuPalette.label(context),
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
+                    return CuPressable(
+                      scaleDown: 0.90,
+                      enableHaptic: true,
+                      onTap: () => setState(() => _selectedDate = dt),
+                      child: Container(
+                        margin: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: isSelected
+                              ? Border.all(color: blue, width: 1.5)
+                              : null,
+                          color: isSelected
+                              ? blue.withValues(alpha: 0.10)
+                              : Colors.transparent,
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '$dayNum',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: isSelected || dots.isNotEmpty
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: isSelected
+                                    ? blue
+                                    : CuPalette.label(context),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (dots.isEmpty)
+                                  const SizedBox(height: 5)
+                                else
+                                  for (var d = 0; d < dots.length; d++) ...[
+                                    Container(
+                                      width: 5,
+                                      height: 5,
+                                      decoration: BoxDecoration(
+                                        color: dots[d],
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    if (d < dots.length - 1)
+                                      const SizedBox(width: 2.5),
+                                  ],
                               ],
                             ),
-                          ),
-                          const SizedBox(height: 3),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (dots.isEmpty)
-                                const SizedBox(height: 5)
-                              else
-                                for (var d = 0; d < dots.length; d++) ...[
-                                  Container(
-                                    width: 5,
-                                    height: 5,
-                                    decoration: BoxDecoration(
-                                      color: dots[d],
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  if (d < dots.length - 1)
-                                    const SizedBox(width: 2.5),
-                                ],
-                            ],
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
               ),
               const SizedBox(height: 8),
               Divider(height: 0.6, color: CuPalette.separator(context)),

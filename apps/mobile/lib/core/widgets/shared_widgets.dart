@@ -6,6 +6,7 @@ import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../features/attendance/attendance_helpers.dart';
+import 'unify_motion.dart';
 
 export '../../features/attendance/attendance_helpers.dart'
     show
@@ -251,7 +252,9 @@ class CuSlimProgressBar extends StatelessWidget {
         ),
         alignment: Alignment.centerLeft,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 280),
+          duration: isReducedMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 280),
           curve: Curves.easeOutCubic,
           height: height,
           width: constraints.maxWidth * clamped,
@@ -299,7 +302,9 @@ class CuSegmentedControl<T> extends StatelessWidget {
           return Stack(
             children: [
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 220),
+                duration: isReducedMotion(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 240),
                 curve: Curves.easeOutCubic,
                 left: segW * idx,
                 top: 0,

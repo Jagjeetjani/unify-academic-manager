@@ -9,6 +9,7 @@ import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import '../mess/mess_pass_sheet.dart';
 import '../mess/weekly_mess_menu_sheet.dart';
 import '../shell/main_shell.dart';
@@ -329,46 +330,53 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   onTapQr: () => showMessPassSheet(context),
                 )
               else ...[
-                SizedBox(
-                  height: _estimateHeroHeight(heroCards[safePage]),
-                  child: PageView.builder(
-                    controller: _heroController,
-                    itemCount: heroCards.length,
-                    onPageChanged: (i) => setState(() => _heroPage = i),
-                    itemBuilder: (_, i) {
-                      final card = heroCards[i];
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: _HeroContextCard(
-                          data: card,
-                          hideValues: hideValues,
-                          toneColor: _toneColor(context, card.accentTone),
-                          rightToneColor:
-                              _toneColor(context, card.rightBadgeTone),
-                          dockedToneColor: card.dockedStrip != null
-                              ? _toneColor(
-                                  context,
-                                  card.dockedStrip!.attendanceTone,
-                                )
-                              : CuPalette.secondaryLabel(context),
-                          onTapCard: () => _handleHeroTap(
-                            context,
-                            card,
-                            snap.attendance,
-                            prefs,
-                            ctrl,
+                AnimatedSize(
+                  duration: isReducedMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    height: _estimateHeroHeight(heroCards[safePage]),
+                    child: PageView.builder(
+                      controller: _heroController,
+                      itemCount: heroCards.length,
+                      onPageChanged: (i) => setState(() => _heroPage = i),
+                      itemBuilder: (_, i) {
+                        final card = heroCards[i];
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 2),
+                          child: _HeroContextCard(
+                            data: card,
+                            hideValues: hideValues,
+                            toneColor: _toneColor(context, card.accentTone),
+                            rightToneColor:
+                                _toneColor(context, card.rightBadgeTone),
+                            dockedToneColor: card.dockedStrip != null
+                                ? _toneColor(
+                                    context,
+                                    card.dockedStrip!.attendanceTone,
+                                  )
+                                : CuPalette.secondaryLabel(context),
+                            onTapCard: () => _handleHeroTap(
+                              context,
+                              card,
+                              snap.attendance,
+                              prefs,
+                              ctrl,
+                            ),
+                            onTapDocked: () => _handleDockedTap(
+                              context,
+                              card.dockedStrip,
+                              snap.attendance,
+                              prefs,
+                              ctrl,
+                            ),
+                            onTapQr: () => showMessPassSheet(context),
                           ),
-                          onTapDocked: () => _handleDockedTap(
-                            context,
-                            card.dockedStrip,
-                            snap.attendance,
-                            prefs,
-                            ctrl,
-                          ),
-                          onTapQr: () => showMessPassSheet(context),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -633,19 +641,25 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                                       ),
                                     ),
                                     const SizedBox(height: 1.5),
-                                    Text(
-                                      hideValues &&
-                                              item.maskedSubtitle.isNotEmpty
-                                          ? item.maskedSubtitle
-                                          : item.subtitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: CuPalette.secondaryLabel(context),
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
+                                    AnimatedSwitcher(
+                                      duration: isReducedMotion(context)
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 160),
+                                      child: Text(
+                                        hideValues &&
+                                                item.maskedSubtitle.isNotEmpty
+                                            ? item.maskedSubtitle
+                                            : item.subtitle,
+                                        key: ValueKey('diff-$hideValues-${item.title}'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: CuPalette.secondaryLabel(context),
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -780,6 +794,9 @@ class _HeroContextCard extends StatelessWidget {
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
+                              if (data.kicker == 'LIVE' ||
+                                  data.kicker.endsWith(' LIVE'))
+                                CuPulsingDot(color: toneColor, size: 6),
                               Text(
                                 data.kicker,
                                 maxLines: 1,
@@ -953,13 +970,15 @@ class _QuickTile extends StatelessWidget {
   final bool showDot;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 76,
-        child: CuGroupedCard(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-          radius: 14,
-          onTap: onTap,
-          child: Column(
+  Widget build(BuildContext context) => CuPressable(
+        enableHaptic: true,
+        onTap: onTap,
+        child: SizedBox(
+          height: 76,
+          child: CuGroupedCard(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+            radius: 14,
+            child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Stack(
@@ -1003,6 +1022,7 @@ class _QuickTile extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       );
 }
@@ -1062,19 +1082,31 @@ class _RiskWatchRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              hideValues ? '••%' : '${subject.percentage.toStringAsFixed(1)}%',
-              style: TextStyle(
-                fontSize: 13.2,
-                fontWeight: FontWeight.w700,
-                color: hideValues ? CuPalette.secondaryLabel(context) : red,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            AnimatedSwitcher(
+              duration: isReducedMotion(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              child: Text(
+                hideValues ? '••%' : '${subject.percentage.toStringAsFixed(1)}%',
+                key: ValueKey('rw-pct-$hideValues-${subject.subjectCode}'),
+                style: TextStyle(
+                  fontSize: 13.2,
+                  fontWeight: FontWeight.w700,
+                  color: hideValues ? CuPalette.secondaryLabel(context) : red,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
             const SizedBox(width: 8),
-            StatusPill(
-              label: hideValues ? 'Short' : 'Need $need',
-              color: red,
+            AnimatedSwitcher(
+              duration: isReducedMotion(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              child: StatusPill(
+                key: ValueKey('rw-pill-$hideValues-${subject.subjectCode}'),
+                label: hideValues ? 'Short' : 'Need $need',
+                color: red,
+              ),
             ),
           ],
         ),

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../../app/theme.dart';
+import '../../../core/widgets/unify_motion.dart';
 
 /// Lightweight slim horizontal progress bar (`5dp` default) with a crisp
 /// vertical target notch tick (`11dp` tall) positioned accurately at [goalPercent].
@@ -13,6 +14,7 @@ class CuGoalTickProgressBar extends StatelessWidget {
     this.height = 5.0,
     this.comparisonProgress,
     this.comparisonColor,
+    this.revealFactor = 1.0,
   });
 
   final double progress;
@@ -21,6 +23,7 @@ class CuGoalTickProgressBar extends StatelessWidget {
   final double height;
   final double? comparisonProgress;
   final Color? comparisonColor;
+  final double revealFactor;
 
   /// Pure math helper for computing notch tick left offset inside [maxWidth].
   static double computeTickLeft({
@@ -37,7 +40,9 @@ class CuGoalTickProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = CuPalette.isDark(context);
     final track = CuPalette.secondaryFill(context);
-    final clamped = progress.clamp(0.0, 1.0);
+    final reduced = isReducedMotion(context);
+    final effectiveReveal = reduced ? 1.0 : revealFactor.clamp(0.0, 1.0);
+    final clamped = (progress.clamp(0.0, 1.0)) * effectiveReveal;
     final tickColor = isDark
         ? Colors.white.withValues(alpha: 0.78)
         : Colors.black.withValues(alpha: 0.55);
@@ -66,17 +71,21 @@ class CuGoalTickProgressBar extends StatelessWidget {
               ),
               if (comparisonProgress != null)
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 240),
+                  duration: reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 240),
                   curve: Curves.easeOutCubic,
                   height: height,
-                  width: maxW * comparisonProgress!.clamp(0.0, 1.0),
+                  width: maxW * (comparisonProgress!.clamp(0.0, 1.0) * effectiveReveal),
                   decoration: BoxDecoration(
                     color: (comparisonColor ?? color).withValues(alpha: 0.36),
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
               AnimatedContainer(
-                duration: const Duration(milliseconds: 280),
+                duration: reduced
+                    ? Duration.zero
+                    : const Duration(milliseconds: 280),
                 curve: Curves.easeOutCubic,
                 height: height,
                 width: maxW * clamped,

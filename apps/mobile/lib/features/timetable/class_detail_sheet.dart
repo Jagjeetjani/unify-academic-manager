@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import 'timetable_helpers.dart';
 
 /// Opens the Apple-style modal bottom sheet for a timetable slot with
@@ -410,13 +411,16 @@ class _BunkImpactCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 3),
-                      Text(
-                        '${impact.afterSkipPercentage.toStringAsFixed(1)}%',
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          color: CuPalette.label(context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      CuAnimatedNumber(
+                        value: impact.afterSkipPercentage,
+                        builder: (_, v) => Text(
+                          '${v.toStringAsFixed(1)}%',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            color: CuPalette.label(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                       Text(
@@ -460,13 +464,16 @@ class _BunkImpactCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 3),
-                      Text(
-                        '${impact.afterAttendPercentage.toStringAsFixed(1)}%',
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          color: CuPalette.label(context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      CuAnimatedNumber(
+                        value: impact.afterAttendPercentage,
+                        builder: (_, v) => Text(
+                          '${v.toStringAsFixed(1)}%',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            color: CuPalette.label(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                       Text(

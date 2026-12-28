@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/shared_widgets.dart';
+import '../../../core/widgets/unify_motion.dart';
 
 /// Compact numeric credit formatter (drops trailing `.0`).
 String formatCredits(double credits) {
@@ -248,18 +249,30 @@ class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
                 runSpacing: 2,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
-                    widget.blurred
-                        ? 'SGPA •••'
-                        : 'SGPA ${sem.sgpa.toStringAsFixed(2)}',
-                    style: TextStyle(
-                      fontSize: 25,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.5,
-                      color: CuPalette.label(context),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                  widget.blurred
+                      ? Text(
+                          'SGPA •••',
+                          style: TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.5,
+                            color: CuPalette.label(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        )
+                      : CuAnimatedNumber(
+                          value: sem.sgpa,
+                          builder: (_, v) => Text(
+                            'SGPA ${v.toStringAsFixed(2)}',
+                            style: TextStyle(
+                              fontSize: 25,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.5,
+                              color: CuPalette.label(context),
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
                   Text(
                     '${formatCredits(totalCr)} $creditWord · $subCount $subjectWord',
                     style: TextStyle(

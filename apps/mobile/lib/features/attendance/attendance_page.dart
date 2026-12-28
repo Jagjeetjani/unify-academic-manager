@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import '../shell/main_shell.dart';
 import 'attendance_helpers.dart';
 import 'widgets/goal_picker_sheet.dart';
@@ -20,14 +22,34 @@ class AttendancePage extends ConsumerStatefulWidget {
   ConsumerState<AttendancePage> createState() => _AttendancePageState();
 }
 
-class _AttendancePageState extends ConsumerState<AttendancePage> {
+class _AttendancePageState extends ConsumerState<AttendancePage>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _searchCtrl = TextEditingController();
   bool _searchOpen = false;
   String _query = '';
   _AttendanceFilter _filter = _AttendanceFilter.all;
+  late final AnimationController _revealCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650),
+  );
+  bool _revealStarted = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_revealStarted) {
+      _revealStarted = true;
+      if (isReducedMotion(context)) {
+        _revealCtrl.value = 1.0;
+      } else {
+        _revealCtrl.forward();
+      }
+    }
+  }
 
   @override
   void dispose() {
+    _revealCtrl.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -352,27 +374,36 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
         );
 
     Widget buildGroupList(List<SubjectAttendance> subjects) =>
-        CuInsetGroupedList(
-          dividerIndent: 16,
-          children: [
-            for (final s in subjects)
-              _SubjectRow(
-                subject: s,
-                goal: effectiveGoalForSubject(prefs, s.subjectCode),
-                hasCustomGoal: hasCustomGoal(prefs, s.subjectCode),
-                isMuted: hidden.contains(s.subjectCode),
-                hideValues: hideValues,
-                onTap: () => context.push(
-                  '/attendance/${Uri.encodeComponent(s.subjectCode)}',
-                ),
-                onLongPress: () => _showSubjectActions(
-                  context,
-                  s,
-                  prefs,
-                  hidden.contains(s.subjectCode),
-                ),
-              ),
-          ],
+        AnimatedBuilder(
+          animation: _revealCtrl,
+          builder: (_, __) {
+            final barT = Curves.easeOutCubic.transform(
+              (_revealCtrl.value / (500 / 650)).clamp(0.0, 1.0),
+            );
+            return CuInsetGroupedList(
+              dividerIndent: 16,
+              children: [
+                for (final s in subjects)
+                  _SubjectRow(
+                    subject: s,
+                    goal: effectiveGoalForSubject(prefs, s.subjectCode),
+                    hasCustomGoal: hasCustomGoal(prefs, s.subjectCode),
+                    isMuted: hidden.contains(s.subjectCode),
+                    hideValues: hideValues,
+                    revealFactor: barT,
+                    onTap: () => context.push(
+                      '/attendance/${Uri.encodeComponent(s.subjectCode)}',
+                    ),
+                    onLongPress: () => _showSubjectActions(
+                      context,
+                      s,
+                      prefs,
+                      hidden.contains(s.subjectCode),
+                    ),
+                  ),
+              ],
+            );
+          },
         );
 
     final bottomPad =
@@ -496,29 +527,91 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
+                        // One-shot 650ms sweeping Ring Gauge + counting center %
+                        AnimatedBuilder(
+                          animation: _revealCtrl,
+                          builder: (_, __) {
+                            final sweep = Curves.easeOutCubic.transform(_revealCtrl.value);
+                            final targetFrac = (!hideValues && stats.overallPercentage != null)
+                                ? (stats.overallPercentage! / 100.0).clamp(0.0, 1.0)
+                                : 0.0;
+                            return SizedBox(
+                              width: 56,
+                              height: 56,
+                              child: CustomPaint(
+                                painter: _OverallRingGaugePainter(
+                                  progress: targetFrac * sweep,
+                                  color: overallColor,
+                                  trackColor: CuPalette.secondaryFill(context),
+                                ),
+                                child: Center(
+                                  child: hideValues || stats.overallPercentage == null
+                                      ? Text(
+                                          hideValues ? '••' : '—',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: overallColor,
+                                          ),
+                                        )
+                                      : CuAnimatedNumber(
+                                          value: stats.overallPercentage!,
+                                          duration: const Duration(milliseconds: 650),
+                                          builder: (_, v) => Text(
+                                            '${v.round()}%',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: overallColor,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(width: 12),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                hideValues
-                                    ? '•••%'
-                                    : (stats.overallPercentage == null
-                                        ? '—'
-                                        : '${stats.overallPercentage!.toStringAsFixed(1)}%'),
-                                style: TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.6,
-                                  height: 1.05,
-                                  color: overallColor,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
+                              hideValues || stats.overallPercentage == null
+                                  ? Text(
+                                      hideValues ? '•••%' : '—',
+                                      style: TextStyle(
+                                        fontSize: 28,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: -0.6,
+                                        height: 1.05,
+                                        color: overallColor,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    )
+                                  : CuAnimatedNumber(
+                                      value: stats.overallPercentage!,
+                                      duration: const Duration(milliseconds: 650),
+                                      builder: (_, v) => Text(
+                                        '${v.toStringAsFixed(1)}%',
+                                        style: TextStyle(
+                                          fontSize: 28,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -0.6,
+                                          height: 1.05,
+                                          color: overallColor,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                               const SizedBox(height: 3),
                               Text(
                                 hideValues
@@ -541,15 +634,21 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                       ],
                     ),
                     const SizedBox(height: 12),
-                    _ProportionalStatusBar(
-                      key: ValueKey(
-                        '$shortBandCount-$atGoalBandCount-$safeBandCount-$pendingBandCount-$hideValues',
-                      ),
-                      shortCount: shortBandCount,
-                      atGoalCount: atGoalBandCount,
-                      safeCount: safeBandCount,
-                      pendingCount: pendingBandCount,
-                      hideValues: hideValues,
+                    AnimatedBuilder(
+                      animation: _revealCtrl,
+                      builder: (_, __) {
+                        final barT = Curves.easeOutCubic.transform(
+                          (_revealCtrl.value / (500 / 650)).clamp(0.0, 1.0),
+                        );
+                        return _ProportionalStatusBar(
+                          shortCount: shortBandCount,
+                          atGoalCount: atGoalBandCount,
+                          safeCount: safeBandCount,
+                          pendingCount: pendingBandCount,
+                          hideValues: hideValues,
+                          revealFactor: barT,
+                        );
+                      },
                     ),
                     const SizedBox(height: 9),
                     _StatusBandLegend(
@@ -658,14 +757,66 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
   }
 }
 
+class _OverallRingGaugePainter extends CustomPainter {
+  _OverallRingGaugePainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
+
+  final double progress;
+  final Color color;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const stroke = 5.0;
+    final rect = Rect.fromLTWH(
+      stroke / 2,
+      stroke / 2,
+      size.width - stroke,
+      size.height - stroke,
+    );
+    canvas.drawArc(
+      rect,
+      0,
+      math.pi * 2,
+      false,
+      Paint()
+        ..color = trackColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke,
+    );
+    if (progress > 0.002) {
+      canvas.drawArc(
+        rect,
+        -math.pi / 2,
+        math.pi * 2 * progress.clamp(0.0, 1.0),
+        false,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OverallRingGaugePainter old) =>
+      old.progress != progress ||
+      old.color != color ||
+      old.trackColor != trackColor;
+}
+
 class _ProportionalStatusBar extends StatelessWidget {
   const _ProportionalStatusBar({
-    super.key,
     required this.shortCount,
     required this.atGoalCount,
     required this.safeCount,
     required this.pendingCount,
     required this.hideValues,
+    required this.revealFactor,
   });
 
   final int shortCount;
@@ -673,6 +824,7 @@ class _ProportionalStatusBar extends StatelessWidget {
   final int safeCount;
   final int pendingCount;
   final bool hideValues;
+  final double revealFactor;
 
   @override
   Widget build(BuildContext context) {
@@ -696,39 +848,34 @@ class _ProportionalStatusBar extends StatelessWidget {
       if (pendingCount > 0) (pendingCount, CuPalette.tertiaryLabel(context)),
     ];
 
+    final effReveal = isReducedMotion(context) ? 1.0 : revealFactor.clamp(0.0, 1.0);
     return ClipRRect(
       borderRadius: BorderRadius.circular(999),
       child: Container(
         height: 8,
         width: double.infinity,
         color: track,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(begin: 0.0, end: 1.0),
-          duration: const Duration(milliseconds: 380),
-          curve: Curves.easeOutCubic,
-          builder: (_, t, child) => Align(
-            alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: t.clamp(0.0, 1.0),
-              child: child,
-            ),
-          ),
-          child: Row(
-            children: [
-              for (var i = 0; i < segments.length; i++) ...[
-                Expanded(
-                  flex: segments[i].$1,
-                  child: Container(
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: segments[i].$2,
-                      borderRadius: BorderRadius.circular(3),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: FractionallySizedBox(
+            widthFactor: effReveal,
+            child: Row(
+              children: [
+                for (var i = 0; i < segments.length; i++) ...[
+                  Expanded(
+                    flex: segments[i].$1,
+                    child: Container(
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: segments[i].$2,
+                        borderRadius: BorderRadius.circular(3),
+                      ),
                     ),
                   ),
-                ),
-                if (i < segments.length - 1) const SizedBox(width: 2),
+                  if (i < segments.length - 1) const SizedBox(width: 2),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -808,6 +955,7 @@ class _SubjectRow extends StatelessWidget {
     required this.hasCustomGoal,
     required this.isMuted,
     required this.hideValues,
+    required this.revealFactor,
     required this.onTap,
     required this.onLongPress,
   });
@@ -817,6 +965,7 @@ class _SubjectRow extends StatelessWidget {
   final bool hasCustomGoal;
   final bool isMuted;
   final bool hideValues;
+  final double revealFactor;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
@@ -872,7 +1021,7 @@ class _SubjectRow extends StatelessWidget {
       if (hasCustomGoal) 'Goal $goal%',
     ].join(' · ');
 
-    return InkWell(
+    return CuPressable(
       onTap: onTap,
       onLongPress: onLongPress,
       child: Padding(
@@ -951,6 +1100,7 @@ class _SubjectRow extends StatelessWidget {
                   ? c
                   : CuPalette.secondaryFill(context),
               height: 5,
+              revealFactor: revealFactor,
             ),
           ],
         ),

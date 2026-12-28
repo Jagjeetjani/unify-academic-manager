@@ -5,6 +5,7 @@ import 'package:intl/intl.dart' hide TextDirection;
 import 'package:portal_engine/portal_engine.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/shared_widgets.dart';
+import '../../../core/widgets/unify_motion.dart';
 import '../../timetable/timetable_helpers.dart';
 import '../attendance_helpers.dart';
 import 'horizon_ruler_scrubber.dart';
@@ -200,21 +201,70 @@ class SubjectPredictorTab extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
-                    metricText,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
-                      color: CuPalette.label(context),
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  if (hideValues || series.finalDelivered <= 0)
+                    Text(
+                      metricText,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                        color: CuPalette.label(context),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    )
+                  else
+                    CuAnimatedNumber(
+                      value: series.endPercent,
+                      builder: (_, endVal) => Text(
+                        '${subject.delivered <= 0 ? '—' : '${series.startPercent.toStringAsFixed(1)}%'} → ${endVal.toStringAsFixed(1)}%',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                          color: CuPalette.label(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
                     ),
-                  ),
-                  StatusPill(label: deltaLabel, color: deltaColor),
+                  if (hideValues || !hasClasses)
+                    StatusPill(label: deltaLabel, color: deltaColor)
+                  else
+                    CuAnimatedNumber(
+                      value: delta,
+                      builder: (_, dVal) => StatusPill(
+                        label: dVal.abs() < 0.05
+                            ? '0.0%'
+                            : '${dVal >= 0 ? '+' : ''}${dVal.toStringAsFixed(1)}%',
+                        color: deltaColor,
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 6),
-              StatusPill(label: statusText, color: statusColor),
+              AnimatedContainer(
+                duration: isReducedMotion(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 3.5),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(
+                    alpha: CuPalette.isDark(context) ? 0.22 : 0.13,
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: statusColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
               const SizedBox(height: 10),
 
               // Smooth Area Trajectory Chart (zero floating overlays)
@@ -352,7 +402,7 @@ class SubjectPredictorTab extends StatelessWidget {
   }
 }
 
-class _TrajectoryLineChart extends StatelessWidget {
+class _TrajectoryLineChart extends StatefulWidget {
   const _TrajectoryLineChart({
     required this.series,
     required this.goalPercent,
@@ -366,27 +416,62 @@ class _TrajectoryLineChart extends StatelessWidget {
   final bool hasClasses;
 
   @override
+  State<_TrajectoryLineChart> createState() => _TrajectoryLineChartState();
+}
+
+class _TrajectoryLineChartState extends State<_TrajectoryLineChart>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _drawCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 550),
+  );
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_started) {
+      _started = true;
+      if (isReducedMotion(context)) {
+        _drawCtrl.value = 1.0;
+      } else {
+        _drawCtrl.forward();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _drawCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final isDark = CuPalette.isDark(context);
     final goalLineColor = isDark
         ? Colors.white.withValues(alpha: 0.34)
         : Colors.black.withValues(alpha: 0.22);
 
-    return CustomPaint(
-      painter: _TrajectoryPainter(
-        series: series,
-        goalPercent: goalPercent,
-        hideValues: hideValues,
-        hasClasses: hasClasses,
-        isDark: isDark,
-        cardBg: CuPalette.cardBg(context),
-        labelColor: CuPalette.label(context),
-        secondaryColor: CuPalette.secondaryLabel(context),
-        green: CuPalette.green(context),
-        orange: CuPalette.orange(context),
-        red: CuPalette.red(context),
-        blue: CuPalette.blue(context),
-        goalLineColor: goalLineColor,
+    return AnimatedBuilder(
+      animation: _drawCtrl,
+      builder: (_, __) => CustomPaint(
+        painter: _TrajectoryPainter(
+          series: widget.series,
+          goalPercent: widget.goalPercent,
+          hideValues: widget.hideValues,
+          hasClasses: widget.hasClasses,
+          drawProgress: Curves.easeOutCubic.transform(_drawCtrl.value),
+          isDark: isDark,
+          cardBg: CuPalette.cardBg(context),
+          labelColor: CuPalette.label(context),
+          secondaryColor: CuPalette.secondaryLabel(context),
+          green: CuPalette.green(context),
+          orange: CuPalette.orange(context),
+          red: CuPalette.red(context),
+          blue: CuPalette.blue(context),
+          goalLineColor: goalLineColor,
+        ),
       ),
     );
   }
@@ -398,6 +483,7 @@ class _TrajectoryPainter extends CustomPainter {
     required this.goalPercent,
     required this.hideValues,
     required this.hasClasses,
+    required this.drawProgress,
     required this.isDark,
     required this.cardBg,
     required this.labelColor,
@@ -413,6 +499,7 @@ class _TrajectoryPainter extends CustomPainter {
   final double goalPercent;
   final bool hideValues;
   final bool hasClasses;
+  final double drawProgress;
   final bool isDark;
   final Color cardBg;
   final Color labelColor;
@@ -585,37 +672,47 @@ class _TrajectoryPainter extends CustomPainter {
       }
     }
 
-    // Smooth monotone curve + delicate vertical area gradient
+    // Smooth monotone curve with one-shot PathMetrics left-to-right draw-in + area fade
     if (coords.length >= 2) {
       final linePath = _buildMonotonePath(coords);
+      final t = drawProgress.clamp(0.0, 1.0);
       final fillPath = Path.from(linePath)
         ..lineTo(coords.last.dx, baseY)
         ..lineTo(coords.first.dx, baseY)
         ..close();
 
-      final topAlpha = isDark ? 0.24 : 0.18;
-      canvas.drawPath(
-        fillPath,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              curveColor.withValues(alpha: topAlpha),
-              curveColor.withValues(alpha: 0.0),
-            ],
-          ).createShader(Rect.fromLTRB(0, padTop, size.width, baseY)),
-      );
+      final topAlpha = (isDark ? 0.24 : 0.18) * t;
+      if (topAlpha > 0.005) {
+        canvas.drawPath(
+          fillPath,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                curveColor.withValues(alpha: topAlpha),
+                curveColor.withValues(alpha: 0.0),
+              ],
+            ).createShader(Rect.fromLTRB(0, padTop, size.width, baseY)),
+        );
+      }
 
-      canvas.drawPath(
-        linePath,
-        Paint()
-          ..color = curveColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
+      final strokePaint = Paint()
+        ..color = curveColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      if (t >= 0.999) {
+        canvas.drawPath(linePath, strokePaint);
+      } else if (t > 0.005) {
+        for (final metric in linePath.computeMetrics()) {
+          canvas.drawPath(
+            metric.extractPath(0.0, metric.length * t),
+            strokePaint,
+          );
+        }
+      }
     }
 
     void drawHaloDot(Offset c, Color color, double radius) {
@@ -781,6 +878,7 @@ class _TrajectoryPainter extends CustomPainter {
       old.goalPercent != goalPercent ||
       old.hideValues != hideValues ||
       old.hasClasses != hasClasses ||
+      old.drawProgress != drawProgress ||
       old.green != green ||
       old.orange != orange ||
       old.red != red ||

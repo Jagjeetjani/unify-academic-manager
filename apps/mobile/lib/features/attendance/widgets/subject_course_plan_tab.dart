@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:portal_engine/portal_engine.dart';
 import 'package:printing/printing.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/shared_widgets.dart';
+import '../../../core/widgets/unify_motion.dart';
 
 /// Builds a clean, lightweight Lecture Plan PDF from synced syllabus topics
 /// (used for Demo Mode preview and printable fallback when CUIMS hasn't exposed
@@ -237,9 +239,10 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
     final courseName = widget.course?.courseName ?? widget.subject.subjectName;
     if (bytes == null) return;
     Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
+      CupertinoPageRoute<void>(
         builder: (_) => FullScreenPdfViewerPage(
           title: courseName,
+          heroTag: 'course-plan-pdf-${widget.subject.subjectCode}',
           pdfBytes: bytes,
           preRenderedPages: _pages,
           fallbackTopics: widget.course?.syllabusTopics ?? const [],
@@ -387,15 +390,25 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
     if (_pages.isNotEmpty) {
       return Column(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              constraints: const BoxConstraints(maxHeight: 280),
-              color: Colors.white,
-              width: double.infinity,
-              child: Image.memory(
-                _pages.first,
-                fit: BoxFit.contain,
+          Hero(
+            tag: 'course-plan-pdf-${widget.subject.subjectCode}',
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                constraints: const BoxConstraints(maxHeight: 280),
+                color: Colors.white,
+                width: double.infinity,
+                child: isReducedMotion(context)
+                    ? Image.memory(_pages.first, fit: BoxFit.contain)
+                    : TweenAnimationBuilder<double>(
+                        key: ValueKey('pdf-page-${widget.subject.subjectCode}'),
+                        tween: Tween<double>(begin: 0.0, end: 1.0),
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        builder: (_, alpha, child) =>
+                            Opacity(opacity: alpha, child: child),
+                        child: Image.memory(_pages.first, fit: BoxFit.contain),
+                      ),
               ),
             ),
           ),
@@ -539,12 +552,14 @@ class FullScreenPdfViewerPage extends StatefulWidget {
   const FullScreenPdfViewerPage({
     super.key,
     required this.title,
+    this.heroTag = '',
     required this.pdfBytes,
     required this.preRenderedPages,
     required this.fallbackTopics,
   });
 
   final String title;
+  final String heroTag;
   final Uint8List pdfBytes;
   final List<Uint8List> preRenderedPages;
   final List<String> fallbackTopics;
@@ -594,17 +609,22 @@ class _FullScreenPdfViewerPageState extends State<FullScreenPdfViewerPage> {
               controller: _pageCtrl,
               itemCount: pages.length,
               onPageChanged: (i) => setState(() => _pageIndex = i),
-              itemBuilder: (_, i) => InteractiveViewer(
-                minScale: 1.0,
-                maxScale: 4.0,
-                child: Center(
-                  child: Container(
-                    margin: const EdgeInsets.all(12),
-                    color: Colors.white,
-                    child: Image.memory(pages[i], fit: BoxFit.contain),
+              itemBuilder: (_, i) {
+                final pageImg = Container(
+                  margin: const EdgeInsets.all(12),
+                  color: Colors.white,
+                  child: Image.memory(pages[i], fit: BoxFit.contain),
+                );
+                return InteractiveViewer(
+                  minScale: 1.0,
+                  maxScale: 4.0,
+                  child: Center(
+                    child: (i == 0 && widget.heroTag.isNotEmpty)
+                        ? Hero(tag: widget.heroTag, child: pageImg)
+                        : pageImg,
                   ),
-                ),
-              ),
+                );
+              },
             )
           else
             InteractiveViewer(

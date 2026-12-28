@@ -17,6 +17,7 @@ class CuPressable extends StatefulWidget {
     super.key,
     required this.child,
     this.onTap,
+    this.onLongPress,
     this.scaleDown = 0.97,
     this.enableHaptic = false,
     this.behavior = HitTestBehavior.opaque,
@@ -24,6 +25,7 @@ class CuPressable extends StatefulWidget {
 
   final Widget child;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final double scaleDown;
   final bool enableHaptic;
   final HitTestBehavior behavior;
@@ -42,7 +44,7 @@ class _CuPressableState extends State<CuPressable> {
 
   @override
   Widget build(BuildContext context) {
-    final disabled = widget.onTap == null;
+    final disabled = widget.onTap == null && widget.onLongPress == null;
     final reduced = isReducedMotion(context);
     final child = AnimatedScale(
       scale: (_pressed && !disabled && !reduced) ? widget.scaleDown : 1.0,
@@ -57,10 +59,13 @@ class _CuPressableState extends State<CuPressable> {
       onTapDown: (_) => _setPressed(true),
       onTapUp: (_) => _setPressed(false),
       onTapCancel: () => _setPressed(false),
-      onTap: () {
-        if (widget.enableHaptic) HapticFeedback.selectionClick();
-        widget.onTap?.call();
-      },
+      onLongPress: widget.onLongPress,
+      onTap: widget.onTap == null
+          ? null
+          : () {
+              if (widget.enableHaptic) HapticFeedback.selectionClick();
+              widget.onTap?.call();
+            },
       child: child,
     );
   }
