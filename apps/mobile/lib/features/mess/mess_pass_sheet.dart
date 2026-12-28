@@ -314,15 +314,19 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                         ),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        meal.displayText,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                          color: meal.isActive
-                              ? CuPalette.green(context)
-                              : CuPalette.blue(context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      Flexible(
+                        child: Text(
+                          meal.displayText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: meal.isActive
+                                ? CuPalette.green(context)
+                                : CuPalette.blue(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ],

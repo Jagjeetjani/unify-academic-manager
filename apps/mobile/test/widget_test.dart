@@ -1,10 +1,14 @@
+import 'dart:typed_data';
 import 'package:cu_pulse/app/theme.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
+import 'package:cu_pulse/core/widgets/code128_barcode.dart';
 import 'package:cu_pulse/core/widgets/shared_widgets.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
 import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
 import 'package:cu_pulse/features/attendance/widgets/horizon_ruler_scrubber.dart';
+import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
+import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
 import 'package:cu_pulse/features/settings/settings_page.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 class _TestAppController extends AppController {
   _TestAppController(AppState initial)
@@ -28,6 +33,18 @@ class _TestAppController extends AppController {
 
   @override
   Future<void> loadSubjectLectures(String subjectCode) async {}
+
+  @override
+  Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() async => PortalOk(
+        MessBarcodeToken(
+          code: 'DEMO-MEAL-2601',
+          validSeconds: 12,
+          sessionExpired: false,
+          fetchedAtUtc: DateTime.utc(2026, 12, 28, 12, 0),
+          imageBytes: Uint8List(0),
+          isDemo: true,
+        ),
+      );
 }
 
 void main() {
@@ -408,6 +425,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('APPEARANCE'), findsOneWidget);
+    expect(find.text('Light'), findsOneWidget);
+    expect(find.text('Dark'), findsOneWidget);
+    expect(find.text('AMOLED'), findsOneWidget);
     expect(find.text('24-Hour Time'), findsOneWidget);
     final tileFinder = find.ancestor(
       of: find.text('24-Hour Time'),
@@ -415,6 +436,172 @@ void main() {
     );
     final tile = tester.widget<SwitchListTile>(tileFinder);
     expect(tile.value, isFalse);
+
+    expect(find.text('ACADEMICS & PRIVACY'), findsOneWidget);
+    expect(find.text('Global Attendance Goal'), findsOneWidget);
+    expect(find.text('Privacy Masking'), findsOneWidget);
+    expect(find.text('Mess QR Max Brightness'), findsOneWidget);
+    final brightTile = tester.widget<SwitchListTile>(
+      find.ancestor(
+        of: find.text('Mess QR Max Brightness'),
+        matching: find.byType(SwitchListTile),
+      ),
+    );
+    expect(brightTile.value, isTrue);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -480));
+    await tester.pumpAndSettle();
+    expect(find.text('SYNC & DIAGNOSTICS'), findsOneWidget);
+    expect(find.text('BACKUP & DATA'), findsOneWidget);
+    expect(find.text('Encrypted Backup (.cuabak)'), findsOneWidget);
+    expect(find.text('Reset Local Data'), findsOneWidget);
+  });
+
+  testWidgets('Summary at 360dp omits CGPA, renders hero + goal-tick bar + Attention Needed', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Summary'), findsWidgets);
+    expect(find.text('ATTENDANCE'), findsOneWidget);
+    expect(find.byType(CuGoalTickProgressBar), findsOneWidget);
+    expect(find.text('ATTENTION NEEDED'), findsOneWidget);
+    expect(find.text('CGPA'), findsNothing);
+    expect(find.textContaining('SGPA'), findsNothing);
+  });
+
+  testWidgets('Digital ID flips smoothly between Student ID and Faculty Mentor', (tester) async {
+    const profile = StudentProfile(
+      uid: '23BCS00001',
+      name: 'Sample Student',
+      program: 'B.E. CSE',
+      section: 'S1',
+      semester: '6',
+      batch: '2023',
+      email: 'student@example.edu',
+      mentorName: 'Dr. Sample Mentor',
+      mentorEmail: 'mentor@example.edu',
+      mentorPhone: '9000000000',
+      mentorCabin: 'Block-C1-201',
+    );
+    final snap = AcademicSnapshot(
+      portalId: 'cuims_demo',
+      fetchedAt: DateTime(2026, 12, 28, 10, 0),
+      profile: profile,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: ProfileIdCardPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('CU PULSE · STUDENT ID'), findsOneWidget);
+    expect(find.byType(Code128Barcode), findsOneWidget);
+    expect(find.text('Sample Student'), findsOneWidget);
+    expect(find.text('FACULTY MENTOR'), findsNothing);
+
+    await tester.tap(find.text('Sample Student'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('FACULTY MENTOR'), findsOneWidget);
+    expect(find.text('Dr. Sample Mentor'), findsOneWidget);
+    expect(find.text('Call'), findsOneWidget);
+    expect(find.text('Email'), findsWidgets);
+    expect(find.text('Copy Email'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Show Student ID'));
+    await tester.pumpAndSettle();
+    expect(find.text('CU PULSE · STUDENT ID'), findsOneWidget);
+  });
+
+  testWidgets('Mess Pass sheet opens from detached QR button and switches modes cleanly', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.qr_code_2_rounded).last);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MessPassSheet), findsOneWidget);
+    expect(find.text('Mess Pass'), findsOneWidget);
+    expect(find.text('Max Brightness'), findsOneWidget);
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(find.byType(Code128Barcode), findsOneWidget);
+
+    await tester.tap(find.text('QR Only'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QrImageView), findsOneWidget);
+    expect(find.byType(Code128Barcode), findsNothing);
+
+    await tester.tap(find.text('Barcode Only'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.byType(Code128Barcode), findsOneWidget);
   });
 
   testWidgets('Attendance urgency groups at 360dp & 3-tab Subject Detail Hub', (tester) async {
