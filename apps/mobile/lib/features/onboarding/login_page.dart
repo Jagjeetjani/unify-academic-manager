@@ -182,6 +182,18 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                           ),
                   ),
                 ),
+                if (state.isSyncing && state.syncStage.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    state.syncStage,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextButton(
                   onPressed: state.isSyncing

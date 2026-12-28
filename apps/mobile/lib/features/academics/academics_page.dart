@@ -92,9 +92,16 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
         ),
       );
     }
-    final activeSession = marks
+    final activeSessionRaw = marks
         .map((m) => m.semester.trim())
         .firstWhere((s) => s.isNotEmpty, orElse: () => '');
+    final activeSession = activeSessionRaw.isEmpty
+        ? ''
+        : (RegExp(r'^\d+$').hasMatch(activeSessionRaw)
+            ? 'Sem $activeSessionRaw'
+            : activeSessionRaw);
+    final scrollableMarks = marks.length > 5;
+    final chartWidth = scrollableMarks ? (marks.length * 56.0) : null;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
@@ -119,49 +126,99 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
                 ),
               ),
               SizedBox(
-                height: 190,
-                child: BarChart(
-                  BarChartData(
-                    maxY: 100,
-                    gridData: const FlGridData(show: false),
-                    borderData: FlBorderData(show: false),
-                    titlesData: FlTitlesData(
-                      topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                      rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                      leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                      bottomTitles: AxisTitles(
-                        sideTitles: SideTitles(
-                          showTitles: true,
-                          getTitlesWidget: (value, meta) {
-                            final idx = value.toInt();
-                            if (idx < 0 || idx >= marks.length) return const SizedBox();
-                            final code = marks[idx].subjectCode;
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Text(
-                                code.length > 6 ? code.substring(code.length - 3) : code,
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    barGroups: List.generate(marks.length, (i) {
-                      final pct = blurred ? 0.0 : marks[i].percentage;
-                      return BarChartGroupData(
-                        x: i,
-                        barRods: [
-                          BarChartRodData(
-                            toY: pct,
-                            width: 24,
-                            color: CuPalette.attendanceColor(pct, 75),
-                            borderRadius: BorderRadius.circular(8),
+                height: 196,
+                child: LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final chart = BarChart(
+                      BarChartData(
+                        maxY: 100,
+                        barTouchData: BarTouchData(
+                          touchTooltipData: BarTouchTooltipData(
+                            getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                              final m = marks[group.x];
+                              return BarTooltipItem(
+                                '${m.subjectCode}\n${rod.toY.toStringAsFixed(1)}%',
+                                const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                              );
+                            },
                           ),
-                        ],
-                      );
-                    }),
-                  ),
+                        ),
+                        gridData: FlGridData(
+                          show: true,
+                          drawVerticalLine: false,
+                          horizontalInterval: 25,
+                          getDrawingHorizontalLine: (_) => FlLine(
+                            color: Theme.of(context).dividerColor.withValues(alpha: 0.4),
+                            strokeWidth: 0.7,
+                          ),
+                        ),
+                        borderData: FlBorderData(show: false),
+                        titlesData: FlTitlesData(
+                          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                          leftTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 32,
+                              interval: 25,
+                              getTitlesWidget: (v, _) => Text(
+                                '${v.toInt()}',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ),
+                          bottomTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 28,
+                              getTitlesWidget: (value, meta) {
+                                final idx = value.toInt();
+                                if (idx < 0 || idx >= marks.length) return const SizedBox.shrink();
+                                final code = marks[idx].subjectCode;
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    code.length > 6 ? code.substring(code.length - 3) : code,
+                                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        barGroups: List.generate(marks.length, (i) {
+                          final pct = blurred ? 0.0 : marks[i].percentage;
+                          return BarChartGroupData(
+                            x: i,
+                            barRods: [
+                              BarChartRodData(
+                                toY: pct,
+                                width: 18,
+                                color: CuPalette.attendanceColor(pct, 75),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ],
+                          );
+                        }),
+                      ),
+                    );
+                    if (!scrollableMarks) return chart;
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: chartWidth!.clamp(constraints.maxWidth, 2000),
+                        child: chart,
+                      ),
+                    );
+                  },
                 ),
               ),
             ],
@@ -313,53 +370,136 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
         if (results.length >= 2 && !blurred) ...[
           const SectionHeader(title: 'SGPA / CGPA Trend'),
           SurfaceCard(
-            padding: const EdgeInsets.fromLTRB(10, 18, 18, 10),
-            child: SizedBox(
-              height: 185,
-              child: LineChart(
-                LineChartData(
-                  minY: 5,
-                  maxY: 10,
-                  gridData: const FlGridData(show: true, horizontalInterval: 1),
-                  borderData: FlBorderData(show: false),
-                  titlesData: FlTitlesData(
-                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        getTitlesWidget: (v, _) {
-                          final i = v.toInt();
-                          if (i < 0 || i >= results.length) return const SizedBox();
-                          return Text(results[i].semester, style: const TextStyle(fontSize: 10));
-                        },
-                      ),
-                    ),
+            padding: const EdgeInsets.fromLTRB(10, 14, 18, 12),
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(left: 8, bottom: 10),
+                  child: Row(
+                    children: [
+                      _LegendDot(label: 'SGPA', color: CuPalette.info),
+                      SizedBox(width: 14),
+                      _LegendDot(label: 'CGPA', color: CuPalette.brand),
+                    ],
                   ),
-                  lineBarsData: [
-                    LineChartBarData(
-                      spots: [
-                        for (var i = 0; i < results.length; i++)
-                          FlSpot(i.toDouble(), results[i].sgpa),
-                      ],
-                      isCurved: true,
-                      color: CuPalette.brand,
-                      barWidth: 3,
-                      dotData: const FlDotData(show: true),
-                    ),
-                    LineChartBarData(
-                      spots: [
-                        for (var i = 0; i < results.length; i++)
-                          FlSpot(i.toDouble(), results[i].cgpa),
-                      ],
-                      isCurved: true,
-                      color: CuPalette.safe,
-                      barWidth: 2.5,
-                      dashArray: [5, 4],
-                    ),
-                  ],
                 ),
-              ),
+                SizedBox(
+                  height: 192,
+                  child: Builder(builder: (_) {
+                    final allGpa = [
+                      for (final r in results) r.sgpa,
+                      for (final r in results) r.cgpa,
+                    ];
+                    final minGpa = allGpa.reduce((a, b) => a < b ? a : b);
+                    final chartMinY = (minGpa - 0.8).floorToDouble().clamp(4.0, 7.0);
+                    return LineChart(
+                      LineChartData(
+                        minY: chartMinY,
+                        maxY: 10.0,
+                        lineTouchData: LineTouchData(
+                          touchTooltipData: LineTouchTooltipData(
+                            getTooltipItems: (spots) => spots.map((sp) {
+                              final idx = sp.x.round().clamp(0, results.length - 1);
+                              final kind = sp.barIndex == 0 ? 'SGPA' : 'CGPA';
+                              return LineTooltipItem(
+                                '${results[idx].semester} • $kind ${sp.y.toStringAsFixed(2)}',
+                                const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                        gridData: FlGridData(
+                          show: true,
+                          drawVerticalLine: false,
+                          horizontalInterval: 1,
+                          getDrawingHorizontalLine: (_) => FlLine(
+                            color: Theme.of(context).dividerColor.withValues(alpha: 0.4),
+                            strokeWidth: 0.7,
+                          ),
+                        ),
+                        borderData: FlBorderData(show: false),
+                        titlesData: FlTitlesData(
+                          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                          leftTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              reservedSize: 28,
+                              interval: 1,
+                              getTitlesWidget: (v, _) => Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Text(
+                                  v.toInt().toString(),
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          bottomTitles: AxisTitles(
+                            sideTitles: SideTitles(
+                              showTitles: true,
+                              interval: 1,
+                              reservedSize: 26,
+                              getTitlesWidget: (v, _) {
+                                if ((v - v.round()).abs() > 0.01) {
+                                  return const SizedBox.shrink();
+                                }
+                                final i = v.round();
+                                if (i < 0 || i >= results.length) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    results[i].semester,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                        lineBarsData: [
+                          LineChartBarData(
+                            spots: [
+                              for (var i = 0; i < results.length; i++)
+                                FlSpot(i.toDouble(), results[i].sgpa),
+                            ],
+                            isCurved: true,
+                            color: CuPalette.info,
+                            barWidth: 2.8,
+                            dotData: const FlDotData(show: true),
+                          ),
+                          LineChartBarData(
+                            spots: [
+                              for (var i = 0; i < results.length; i++)
+                                FlSpot(i.toDouble(), results[i].cgpa),
+                            ],
+                            isCurved: true,
+                            color: CuPalette.brand,
+                            barWidth: 2.4,
+                            dashArray: [5, 4],
+                            dotData: const FlDotData(show: true),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ),
+              ],
             ),
           ),
         ],
@@ -446,4 +586,31 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
       ],
     );
   }
+}
+
+class _LegendDot extends StatelessWidget {
+  const _LegendDot({required this.label, required this.color});
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      );
 }

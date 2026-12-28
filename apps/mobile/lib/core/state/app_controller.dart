@@ -451,12 +451,23 @@ class AppController extends StateNotifier<AppState> {
 
     final loginRes = await adapter.login(
       PortalCredentials(uid: uid, password: password),
-      captchaSolver: captchaSolver,
+      captchaSolver: _StageUpdatingCaptchaSolver(
+        delegate: captchaSolver,
+        onSolving: () => state = state.copyWith(syncStage: 'Solving CAPTCHA...'),
+      ),
     );
     if (loginRes.isErr) {
       final f = loginRes.failureOrNull!;
-      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: f.message);
-      return loginRes;
+      if (kDebugMode) {
+        debugPrint('[AppController] signInCuims failed (${f.code.name}): ${f.message}');
+      }
+      final friendly = _friendlyLoginError(f);
+      state = state.copyWith(
+        isSyncing: false,
+        syncStage: '',
+        errorMessage: friendly,
+      );
+      return PortalErr(PortalFailure(code: f.code, message: friendly));
     }
 
     await _persistCookiesIfLive(adapter);
@@ -465,7 +476,12 @@ class AppController extends StateNotifier<AppState> {
     }
     final updatedPrefs = state.preferences.copyWith(portalId: 'cuims_mohali');
     _db?.savePreferences(updatedPrefs);
-    state = state.copyWith(preferences: updatedPrefs, savedUid: uid.trim());
+    state = state.copyWith(
+      preferences: updatedPrefs,
+      savedUid: uid.trim(),
+      syncStage: 'Loading classes...',
+      syncProgress: 0.45,
+    );
 
     await refreshSnapshot(bypassCooldown: true);
     await BackgroundSyncService.schedule(updatedPrefs.backgroundSyncHours);
@@ -1062,6 +1078,16 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(alerts: await _db?.listAlerts() ?? const []);
   }
 
+  static String _friendlyLoginError(PortalFailure f) {
+    final low = f.message.toLowerCase();
+    if (f.code == PortalErrorCode.timeout ||
+        low.contains('timed out') ||
+        low.contains('webview command')) {
+      return 'CUIMS took too long to respond. Please try again.';
+    }
+    return f.message;
+  }
+
   /// Fetches a live rotating mess meal barcode strictly in memory (never cached/logged).
   Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() async {
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -1385,6 +1411,22 @@ class AppController extends StateNotifier<AppState> {
 final appControllerProvider = StateNotifierProvider<AppController, AppState>(
   (ref) => AppController(),
 );
+
+class _StageUpdatingCaptchaSolver implements CaptchaSolver {
+  const _StageUpdatingCaptchaSolver({
+    required this.delegate,
+    required this.onSolving,
+  });
+
+  final CaptchaSolver delegate;
+  final VoidCallback onSolving;
+
+  @override
+  Future<String?> solve(CaptchaChallenge challenge) {
+    onSolving();
+    return delegate.solve(challenge);
+  }
+}
 
 /// Headless pure-Dart offline OCR solver used exclusively for one-shot silent
 /// session renewal (max 2 attempts, confidence >= 0.72). Returns `null` if OCR

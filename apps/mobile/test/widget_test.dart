@@ -68,6 +68,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Aarav'), findsOneWidget);
+    expect(find.text('81.1%'), findsOneWidget);
+    expect(find.text('100.0%'), findsNothing);
+    expect(find.text('2 Short'), findsOneWidget);
     expect(find.text('Attendance'), findsWidgets);
     expect(find.text('Timetable'), findsWidgets);
     expect(find.text('Academics'), findsWidgets);

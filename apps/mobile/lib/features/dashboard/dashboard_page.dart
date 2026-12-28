@@ -33,10 +33,10 @@ class DashboardPage extends ConsumerWidget {
         .where((a) => !state.preferences.hiddenSubjectCodes.contains(a.subjectCode))
         .toList();
     final totalDel = visible.fold(0, (s, a) => s + a.delivered);
-    final overallPct = totalDel <= 0
-        ? 100.0
-        : (visible.fold(0, (s, a) => s + a.effectiveAttended) / totalDel) * 100.0;
-    final atRisk = visible.where((a) => a.percentage < target).toList();
+    final totalEff = visible.fold(0, (s, a) => s + a.effectiveAttended);
+    final hasClasses = totalDel > 0;
+    final overallPct = hasClasses ? (totalEff / totalDel) * 100.0 : null;
+    final atRisk = visible.where((a) => a.delivered > 0 && a.percentage < target).toList();
     final unread = state.unreadAlertsCount + state.unreadNoticesCount;
     final nextMeal = _nextMeal(state.bundle?.messMenu ?? const [], now);
 
@@ -101,11 +101,15 @@ class DashboardPage extends ConsumerWidget {
               child: Row(
                 children: [
                   MetricRing(
-                    valuePercent: overallPct,
-                    color: CuPalette.attendanceColor(overallPct, target),
+                    valuePercent: overallPct ?? 0,
+                    color: overallPct == null
+                        ? theme.colorScheme.onSurfaceVariant
+                        : CuPalette.attendanceColor(overallPct, target),
                     size: 84,
                     strokeWidth: 8,
-                    centerLabel: '${overallPct.toStringAsFixed(1)}%',
+                    centerLabel: overallPct == null
+                        ? '—'
+                        : '${overallPct.toStringAsFixed(1)}%',
                   ),
                   const SizedBox(width: 20),
                   Expanded(
@@ -113,11 +117,15 @@ class DashboardPage extends ConsumerWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          atRisk.isEmpty ? 'On Track' : '${atRisk.length} Short',
+                          !hasClasses
+                              ? 'No classes'
+                              : (atRisk.isEmpty ? 'On Track' : '${atRisk.length} Short'),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w800,
-                            color: atRisk.isEmpty ? CuPalette.safe : CuPalette.danger,
+                            color: !hasClasses
+                                ? theme.colorScheme.onSurfaceVariant
+                                : (atRisk.isEmpty ? CuPalette.safe : CuPalette.danger),
                           ),
                         ),
                         const SizedBox(height: 10),

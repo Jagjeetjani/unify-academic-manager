@@ -112,7 +112,11 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
             cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptCanOpenWindowsAutomatically = false
             mediaPlaybackRequiresUserGesture = true
+            loadsImagesAutomatically = true
+            blockNetworkImage = false
         }
+        wv.onResume()
+        wv.resumeTimers()
         val cm = CookieManager.getInstance()
         cm.setAcceptCookie(true)
         cm.setAcceptThirdPartyCookies(wv, false)
@@ -409,6 +413,33 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         }
     }
 
+    private fun clearCookiesWithTimeout(timeoutMs: Long = 3_500L, onDone: () -> Unit) {
+        val fired = AtomicBoolean(false)
+        val fallback = Runnable {
+            if (fired.compareAndSet(false, true)) {
+                onDone()
+            }
+        }
+        mainHandler.postDelayed(fallback, timeoutMs)
+        val cm = CookieManager.getInstance()
+        try {
+            cm.removeAllCookies {
+                mainHandler.removeCallbacks(fallback)
+                try {
+                    cm.flush()
+                } catch (_: Throwable) {}
+                if (fired.compareAndSet(false, true)) {
+                    onDone()
+                }
+            }
+        } catch (_: Throwable) {
+            mainHandler.removeCallbacks(fallback)
+            if (fired.compareAndSet(false, true)) {
+                onDone()
+            }
+        }
+    }
+
     private fun handleStartLoginStep1(
         uid: String,
         result: SafeResult,
@@ -423,14 +454,16 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         }
 
         val wv = ensureWebView()
-        val cm = CookieManager.getInstance()
-        cm.removeAllCookies {
-            cm.flush()
+        wv.onResume()
+        wv.resumeTimers()
+        wv.stopLoading()
+        onNextPageFinished = null
+        clearCookiesWithTimeout {
             loadAndWait(wv, "$BASE_URL/Login.aspx", 25_000L) { _, _ ->
                 pollCondition(
                     wv,
                     "!!document.querySelector('#txtUserId, input[name=\"txtUserId\"]')",
-                    10_000L,
+                    12_000L,
                 ) { found ->
                     if (found != true) {
                         readDomState(wv) { url, html ->
@@ -451,7 +484,10 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                         (function() {
                             var inp = document.querySelector('#txtUserId, input[name="txtUserId"]');
                             if (!inp) return 'missing';
+                            inp.focus();
                             inp.value = $quotedUid;
+                            inp.dispatchEvent(new Event('input', { bubbles: true }));
+                            inp.dispatchEvent(new Event('change', { bubbles: true }));
                             var btn = document.querySelector('#btnNext, input[name="btnNext"]');
                             if (btn) { btn.click(); return 'clicked'; }
                             if (inp.form) { inp.form.submit(); return 'submitted'; }
@@ -624,8 +660,15 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                 var c = document.querySelector('#txtcaptcha, input[name="txtcaptcha"]');
                 var b = document.querySelector('#btnLogin, input[name="btnLogin"]');
                 if (!p || !b) return 'missing';
+                p.focus();
                 p.value = $quotedPwd;
-                if (c) c.value = $quotedCap;
+                p.dispatchEvent(new Event('input', { bubbles: true }));
+                p.dispatchEvent(new Event('change', { bubbles: true }));
+                if (c) {
+                    c.value = $quotedCap;
+                    c.dispatchEvent(new Event('input', { bubbles: true }));
+                    c.dispatchEvent(new Event('change', { bubbles: true }));
+                }
                 b.click();
                 return 'clicked';
             })()
