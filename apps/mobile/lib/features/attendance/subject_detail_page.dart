@@ -1,10 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/services/pdf_export_service.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import 'widgets/goal_picker_sheet.dart';
+import 'widgets/subject_history_tab.dart';
+import 'widgets/subject_plan_tab.dart';
+import 'widgets/subject_simulator_tab.dart';
+
+enum _DetailTab { simulator, history, plan }
 
 class SubjectDetailPage extends ConsumerStatefulWidget {
   const SubjectDetailPage({super.key, required this.subjectCode});
@@ -15,6 +23,7 @@ class SubjectDetailPage extends ConsumerStatefulWidget {
 }
 
 class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
+  _DetailTab _tab = _DetailTab.simulator;
   int _extraAttend = 0;
   int _extraSkip = 0;
 
@@ -28,6 +37,36 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     );
   }
 
+  void _setSubjectGoal(AppPreferences prefs, int? goal) {
+    final next = Map<String, int>.from(prefs.subjectGoals);
+    final key = normalizeSubjectGoalKey(widget.subjectCode);
+    if (goal == null) {
+      next.remove(key);
+    } else {
+      next[key] = goal.clamp(60, 95);
+    }
+    ref
+        .read(appControllerProvider.notifier)
+        .updatePreferences(prefs.copyWith(subjectGoals: next));
+  }
+
+  CourseInfo? _matchCourse(
+    SubjectAttendance subject,
+    List<CourseInfo> courses,
+  ) {
+    final code = subject.subjectCode.trim().toLowerCase();
+    if (code.isNotEmpty) {
+      final hit = courses
+          .where((c) => c.courseCode.trim().toLowerCase() == code)
+          .firstOrNull;
+      if (hit != null) return hit;
+    }
+    final name = subject.subjectName.trim().toLowerCase();
+    return courses
+        .where((c) => c.courseName.trim().toLowerCase() == name)
+        .firstOrNull;
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
@@ -37,7 +76,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         .firstOrNull;
     if (snap == null || subject == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Subject Report')),
+        appBar: AppBar(title: const Text('Subject')),
         body: const EmptyHint(
           icon: Icons.error_outline,
           title: 'Subject not found',
@@ -46,303 +85,283 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       );
     }
 
-    final target = state.preferences.targetAttendance;
+    final prefs = state.preferences;
+    final globalGoal = prefs.targetAttendance.round().clamp(60, 95);
+    final goalOverride =
+        prefs.subjectGoals[normalizeSubjectGoalKey(subject.subjectCode)];
+    final effectiveGoal = effectiveGoalForSubject(prefs, subject.subjectCode);
+    final goalDouble = effectiveGoal.toDouble();
+    final isCustomGoal = goalOverride != null;
+    final isMuted = prefs.hiddenSubjectCodes.contains(subject.subjectCode);
+    final hideValues = prefs.hideCgpa;
+    final hasClasses = subject.delivered > 0;
+    final course = _matchCourse(subject, snap.courses);
     final lectures = snap.lectures
         .where((l) => l.subjectCode == subject.subjectCode)
         .toList()
       ..sort((a, b) => b.date.compareTo(a.date));
-    final sim = AttendancePredictor.simulate(
-      subject: subject,
-      timetable: snap.timetable,
-      targetPercent: target,
-      extraAttend: _extraAttend,
-      extraSkip: _extraSkip,
-      holidayDates: state.bundle?.academicCalendar.holidayDateSet ?? const {},
+
+    final skip = AttendancePredictor.safeToSkip(
+      effectiveAttended: subject.effectiveAttended,
+      delivered: subject.delivered,
+      targetPercent: goalDouble,
     );
-    final c = CuPalette.attendanceColor(sim.projectedPercentage, target);
+    final need = AttendancePredictor.mustAttend(
+      effectiveAttended: subject.effectiveAttended,
+      delivered: subject.delivered,
+      targetPercent: goalDouble,
+    );
+
+    final Color statusColor;
+    final String statusLabel;
+    if (!hasClasses) {
+      statusColor = CuPalette.secondaryLabel(context);
+      statusLabel = 'No classes';
+    } else if (subject.percentage < goalDouble) {
+      statusColor = CuPalette.red(context);
+      statusLabel = 'Need $need';
+    } else if (skip == 0) {
+      statusColor = CuPalette.orange(context);
+      statusLabel = 'At goal';
+    } else {
+      statusColor = CuPalette.green(context);
+      statusLabel = 'Skip $skip';
+    }
+
+    final typeLabel = switch (subject.type.toUpperCase()) {
+      'P' => 'LAB',
+      'T' => 'TUT',
+      _ => 'LEC',
+    };
+    final subtitle = [
+      subject.subjectCode.trim(),
+      typeLabel,
+      if (course != null && course.section.trim().isNotEmpty)
+        course.section.trim(),
+    ].where((p) => p.isNotEmpty).join(' · ');
+
+    void openGoalPicker() => showSubjectGoalPickerSheet(
+          context,
+          subjectName: subject.subjectName,
+          globalGoal: globalGoal,
+          currentOverride: goalOverride,
+          onSelected: (g) => _setSubjectGoal(prefs, g),
+        );
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(subject.subjectCode),
-        actions: [
-          IconButton(
-            tooltip: state.preferences.hiddenSubjectCodes.contains(subject.subjectCode)
-                ? 'Unhide subject'
-                : 'Mute subject',
-            onPressed: () => ref
-                .read(appControllerProvider.notifier)
-                .toggleHideSubject(subject.subjectCode),
-            icon: Icon(
-              state.preferences.hiddenSubjectCodes.contains(subject.subjectCode)
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-            ),
+        leadingWidth: 136,
+        leading: TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: CuPalette.blue(context),
+            padding: const EdgeInsets.only(left: 8),
+            alignment: Alignment.centerLeft,
           ),
-          IconButton(
-            tooltip: 'Export PDF Report',
-            onPressed: () => PdfExportService.shareSubjectReport(
-              profile: snap.profile,
-              subject: subject,
-              lectures: lectures,
-              targetPercent: target,
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.chevron_left_rounded, size: 22),
+          label: const Text(
+            'Attendance',
+            maxLines: 1,
+            softWrap: false,
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+          ),
+        ),
+        actions: [
+          PopupMenuButton<String>(
+            icon: Icon(
+              Icons.more_horiz_rounded,
+              color: CuPalette.blue(context),
             ),
-            icon: const Icon(Icons.picture_as_pdf_outlined),
+            onSelected: (v) {
+              switch (v) {
+                case 'goal':
+                  openGoalPicker();
+                case 'mute':
+                  ref
+                      .read(appControllerProvider.notifier)
+                      .toggleHideSubject(subject.subjectCode);
+                case 'reset_goal':
+                  _setSubjectGoal(prefs, null);
+                case 'pdf':
+                  PdfExportService.shareSubjectReport(
+                    profile: snap.profile,
+                    subject: subject,
+                    lectures: lectures,
+                    targetPercent: goalDouble,
+                  );
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'goal', child: Text('Set Goal')),
+              PopupMenuItem(
+                value: 'mute',
+                child: Text(isMuted ? 'Unhide' : 'Mute'),
+              ),
+              if (isCustomGoal)
+                const PopupMenuItem(
+                  value: 'reset_goal',
+                  child: Text('Reset Override'),
+                ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(value: 'pdf', child: Text('Export PDF')),
+            ],
           ),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          6,
+          16,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
-          SurfaceCard(
+          // Compact Header Card
+          CuGroupedCard(
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    SubjectTypeChip(type: subject.type),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        subject.subjectName,
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ],
-                ),
-                if (subject.teacherName.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    subject.teacherName,
-                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                Text(
+                  subject.subjectName,
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
+                    height: 1.2,
+                    color: CuPalette.label(context),
                   ),
-                ],
-                const SizedBox(height: 16),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: CuPalette.secondaryLabel(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 14),
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    MetricRing(
-                      valuePercent: subject.percentage,
-                      color: CuPalette.attendanceColor(subject.percentage, target),
-                      size: 82,
-                      strokeWidth: 8,
-                      centerLabel: '${subject.percentage.toStringAsFixed(1)}%',
-                    ),
-                    const SizedBox(width: 18),
                     Expanded(
-                      child: Wrap(
-                        spacing: 14,
-                        runSpacing: 10,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _Kv('Delivered', '${subject.delivered}'),
-                          _Kv('Attended', '${subject.attended}'),
-                          _Kv('Duty Leave', '${subject.dutyLeave}'),
-                          _Kv('Medical Leave', '${subject.medicalLeave}'),
-                          _Kv('Absent', '${subject.absent}'),
-                          _Kv('Credits', subject.credits.toStringAsFixed(1)),
+                          Text(
+                            hideValues
+                                ? '•••%'
+                                : (hasClasses
+                                    ? '${subject.percentage.toStringAsFixed(1)}%'
+                                    : '—'),
+                            style: TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.6,
+                              height: 1.05,
+                              color: hideValues
+                                  ? CuPalette.secondaryLabel(context)
+                                  : statusColor,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            hideValues
+                                ? 'Classes hidden'
+                                : '${subject.effectiveAttended} / ${subject.delivered} attended',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: CuPalette.secondaryLabel(context),
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                     ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            openGoalPicker();
+                          },
+                          child: StatusPill(
+                            label: 'Goal $effectiveGoal%',
+                            color: isCustomGoal
+                                ? CuPalette.indigoColor(context)
+                                : CuPalette.secondaryLabel(context),
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        StatusPill(
+                          label: hideValues ? 'Hidden' : statusLabel,
+                          color: hideValues
+                              ? CuPalette.secondaryLabel(context)
+                              : statusColor,
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 12),
 
-          // Quick Inline What-If Simulator
-          const SectionHeader(title: 'Quick What-If Simulator'),
-          SurfaceCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text('Projected Attendance', style: TextStyle(fontWeight: FontWeight.w700)),
-                    const Spacer(),
-                    StatusPill(
-                      label: '${sim.projectedPercentage.toStringAsFixed(1)}%',
-                      color: c,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _StepperRow(
-                  label: 'Attend next',
-                  value: _extraAttend,
-                  color: CuPalette.safe,
-                  onChanged: (v) => setState(() => _extraAttend = v),
-                ),
-                const SizedBox(height: 8),
-                _StepperRow(
-                  label: 'Skip next',
-                  value: _extraSkip,
-                  color: CuPalette.danger,
-                  onChanged: (v) => setState(() => _extraSkip = v),
-                ),
-                if (sim.estimatedTargetDate != null && !sim.isSafe) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    'If you attend every scheduled class (excluding CU holidays), '
-                    'you reach ${target.toInt()}% around '
-                    '${sim.estimatedTargetDate!.day}/${sim.estimatedTargetDate!.month}/${sim.estimatedTargetDate!.year}.',
-                    style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  ),
-                ],
-              ],
-            ),
+          CuSegmentedControl<_DetailTab>(
+            segments: const [
+              (_DetailTab.simulator, 'Simulator'),
+              (_DetailTab.history, 'History'),
+              (_DetailTab.plan, 'Plan'),
+            ],
+            selected: _tab,
+            onChanged: (v) => setState(() => _tab = v),
           ),
+          const SizedBox(height: 12),
 
-          // Dot Timeline Matrix
-          if (lectures.isNotEmpty) ...[
-            const SectionHeader(title: 'Lecture Timeline Dots'),
-            SurfaceCard(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: lectures.reversed.map((l) {
-                  final color = switch (l.status) {
-                    LectureStatus.present => CuPalette.safe,
-                    LectureStatus.dutyLeave => CuPalette.info,
-                    LectureStatus.medicalLeave => CuPalette.warning,
-                    LectureStatus.holiday => Colors.grey,
-                    LectureStatus.absent => CuPalette.danger,
-                  };
-                  final ch = switch (l.status) {
-                    LectureStatus.present => 'P',
-                    LectureStatus.dutyLeave => 'D',
-                    LectureStatus.medicalLeave => 'M',
-                    LectureStatus.holiday => 'H',
-                    LectureStatus.absent => 'A',
-                  };
-                  return Tooltip(
-                    message: '${l.date} (${l.status.name})',
-                    child: Container(
-                      width: 30,
-                      height: 30,
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: color.withValues(alpha: 0.5)),
-                      ),
-                      child: Center(
-                        child: Text(
-                          ch,
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: color),
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
+          if (_tab == _DetailTab.simulator)
+            SubjectSimulatorTab(
+              subject: subject,
+              timetable: snap.timetable,
+              holidayDates:
+                  state.bundle?.academicCalendar.holidayDateSet ?? const {},
+              goalPercent: effectiveGoal,
+              isCustomGoal: isCustomGoal,
+              extraAttend: _extraAttend,
+              extraSkip: _extraSkip,
+              hideValues: hideValues,
+              onExtraAttendChanged: (v) => setState(() => _extraAttend = v),
+              onExtraSkipChanged: (v) => setState(() => _extraSkip = v),
+              onGoalChanged: (g) => _setSubjectGoal(prefs, g),
+              onResetGoal: () => _setSubjectGoal(prefs, null),
+            )
+          else if (_tab == _DetailTab.history)
+            SubjectHistoryTab(
+              lectures: lectures,
+              use24Hour: prefs.use24HourTime,
+            )
+          else
+            SubjectPlanTab(
+              subject: subject,
+              course: course,
+              goalPercent: effectiveGoal,
+              isCustomGoal: isCustomGoal,
+              isMuted: isMuted,
+              onPickGoal: openGoalPicker,
+              onToggleMute: (_) => ref
+                  .read(appControllerProvider.notifier)
+                  .toggleHideSubject(subject.subjectCode),
             ),
-
-            // Full Chronological Lecture History
-            const SectionHeader(title: 'Full Attendance Report'),
-            ...lectures.map((l) {
-              final color = switch (l.status) {
-                LectureStatus.present => CuPalette.safe,
-                LectureStatus.dutyLeave => CuPalette.info,
-                LectureStatus.medicalLeave => CuPalette.warning,
-                LectureStatus.holiday => Colors.grey,
-                LectureStatus.absent => CuPalette.danger,
-              };
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: SurfaceCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${l.date} • ${l.timeSlot}',
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                            ),
-                            if (l.topic.isNotEmpty)
-                              Text(
-                                '${l.topic} • Room ${l.room}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      StatusPill(label: l.status.name.toUpperCase(), color: color),
-                    ],
-                  ),
-                ),
-              );
-            }),
-          ],
         ],
       ),
     );
   }
-}
-
-class _Kv extends StatelessWidget {
-  const _Kv(this.k, this.v);
-  final String k;
-  final String v;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-        width: 96,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(k, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            Text(
-              v,
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 14.5,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-      );
-}
-
-class _StepperRow extends StatelessWidget {
-  const _StepperRow({
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.onChanged,
-  });
-
-  final String label;
-  final int value;
-  final Color color;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) => Row(
-        children: [
-          Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-          const Spacer(),
-          IconButton.outlined(
-            visualDensity: VisualDensity.compact,
-            onPressed: value > 0 ? () => onChanged(value - 1) : null,
-            icon: const Icon(Icons.remove, size: 16),
-          ),
-          SizedBox(
-            width: 34,
-            child: Text(
-              '$value',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontWeight: FontWeight.w800, color: color, fontSize: 15),
-            ),
-          ),
-          IconButton.outlined(
-            visualDensity: VisualDensity.compact,
-            onPressed: value < 40 ? () => onChanged(value + 1) : null,
-            icon: const Icon(Icons.add, size: 16),
-          ),
-        ],
-      );
 }
