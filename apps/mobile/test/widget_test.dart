@@ -496,10 +496,56 @@ void main() {
     expect(find.text('Home'), findsWidgets);
     expect(find.text('SUBJECT RISK WATCH'), findsOneWidget);
     expect(find.text('WHAT CHANGED'), findsOneWidget);
+    expect(find.text('Mess QR'), findsNothing);
     expect(find.text('81.1%'), findsNothing);
     expect(find.byType(CuGoalTickProgressBar), findsNothing);
     expect(find.text('CGPA'), findsNothing);
     expect(find.textContaining('SGPA'), findsNothing);
+  });
+
+  testWidgets('Campus (More) tab renders non-overlapping ID Pass and Mess QR Pass cards at 360dp', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('More').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Campus'), findsOneWidget);
+    expect(find.text('ID Pass'), findsOneWidget);
+    expect(find.text('Mess QR Pass'), findsOneWidget);
+    expect(find.text('Show QR'), findsOneWidget);
+    expect(find.text('Mess Meal Barcode'), findsNothing);
+    // Confirm vertical separation (zero overlap between ID Pass card bottom and Mess QR Pass card top)
+    final idRect = tester.getRect(find.text('ID Pass'));
+    final messRect = tester.getRect(find.text('Mess QR Pass'));
+    expect(messRect.top, greaterThan(idRect.bottom));
   });
 
   testWidgets('Digital ID flips smoothly between Student ID and Faculty Mentor', (tester) async {
