@@ -1,7 +1,9 @@
 import 'package:cu_pulse/app/theme.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
+import 'package:cu_pulse/core/widgets/shared_widgets.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
+import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
 import 'package:cu_pulse/features/settings/settings_page.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +24,9 @@ class _TestAppController extends AppController {
 
   @override
   Future<void> bootstrap() async {}
+
+  @override
+  Future<void> loadSubjectLectures(String subjectCode) async {}
 }
 
 void main() {
@@ -409,5 +414,126 @@ void main() {
     );
     final tile = tester.widget<SwitchListTile>(tileFinder);
     expect(tile.value, isFalse);
+  });
+
+  testWidgets('Attendance unified list & 3-tab Subject Detail Hub sync custom goals', (tester) async {
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final baseSnap = demoRes!.dataOrNull!;
+    final snap = baseSnap.copyWith(
+      attendance: const [
+        SubjectAttendance(
+          subjectCode: '23CST-910',
+          subjectName: 'Cloud Computing',
+          delivered: 20,
+          attended: 14, // 70.0%
+          type: 'L',
+        ),
+        SubjectAttendance(
+          subjectCode: '23CST-911',
+          subjectName: 'Project Seminar',
+          delivered: 0,
+          attended: 0,
+          type: 'P',
+        ),
+      ],
+      lectures: const [
+        LectureEntry(
+          subjectCode: '23CST-910',
+          date: '2026-12-28',
+          timeSlot: '13:40 - 14:30',
+          status: LectureStatus.present,
+          topic: 'Containers',
+          room: 'Room Block-C1-201',
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Attendance').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('All (2)'), findsOneWidget);
+    expect(find.text('Short (1)'), findsOneWidget);
+    expect(find.text('Safe (0)'), findsOneWidget);
+    expect(find.text('No classes'), findsOneWidget);
+    expect(find.byType(CuGoalTickProgressBar), findsNWidgets(3));
+    // Zero per-row eye icons
+    expect(find.byIcon(Icons.visibility_off_outlined), findsNothing);
+    expect(find.byIcon(Icons.visibility_outlined), findsNothing);
+
+    // Open Subject Detail Hub for Cloud Computing
+    await tester.tap(find.text('Cloud Computing'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Simulator'), findsOneWidget);
+    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Plan'), findsOneWidget);
+    expect(find.text('ATTEND & SKIP SIMULATOR'), findsOneWidget);
+    expect(find.text('70.0%'), findsOneWidget);
+
+    // Step + on Attend next classes -> 15 / 21 = 71.4%
+    await tester.tap(find.byIcon(Icons.add_rounded).first);
+    await tester.pumpAndSettle();
+    expect(find.text('+1'), findsOneWidget);
+    expect(find.textContaining('71.4%'), findsWidgets);
+
+    // Override goal via header pill -> 80%
+    await tester.tap(find.text('Goal 75%'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('80%').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('80%').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Goal 80%'), findsOneWidget);
+
+    // Switch to History tab
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    final detailList = find.descendant(
+      of: find.byType(SubjectDetailPage),
+      matching: find.byType(ListView),
+    );
+    await tester.drag(detailList, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Present (1)'), findsOneWidget);
+    await tester.drag(detailList, const Offset(0, -240));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1:40 PM – 2:30 PM'), findsOneWidget);
+
+    // Scroll back up to switch to Plan tab
+    await tester.drag(detailList, const Offset(0, 560));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Plan'));
+    await tester.pumpAndSettle();
+    expect(find.text('COURSE PROGRESS'), findsOneWidget);
+    await tester.drag(detailList, const Offset(0, -220));
+    await tester.pumpAndSettle();
+    expect(find.text('80% (Custom)'), findsOneWidget);
+    expect(find.text('Mute from Overall %'), findsOneWidget);
+
+    // Navigate back and confirm custom goal reflects on Attendance list row
+    await tester.tap(find.text('Attendance').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Goal 80%'), findsOneWidget);
   });
 }
