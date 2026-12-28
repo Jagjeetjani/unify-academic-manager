@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
+import '../mess/mess_pass_sheet.dart';
 import '../onboarding/biometric_lock_overlay.dart';
 
 /// Recommended bottom scroll padding inside shell tabs so the last item rests
@@ -218,10 +219,7 @@ class _MainShellState extends ConsumerState<MainShell>
                       ),
                       const SizedBox(width: 10),
                       _LiquidGlassQrButton(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          context.push('/mess-barcode');
-                        },
+                        onTap: () => showMessPassSheet(context),
                       ),
                     ],
                   ),
