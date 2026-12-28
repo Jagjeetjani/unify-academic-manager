@@ -1,5 +1,6 @@
 import 'package:cu_pulse/core/state/app_controller.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
+import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -78,7 +79,7 @@ void main() {
     expect(find.text('Academics'), findsWidgets);
   });
 
-  testWidgets('Academics Marks tab renders Internal Standing and inset accordions', (tester) async {
+  testWidgets('Academics Marks tab renders PolarPetalChart, View pill and inset accordions', (tester) async {
     final demoRes = await tester.runAsync(
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
@@ -107,15 +108,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('INTERNAL STANDING'), findsOneWidget);
-    expect(find.text('Ranked Subjects'), findsOneWidget);
-    expect(find.text('Highest ↓'), findsOneWidget);
-    // Ranked Benchmark Chart displays full subject names, never raw codes
+    expect(find.byType(PolarPetalChart), findsOneWidget);
+    expect(find.text('Sem 6'), findsOneWidget);
+    expect(find.text('4 Subjects · 12 Exams'), findsOneWidget);
+    // Readable subject names inside InternalStandingCard, never raw course codes
     expect(
       find.descendant(
         of: find.byType(InternalStandingCard),
-        matching: find.text('Operating Systems'),
+        matching: find.textContaining('Design & Analysis of Algorithms'),
       ),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(
       find.descendant(
@@ -124,22 +126,24 @@ void main() {
       ),
       findsNothing,
     );
+    expect(
+      find.descendant(
+        of: find.byType(InternalStandingCard),
+        matching: find.textContaining('23CST-318'),
+      ),
+      findsNothing,
+    );
     // All subjects start collapsed by default
     expect(find.text('MST 1'), findsNothing);
 
-    // Toggle sort order to Needs Focus ↑
-    await tester.tap(find.text('Highest ↓'));
+    // Scroll so floating View pill clears the dock overlay, then tap View
+    await tester.drag(find.byType(ListView).first, const Offset(0, -240));
     await tester.pumpAndSettle();
-    expect(find.text('Needs Focus ↑'), findsOneWidget);
-
-    // Scroll down so Subject Breakdown accordion row clears the floating dock overlay
-    await tester.drag(find.text('INTERNAL STANDING'), const Offset(0, -340));
+    expect(find.text('View'), findsOneWidget);
+    await tester.tap(find.text('View'));
     await tester.pumpAndSettle();
 
-    // Expand Operating Systems in the inset grouped accordion
-    await tester.tap(find.textContaining('23CSH-312').first);
-    await tester.pumpAndSettle();
-
+    // Tapping View expands the top subject (Design & Analysis of Algorithms) + EST helper
     expect(find.text('MST 1'), findsOneWidget);
     expect(find.text('Assignment 1'), findsOneWidget);
     expect(find.textContaining('EST est. /58:'), findsOneWidget);

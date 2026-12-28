@@ -3,18 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/shared_widgets.dart';
+import 'polar_petal_chart.dart';
 
-/// Calibrated academic marks semantic color bands (distinct from 75% attendance).
-/// - `>= 80%`: Apple System Green
-/// - `65% – 79.9%`: Apple System Blue
-/// - `50% – 64.9%`: Apple System Orange
-/// - `< 50%`: Apple System Red
-Color marksScoreColor(BuildContext context, double pct) {
-  if (pct >= 80.0) return CuPalette.green(context);
-  if (pct >= 65.0) return CuPalette.blue(context);
-  if (pct >= 50.0) return CuPalette.orange(context);
-  return CuPalette.red(context);
-}
+export 'polar_petal_chart.dart' show marksScoreColor;
 
 /// Clean numeric formatting for assessment scores (drops trailing `.0`).
 String formatMarkValue(double value) {
@@ -23,14 +14,9 @@ String formatMarkValue(double value) {
   return value.toStringAsFixed(1);
 }
 
-enum MarksSortOrder { highest, needsFocus }
-
-/// Original CU Pulse Apple iOS 26 HIG Marks Cockpit:
-/// - Weighted internal standing hero + session pill
-/// - Apple Storage-style proportional score distribution bar
-/// - Full-subject-name ranked benchmark bars with vertical 80% benchmark tick
-/// - Smart viewport cap (top 5 + inline toggle for 6+ subjects)
-/// - 1-line Top / Focus callout strip
+/// CU Pulse Apple iOS 26 HIG Internal Standing cockpit featuring the
+/// interactive Nightingale Polar Petal Rose Chart, floating selection detail
+/// pill, info sheet, and 1-line Top / Focus callout strip.
 class InternalStandingCard extends StatefulWidget {
   const InternalStandingCard({
     super.key,
@@ -52,10 +38,7 @@ class InternalStandingCard extends StatefulWidget {
 }
 
 class _InternalStandingCardState extends State<InternalStandingCard> {
-  static const int _initialCap = 5;
-
-  MarksSortOrder _sortOrder = MarksSortOrder.highest;
-  bool _showAll = false;
+  String? _selectedPetalCode;
 
   double _computeWeightedAverage() {
     var totalObt = 0.0;
@@ -68,273 +51,228 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
     return (totalObt / totalMax) * 100.0;
   }
 
-  List<SubjectMarks> _sortedMarks() {
-    final copy = [...widget.marks];
-    copy.sort((a, b) {
-      final cmp = a.percentage.compareTo(b.percentage);
-      if (cmp != 0) {
-        return _sortOrder == MarksSortOrder.highest ? -cmp : cmp;
-      }
-      return a.subjectName.toLowerCase().compareTo(b.subjectName.toLowerCase());
-    });
-    return copy;
+  SubjectMarks? _highestSubject() {
+    if (widget.marks.isEmpty) return null;
+    final copy = [...widget.marks]
+      ..sort((a, b) => b.percentage.compareTo(a.percentage));
+    return copy.first;
+  }
+
+  SubjectMarks? _lowestSubject() {
+    if (widget.marks.isEmpty) return null;
+    final copy = [...widget.marks]
+      ..sort((a, b) => a.percentage.compareTo(b.percentage));
+    return copy.first;
+  }
+
+  SubjectMarks? _resolvedSelected() {
+    if (widget.marks.isEmpty) return null;
+    if (_selectedPetalCode != null) {
+      final hit = widget.marks
+          .where((m) => m.subjectCode == _selectedPetalCode)
+          .firstOrNull;
+      if (hit != null) return hit;
+    }
+    return _highestSubject();
+  }
+
+  void _showInfoDialog(BuildContext context) {
+    HapticFeedback.selectionClick();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Internal Standing'),
+        content: const Text(
+          'Weighted average across all graded internal assessments. Dashed ring marks the 80% target.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final avgPct = _computeWeightedAverage();
+    final totalExams =
+        widget.marks.fold<int>(0, (sum, m) => sum + m.components.length);
     final isDark = CuPalette.isDark(context);
-    final green = CuPalette.green(context);
-    final blue = CuPalette.blue(context);
-    final orange = CuPalette.orange(context);
-    final red = CuPalette.red(context);
-
-    final strongCount = widget.marks.where((m) => m.percentage >= 80.0).length;
-    final steadyCount = widget.marks
-        .where((m) => m.percentage >= 65.0 && m.percentage < 80.0)
-        .length;
-    final focusSubjects =
-        widget.marks.where((m) => m.percentage < 65.0).toList();
-    final focusCount = focusSubjects.length;
-    final hasCriticalFocus = focusSubjects.any((m) => m.percentage < 50.0);
-    final focusColor = hasCriticalFocus ? red : orange;
-
-    final sorted = _sortedMarks();
-    final canToggleCap = sorted.length > _initialCap;
-    final visible =
-        (_showAll || !canToggleCap) ? sorted : sorted.take(_initialCap).toList();
-
-    final ascending = [...widget.marks]
-      ..sort((a, b) => a.percentage.compareTo(b.percentage));
-    final lowest = ascending.firstOrNull;
-    final highest = ascending.lastOrNull;
-
-    final heroColor =
-        widget.blurred ? CuPalette.secondaryLabel(context) : marksScoreColor(context, avgPct);
+    final highest = _highestSubject();
+    final lowest = _lowestSubject();
+    final selected = _resolvedSelected();
+    final heroColor = widget.blurred
+        ? CuPalette.label(context)
+        : marksScoreColor(context, avgPct);
 
     return CuGroupedCard(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      padding: const EdgeInsets.fromLTRB(0, 14, 0, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Hero header
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'INTERNAL STANDING',
-                      style: CuType.kicker.copyWith(
-                        color: CuPalette.secondaryLabel(context),
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Text(
-                          widget.blurred
-                              ? '•••%'
-                              : '${avgPct.toStringAsFixed(1)}%',
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.7,
-                            height: 1.05,
-                            color: widget.blurred
-                                ? CuPalette.label(context)
-                                : heroColor,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'weighted avg',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            color: CuPalette.secondaryLabel(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (widget.sessionLabel.isNotEmpty)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: CuPalette.secondaryFill(context)
-                        .withValues(alpha: isDark ? 0.85 : 0.72),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
+          // Top Header Row: Kicker + Info icon
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
                   child: Text(
-                    widget.sessionLabel,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
+                    'INTERNAL STANDING',
+                    style: CuType.kicker.copyWith(
                       color: CuPalette.secondaryLabel(context),
-                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
-            ],
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => _showInfoDialog(context),
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.info_outline_rounded,
+                      size: 18,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 6),
 
-          // Apple Storage-style proportional distribution bar
-          _DistributionBar(
-            strongCount: strongCount,
-            steadyCount: steadyCount,
-            focusCount: focusCount,
-            strongColor: green,
-            steadyColor: blue,
-            focusColor: focusColor,
-            blurred: widget.blurred,
-          ),
-          const SizedBox(height: 8),
-          _DistributionLegend(
-            strongCount: strongCount,
-            steadyCount: steadyCount,
-            focusCount: focusCount,
-            strongColor: green,
-            steadyColor: blue,
-            focusColor: focusColor,
-            blurred: widget.blurred,
-          ),
-          const SizedBox(height: 16),
-
-          Divider(
-            height: 0.6,
-            thickness: 0.6,
-            color: CuPalette.separator(context),
+          // Metric Row: Bold tabular weighted avg + session pill / subjects · exams
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Text(
+                  widget.blurred ? '•••%' : '${avgPct.toStringAsFixed(1)}%',
+                  style: TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.7,
+                    height: 1.05,
+                    color: heroColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (widget.sessionLabel.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: CuPalette.secondaryFill(context)
+                                .withValues(alpha: isDark ? 0.85 : 0.72),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            widget.sessionLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: CuPalette.secondaryLabel(context),
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (widget.sessionLabel.isNotEmpty)
+                        const SizedBox(height: 3),
+                      Text(
+                        '${widget.marks.length} Subject${widget.marks.length == 1 ? '' : 's'} · $totalExams Exam${totalExams == 1 ? '' : 's'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: CuPalette.secondaryLabel(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
 
-          // Ranked Benchmark Chart Header
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Ranked Subjects',
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                    color: CuPalette.label(context),
-                  ),
-                ),
-              ),
-              Material(
-                color: CuPalette.secondaryFill(context)
-                    .withValues(alpha: isDark ? 0.8 : 0.65),
-                borderRadius: BorderRadius.circular(999),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() {
-                      _sortOrder = _sortOrder == MarksSortOrder.highest
-                          ? MarksSortOrder.needsFocus
-                          : MarksSortOrder.highest;
-                    });
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _sortOrder == MarksSortOrder.highest
-                              ? 'Highest ↓'
-                              : 'Needs Focus ↑',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: CuPalette.label(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Divider(
+              height: 0.6,
+              thickness: 0.6,
+              color: CuPalette.separator(context),
+            ),
           ),
           const SizedBox(height: 10),
 
-          // Full-Subject-Name Ranked Rows
-          for (var i = 0; i < visible.length; i++) ...[
-            _RankedSubjectRow(
-              marks: visible[i],
+          // Nightingale Polar Petal Rose Chart (minimal side padding for crisp 360dp labels)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: PolarPetalChart(
+              marks: widget.marks,
+              averagePercentage: avgPct,
+              selectedSubjectCode: selected?.subjectCode,
+              topSubjectCode: highest?.subjectCode,
               blurred: widget.blurred,
-              isHighlighted:
-                  widget.highlightedSubjectCode == visible[i].subjectCode,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                widget.onSelectSubject(visible[i].subjectCode);
-              },
+              onSelectPetal: (code) => setState(() => _selectedPetalCode = code),
             ),
-            if (i < visible.length - 1) const SizedBox(height: 6),
-          ],
+          ),
 
-          if (canToggleCap) ...[
-            const SizedBox(height: 6),
-            Center(
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                  foregroundColor: CuPalette.blue(context),
-                ),
-                onPressed: () {
+          // Floating Selection Detail Pill
+          if (selected != null) ...[
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: _SelectionDetailPill(
+                marks: selected,
+                blurred: widget.blurred,
+                onView: () {
                   HapticFeedback.selectionClick();
-                  setState(() => _showAll = !_showAll);
+                  widget.onSelectSubject(selected.subjectCode);
                 },
-                child: Text(
-                  _showAll
-                      ? 'Show top $_initialCap'
-                      : 'Show all ${sorted.length} subjects',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
               ),
             ),
           ],
 
-          // Smart 1-line callout strip
+          // 1-Line Smart Callout Strip
           if (highest != null && lowest != null) ...[
             const SizedBox(height: 10),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-              decoration: BoxDecoration(
-                color: CuPalette.secondaryFill(context)
-                    .withValues(alpha: isDark ? 0.48 : 0.42),
-                borderRadius: BorderRadius.circular(10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(context)
+                      .withValues(alpha: isDark ? 0.48 : 0.42),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: widget.blurred
+                    ? Text(
+                        'Privacy mode active — scores hidden',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: CuPalette.secondaryLabel(context),
+                        ),
+                      )
+                    : _SmartCalloutText(highest: highest, lowest: lowest),
               ),
-              child: widget.blurred
-                  ? Text(
-                      'Privacy mode active — scores hidden',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: CuPalette.secondaryLabel(context),
-                      ),
-                    )
-                  : _SmartCalloutText(highest: highest, lowest: lowest),
             ),
           ],
         ],
@@ -343,256 +281,111 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
   }
 }
 
-class _DistributionBar extends StatelessWidget {
-  const _DistributionBar({
-    required this.strongCount,
-    required this.steadyCount,
-    required this.focusCount,
-    required this.strongColor,
-    required this.steadyColor,
-    required this.focusColor,
-    required this.blurred,
-  });
-
-  final int strongCount;
-  final int steadyCount;
-  final int focusCount;
-  final Color strongColor;
-  final Color steadyColor;
-  final Color focusColor;
-  final bool blurred;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = strongCount + steadyCount + focusCount;
-    if (blurred || total <= 0) {
-      return Container(
-        height: 8,
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: CuPalette.secondaryFill(context),
-          borderRadius: BorderRadius.circular(999),
-        ),
-      );
-    }
-
-    final segments = <(int count, Color color)>[
-      if (strongCount > 0) (strongCount, strongColor),
-      if (steadyCount > 0) (steadyCount, steadyColor),
-      if (focusCount > 0) (focusCount, focusColor),
-    ];
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(999),
-      child: SizedBox(
-        height: 8,
-        child: Row(
-          children: [
-            for (var i = 0; i < segments.length; i++) ...[
-              Expanded(
-                flex: segments[i].$1,
-                child: Container(color: segments[i].$2),
-              ),
-              if (i < segments.length - 1)
-                Container(width: 2, color: CuPalette.cardBg(context)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DistributionLegend extends StatelessWidget {
-  const _DistributionLegend({
-    required this.strongCount,
-    required this.steadyCount,
-    required this.focusCount,
-    required this.strongColor,
-    required this.steadyColor,
-    required this.focusColor,
-    required this.blurred,
-  });
-
-  final int strongCount;
-  final int steadyCount;
-  final int focusCount;
-  final Color strongColor;
-  final Color steadyColor;
-  final Color focusColor;
-  final bool blurred;
-
-  @override
-  Widget build(BuildContext context) {
-    if (blurred) {
-      return Text(
-        'Distribution hidden',
-        style: TextStyle(
-          fontSize: 12,
-          color: CuPalette.secondaryLabel(context),
-        ),
-      );
-    }
-
-    final items = <(String label, Color color)>[
-      if (strongCount > 0) ('$strongCount Strong', strongColor),
-      if (steadyCount > 0) ('$steadyCount Steady', steadyColor),
-      if (focusCount > 0) ('$focusCount Focus', focusColor),
-    ];
-
-    return Wrap(
-      spacing: 10,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        for (var i = 0; i < items.length; i++) ...[
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: items[i].$2,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 5),
-              Text(
-                items[i].$1,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: CuPalette.secondaryLabel(context),
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _RankedSubjectRow extends StatelessWidget {
-  const _RankedSubjectRow({
+class _SelectionDetailPill extends StatelessWidget {
+  const _SelectionDetailPill({
     required this.marks,
     required this.blurred,
-    required this.isHighlighted,
-    required this.onTap,
+    required this.onView,
   });
 
   final SubjectMarks marks;
   final bool blurred;
-  final bool isHighlighted;
-  final VoidCallback onTap;
+  final VoidCallback onView;
 
   @override
   Widget build(BuildContext context) {
-    final pct = marks.percentage.clamp(0.0, 100.0);
     final isDark = CuPalette.isDark(context);
-    final barColor = blurred
-        ? CuPalette.secondaryFill(context)
-        : marksScoreColor(context, pct);
-    final labelColor = blurred
+    final pillBg = isDark ? CuPalette.darkSecondaryFill : Colors.white;
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.07);
+    final accent = blurred
         ? CuPalette.secondaryLabel(context)
-        : marksScoreColor(context, pct);
-    final tickColor = isDark
-        ? Colors.white.withValues(alpha: 0.45)
-        : Colors.black.withValues(alpha: 0.28);
+        : marksScoreColor(context, marks.percentage);
+    final examCount = marks.components.length;
 
-    return Material(
-      color: isHighlighted
-          ? barColor.withValues(alpha: isDark ? 0.14 : 0.08)
-          : Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      marks.subjectName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+    return Container(
+      decoration: BoxDecoration(
+        color: pillBg,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: borderColor, width: 0.5),
+        boxShadow: isDark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x14000000),
+                  blurRadius: 12,
+                  offset: Offset(0, 4),
+                ),
+              ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(24),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: onView,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: accent,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: CuPalette.secondaryLabel(context),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                      children: [
+                        TextSpan(
+                          text: marks.subjectName,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: CuPalette.label(context),
+                          ),
+                        ),
+                        TextSpan(
+                          text: blurred
+                              ? ' · ••% · $examCount exam${examCount == 1 ? '' : 's'}'
+                              : ' · ${marks.percentage.toStringAsFixed(1)}% · $examCount exam${examCount == 1 ? '' : 's'}',
+                        ),
+                      ],
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'View',
                       style: TextStyle(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
-                        letterSpacing: -0.15,
-                        color: CuPalette.label(context),
+                        color: CuPalette.blue(context),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    blurred ? '••%' : '${marks.percentage.toStringAsFixed(1)}%',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: labelColor,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 17,
+                      color: CuPalette.blue(context),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              TweenAnimationBuilder<double>(
-                tween: Tween<double>(begin: 0.0, end: blurred ? 0.0 : pct / 100.0),
-                duration: const Duration(milliseconds: 380),
-                curve: Curves.easeOutCubic,
-                builder: (_, animValue, __) => LayoutBuilder(
-                  builder: (_, constraints) {
-                    final maxW = constraints.maxWidth;
-                    final tickLeft = (maxW * 0.80 - 0.6).clamp(0.0, maxW);
-                    return SizedBox(
-                      height: 10,
-                      width: maxW,
-                      child: Stack(
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          Container(
-                            height: 6,
-                            width: maxW,
-                            decoration: BoxDecoration(
-                              color: CuPalette.secondaryFill(context),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                          Container(
-                            height: 6,
-                            width: maxW * animValue.clamp(0.0, 1.0),
-                            decoration: BoxDecoration(
-                              color: barColor,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                          ),
-                          // Subtle vertical 80% benchmark tick
-                          Positioned(
-                            left: tickLeft,
-                            top: 0,
-                            bottom: 0,
-                            child: Container(
-                              width: 1.4,
-                              decoration: BoxDecoration(
-                                color: tickColor,
-                                borderRadius: BorderRadius.circular(1),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                  ],
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
