@@ -98,6 +98,8 @@ class AppPreferences {
     this.use24HourTime = false,
     this.classNotes = const {},
     this.subjectGoals = const {},
+    this.messMaxBrightness = true,
+    this.messPassMode = 'both',
   });
 
   final double targetAttendance;
@@ -115,6 +117,9 @@ class AppPreferences {
   final bool use24HourTime;
   final Map<String, String> classNotes;
   final Map<String, int> subjectGoals;
+  final bool messMaxBrightness;
+  /// Valid values: `'both'`, `'qr'`, `'barcode'`.
+  final String messPassMode;
 
   AppPreferences copyWith({
     double? targetAttendance,
@@ -132,6 +137,8 @@ class AppPreferences {
     bool? use24HourTime,
     Map<String, String>? classNotes,
     Map<String, int>? subjectGoals,
+    bool? messMaxBrightness,
+    String? messPassMode,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -150,7 +157,15 @@ class AppPreferences {
         use24HourTime: use24HourTime ?? this.use24HourTime,
         classNotes: classNotes ?? this.classNotes,
         subjectGoals: subjectGoals ?? this.subjectGoals,
+        messMaxBrightness: messMaxBrightness ?? this.messMaxBrightness,
+        messPassMode: _normalizeMessPassMode(messPassMode ?? this.messPassMode),
       );
+
+  static String _normalizeMessPassMode(String raw) => switch (raw.trim().toLowerCase()) {
+        'qr' => 'qr',
+        'barcode' => 'barcode',
+        _ => 'both',
+      };
 
   Map<String, dynamic> toJson() => {
         'targetAttendance': targetAttendance,
@@ -168,6 +183,8 @@ class AppPreferences {
         'use24HourTime': use24HourTime,
         'classNotes': classNotes,
         'subjectGoals': subjectGoals,
+        'messMaxBrightness': messMaxBrightness,
+        'messPassMode': _normalizeMessPassMode(messPassMode),
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -198,6 +215,10 @@ class AppPreferences {
             k.toString().trim().toUpperCase(),
             (v as num).round().clamp(60, 95),
           ),
+        ),
+        messMaxBrightness: j['messMaxBrightness'] as bool? ?? true,
+        messPassMode: _normalizeMessPassMode(
+          j['messPassMode'] as String? ?? 'both',
         ),
       );
 }

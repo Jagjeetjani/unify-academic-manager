@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:local_auth/local_auth.dart';
@@ -101,20 +102,27 @@ class SettingsPage extends ConsumerWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not restore backup. Check passphrase or file content.'),
+            content: Text(
+              'Could not restore backup. Check passphrase or file content.',
+            ),
           ),
         );
       }
     }
   }
 
-  Future<void> _editBundle(BuildContext context, WidgetRef ref, String current) async {
+  Future<void> _editBundle(
+    BuildContext context,
+    WidgetRef ref,
+    String current,
+  ) async {
     final url = await showDialog<String>(
       context: context,
       builder: (_) => _BundleUrlDialog(initialUrl: current),
     );
     if (url == null) return;
-    final res = await ref.read(appControllerProvider.notifier).refreshRemoteBundle(url);
+    final res =
+        await ref.read(appControllerProvider.notifier).refreshRemoteBundle(url);
     if (!context.mounted) return;
     if (res.usedFallback) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -122,9 +130,299 @@ class SettingsPage extends ConsumerWidget {
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Updated to bundle v${res.bundle.bundleVersion}.')),
+        SnackBar(
+          content: Text('Updated to bundle v${res.bundle.bundleVersion}.'),
+        ),
       );
     }
+  }
+
+  Future<void> _showGlobalGoalSheet(
+    BuildContext context,
+    AppPreferences prefs,
+    AppController ctrl,
+  ) {
+    HapticFeedback.selectionClick();
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _GlobalGoalSheet(
+        initialGoal: prefs.targetAttendance.round().clamp(60, 95),
+        onChanged: (g) =>
+            ctrl.updatePreferences(prefs.copyWith(targetAttendance: g.toDouble())),
+      ),
+    );
+  }
+
+  Future<void> _showBackupSheet(BuildContext context, WidgetRef ref) {
+    HapticFeedback.selectionClick();
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: CuPalette.cardBg(ctx),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: CuPalette.cardBorder(ctx),
+            width: 0.6,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(ctx),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            Text(
+              'Encrypted Backup (.cuabak)',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: CuPalette.label(ctx),
+              ),
+            ),
+            const SizedBox(height: 10),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: CuAppIconBadge(
+                icon: Icons.upload_rounded,
+                color: CuPalette.blue(ctx),
+                size: 28,
+                iconSize: 16,
+              ),
+              title: const Text('Export Backup (.cuabak)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _exportBackup(context, ref);
+              },
+            ),
+            Divider(height: 0.6, color: CuPalette.separator(ctx)),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: CuAppIconBadge(
+                icon: Icons.restore_rounded,
+                color: CuPalette.green(ctx),
+                size: 28,
+                iconSize: 16,
+              ),
+              title: const Text('Restore Backup'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _restoreBackup(context, ref);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showDiagnosticsSheet(
+    BuildContext context,
+    WidgetRef ref,
+    AppState state,
+    AppController ctrl,
+  ) {
+    HapticFeedback.selectionClick();
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+        decoration: BoxDecoration(
+          color: CuPalette.cardBg(ctx),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: CuPalette.cardBorder(ctx),
+            width: 0.6,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(ctx),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            Text(
+              'Sync Diagnostics & Rate Guard',
+              style: TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w700,
+                color: CuPalette.label(ctx),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Sliding-window guard keeps page requests safely spaced (min 4.2s gap · max 2 pages / 9.5s) to prevent CUIMS session throttling.',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: CuPalette.secondaryLabel(ctx),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: CuAppIconBadge(
+                icon: Icons.cloud_download_outlined,
+                color: CuPalette.indigoColor(ctx),
+                size: 28,
+                iconSize: 16,
+              ),
+              title: Text('Bundle v${state.bundle?.bundleVersion ?? 1}'),
+              subtitle: const Text('Tap to update remote bundle URL'),
+              trailing: Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: CuPalette.tertiaryLabel(ctx),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                _editBundle(context, ref, state.preferences.remoteBundleUrl);
+              },
+            ),
+            if (state.syncWarnings.isNotEmpty) ...[
+              Divider(height: 0.6, color: CuPalette.separator(ctx)),
+              const SizedBox(height: 8),
+              Text(
+                'Recent warnings: ${state.syncWarnings.join(' · ')}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: CuPalette.orange(ctx),
+                ),
+              ),
+            ],
+            if (kDebugMode) ...[
+              Divider(height: 0.6, color: CuPalette.separator(ctx)),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                secondary: CuAppIconBadge(
+                  icon: Icons.bug_report_outlined,
+                  color: CuPalette.purple(ctx),
+                  size: 28,
+                  iconSize: 16,
+                ),
+                title: const Text('Capture Debug Diagnostics'),
+                subtitle: const Text('DEBUG ONLY · no passwords stored'),
+                value: state.debugCaptureEnabled,
+                onChanged: (v) {
+                  ctrl.setDebugCaptureEnabled(v);
+                  Navigator.pop(ctx);
+                },
+              ),
+              Divider(height: 0.6, color: CuPalette.separator(ctx)),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CuAppIconBadge(
+                  icon: Icons.troubleshoot_outlined,
+                  color: CuPalette.teal(ctx),
+                  size: 28,
+                  iconSize: 16,
+                ),
+                title: const Text('Run All-Tabs Verification Probe'),
+                subtitle: Text(
+                  state.isProbeRunning
+                      ? (state.syncStage.isNotEmpty
+                          ? state.syncStage
+                          : 'Running verification probe...')
+                      : 'DEBUG ONLY · 12-tab sliding-window capture',
+                ),
+                trailing: state.isProbeRunning
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      )
+                    : const Icon(Icons.play_arrow_rounded),
+                onTap: state.isProbeRunning
+                    ? null
+                    : () async {
+                        Navigator.pop(ctx);
+                        final messenger = ScaffoldMessenger.of(context);
+                        if (state.isDemoMode || !state.hasSession) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Sign in to CUIMS first to run the All-Tabs Verification Probe.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        if (state.isSyncing) {
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Another sync is active — wait a moment and tap again.',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('Starting All-Tabs Verification Probe...'),
+                          ),
+                        );
+                        final res = await ctrl.runAllTabsProbe();
+                        if (!context.mounted) return;
+                        messenger.hideCurrentSnackBar();
+                        if (res.isOk) {
+                          final data = res.dataOrNull!;
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Probe finished: ${data.capturedCount}/${data.totalCount} sections captured — ready to pull',
+                              ),
+                            ),
+                          );
+                        } else {
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                res.failureOrNull?.message ?? 'Probe failed.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  static String _relativeSyncTime(DateTime? dt) {
+    if (dt == null) return 'Not synced';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inSeconds < 60) return 'just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    return '${diff.inDays}d ago';
   }
 
   @override
@@ -133,86 +431,315 @@ class SettingsPage extends ConsumerWidget {
     final prefs = state.preferences;
     final ctrl = ref.read(appControllerProvider.notifier);
 
+    final effectiveTheme = prefs.themeChoice == AppThemeChoice.system
+        ? (CuPalette.isDark(context) ? AppThemeChoice.dark : AppThemeChoice.light)
+        : prefs.themeChoice;
+
+    final snap = state.snapshot;
+    final syncSectionsOk = snap == null
+        ? 0
+        : [
+            snap.attendance.isNotEmpty,
+            snap.timetable.isNotEmpty,
+            snap.marks.isNotEmpty,
+            snap.results.isNotEmpty,
+            snap.courses.isNotEmpty,
+            snap.dateSheet.isNotEmpty,
+            snap.feeSummary != null,
+            snap.hostel != null,
+            snap.notices.isNotEmpty,
+            snap.profile.uid.isNotEmpty,
+            snap.leaves.isNotEmpty,
+            snap.moocCoordinators.isNotEmpty,
+          ].where((ok) => ok).length;
+
+    final syncSummary = state.isSyncing
+        ? 'Syncing...'
+        : (state.isDemoMode
+            ? 'Demo'
+            : '$syncSectionsOk/12 OK · ${_relativeSyncTime(snap?.fetchedAt)}');
+
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          6,
+          16,
+          28 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
-          SurfaceCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-            child: Column(
-              children: [
-                ListTile(
+          // APPEARANCE
+          const CuSectionHeader(
+            title: 'Appearance',
+            padding: EdgeInsets.fromLTRB(4, 10, 4, 8),
+          ),
+          CuInsetGroupedList(
+            dividerIndent: 52,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        CuAppIconBadge(
+                          icon: Icons.palette_rounded,
+                          color: CuPalette.indigoColor(context),
+                          size: 28,
+                          iconSize: 16,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            'Theme',
+                            style: CuType.rowTitle.copyWith(
+                              fontSize: 15,
+                              color: CuPalette.label(context),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    CuSegmentedControl<AppThemeChoice>(
+                      segments: const [
+                        (AppThemeChoice.light, 'Light'),
+                        (AppThemeChoice.dark, 'Dark'),
+                        (AppThemeChoice.amoled, 'AMOLED'),
+                      ],
+                      selected: effectiveTheme,
+                      onChanged: (v) {
+                        HapticFeedback.selectionClick();
+                        ctrl.updatePreferences(prefs.copyWith(themeChoice: v));
+                      },
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.palette_outlined),
-                  title: const Text('Theme'),
-                  trailing: DropdownButton<AppThemeChoice>(
-                    value: prefs.themeChoice,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: AppThemeChoice.system, child: Text('System')),
-                      DropdownMenuItem(value: AppThemeChoice.light, child: Text('Light')),
-                      DropdownMenuItem(value: AppThemeChoice.dark, child: Text('Dark')),
-                      DropdownMenuItem(value: AppThemeChoice.amoled, child: Text('AMOLED')),
+                  secondary: CuAppIconBadge(
+                    icon: Icons.schedule_rounded,
+                    color: CuPalette.blue(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    '24-Hour Time',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Use 13:40 instead of 1:40 PM',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                  value: prefs.use24HourTime,
+                  onChanged: (v) =>
+                      ctrl.updatePreferences(prefs.copyWith(use24HourTime: v)),
+                ),
+              ),
+            ],
+          ),
+
+          // ACADEMICS & PRIVACY
+          const CuSectionHeader(
+            title: 'Academics & Privacy',
+            padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+          ),
+          CuInsetGroupedList(
+            dividerIndent: 52,
+            children: [
+              InkWell(
+                onTap: () => _showGlobalGoalSheet(context, prefs, ctrl),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      CuAppIconBadge(
+                        icon: Icons.flag_rounded,
+                        color: CuPalette.green(context),
+                        size: 28,
+                        iconSize: 16,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Global Attendance Goal',
+                          style: CuType.rowTitle.copyWith(
+                            fontSize: 15,
+                            color: CuPalette.label(context),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${prefs.targetAttendance.round()}%',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: CuPalette.secondaryLabel(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: CuPalette.tertiaryLabel(context),
+                      ),
                     ],
-                    onChanged: (v) {
-                      if (v != null) ctrl.updatePreferences(prefs.copyWith(themeChoice: v));
-                    },
                   ),
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.fingerprint_rounded),
-                  title: const Text('App Lock'),
+                  secondary: CuAppIconBadge(
+                    icon: Icons.visibility_off_rounded,
+                    color: CuPalette.purple(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Privacy Masking',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Blur % and GPA across app',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                  value: prefs.hideCgpa,
+                  onChanged: (v) =>
+                      ctrl.updatePreferences(prefs.copyWith(hideCgpa: v)),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: CuAppIconBadge(
+                    icon: Icons.wb_sunny_rounded,
+                    color: CuPalette.orange(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Mess QR Max Brightness',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  value: prefs.messMaxBrightness,
+                  onChanged: (v) => ctrl.updatePreferences(
+                    prefs.copyWith(messMaxBrightness: v),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: CuAppIconBadge(
+                    icon: Icons.fingerprint_rounded,
+                    color: CuPalette.teal(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'App Lock',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
                   value: prefs.biometricLockEnabled,
                   onChanged: (v) async {
                     if (v) {
-                      final supported = await LocalAuthentication().isDeviceSupported();
+                      final supported =
+                          await LocalAuthentication().isDeviceSupported();
                       if (!supported && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Set up a phone PIN or biometric lock in device settings first.'),
+                            content: Text(
+                              'Set up a phone PIN or biometric lock in device settings first.',
+                            ),
                           ),
                         );
                         return;
                       }
                     }
-                    await ctrl.updatePreferences(prefs.copyWith(biometricLockEnabled: v));
+                    await ctrl.updatePreferences(
+                      prefs.copyWith(biometricLockEnabled: v),
+                    );
                   },
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.auto_fix_high_outlined),
-                  title: const Text('Auto-solve CAPTCHA (Offline OCR)'),
+                  secondary: CuAppIconBadge(
+                    icon: Icons.auto_fix_high_rounded,
+                    color: CuPalette.indigoColor(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Auto-solve CAPTCHA',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Offline OCR during login',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
                   value: prefs.autoSolveCaptcha,
-                  onChanged: (v) =>
-                      ctrl.updatePreferences(prefs.copyWith(autoSolveCaptcha: v)),
+                  onChanged: (v) => ctrl.updatePreferences(
+                    prefs.copyWith(autoSolveCaptcha: v),
+                  ),
                 ),
-                const Divider(height: 1),
-                SwitchListTile(
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.schedule_rounded),
-                  title: const Text('24-Hour Time'),
-                  subtitle: const Text('Use 13:40 instead of 1:40 PM'),
-                  value: prefs.use24HourTime,
-                  onChanged: (v) =>
-                      ctrl.updatePreferences(prefs.copyWith(use24HourTime: v)),
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.visibility_off_outlined),
-                  title: const Text('Hide CGPA'),
-                  value: prefs.hideCgpa,
-                  onChanged: (v) => ctrl.updatePreferences(prefs.copyWith(hideCgpa: v)),
-                ),
-                const Divider(height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.alarm_outlined),
-                  title: const Text('Class Reminders'),
+                  secondary: CuAppIconBadge(
+                    icon: Icons.notifications_active_rounded,
+                    color: CuPalette.red(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Class Reminders',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
                   value: prefs.classRemindersEnabled,
                   onChanged: (v) async {
                     if (v) {
@@ -221,7 +748,9 @@ class SettingsPage extends ConsumerWidget {
                       if (!granted && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Enable notifications in Android Settings to receive class reminders.'),
+                            content: Text(
+                              'Enable notifications in Android Settings to receive class reminders.',
+                            ),
                           ),
                         );
                       }
@@ -231,235 +760,402 @@ class SettingsPage extends ConsumerWidget {
                     );
                   },
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.flag_outlined),
-                  title: Text('Target ${prefs.targetAttendance.toInt()}%'),
-                  subtitle: Slider(
-                    value: prefs.targetAttendance.clamp(60, 95),
-                    min: 60,
-                    max: 95,
-                    divisions: 7,
-                    onChanged: (v) => ctrl.updatePreferences(prefs.copyWith(targetAttendance: v)),
-                  ),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.sync_rounded),
-                  title: const Text('Auto-sync'),
-                  trailing: DropdownButton<int>(
-                    value: prefs.backgroundSyncHours,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: 0, child: Text('Off')),
-                      DropdownMenuItem(value: 3, child: Text('3h')),
-                      DropdownMenuItem(value: 6, child: Text('6h')),
-                      DropdownMenuItem(value: 12, child: Text('12h')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) ctrl.updatePreferences(prefs.copyWith(backgroundSyncHours: v));
-                    },
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(height: 12),
-          SurfaceCard(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-            child: Column(
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.sync_lock_outlined),
-                  title: const Text('Sync All Tabs'),
-                  subtitle: const Text('Gentle 4.2s page pacing for full offline cache'),
-                  onTap: state.isSyncing
-                      ? null
-                      : () async {
-                          final res = await ctrl.refreshFullAllTabs(bypassCooldown: true);
-                          if (!context.mounted) return;
-                          final warns = res.dataOrNull?.syncWarnings.length ?? 0;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                res.isOk
-                                    ? 'All tabs synced${warns > 0 ? " ($warns warning(s))" : ""}.'
-                                    : (res.failureOrNull?.message ?? 'Sync failed.'),
-                              ),
+
+          // SYNC & DIAGNOSTICS
+          const CuSectionHeader(
+            title: 'Sync & Diagnostics',
+            padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+          ),
+          CuInsetGroupedList(
+            dividerIndent: 52,
+            children: [
+              InkWell(
+                onTap: state.isSyncing
+                    ? null
+                    : () async {
+                        final res = await ctrl.refreshFullAllTabs(
+                          bypassCooldown: true,
+                        );
+                        if (!context.mounted) return;
+                        final warns = res.dataOrNull?.syncWarnings.length ?? 0;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              res.isOk
+                                  ? 'All tabs synced${warns > 0 ? " ($warns warning(s))" : ""}.'
+                                  : (res.failureOrNull?.message ??
+                                      'Sync failed.'),
                             ),
-                          );
-                        },
-                ),
-                if (kDebugMode) ...[
-                  const Divider(height: 1),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    secondary: const Icon(Icons.bug_report_outlined),
-                    title: const Text('Capture Debug Diagnostics'),
-                    subtitle: const Text('DEBUG ONLY • no passwords stored'),
-                    value: state.debugCaptureEnabled,
-                    onChanged: ctrl.setDebugCaptureEnabled,
+                          ),
+                        );
+                      },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
                   ),
-                  const Divider(height: 1),
-                  Column(
+                  child: Row(
                     children: [
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.troubleshoot_outlined),
-                        title: const Text('Run All-Tabs Verification Probe'),
-                        subtitle: Text(
-                          state.isProbeRunning
-                              ? (state.syncStage.isNotEmpty
-                                  ? state.syncStage
-                                  : 'Running verification probe...')
-                              : 'DEBUG ONLY • 12-tab sliding-window capture',
-                        ),
-                        trailing: state.isProbeRunning
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2.2),
-                              )
-                            : const Icon(Icons.play_arrow_rounded),
-                        onTap: state.isProbeRunning
-                            ? null
-                            : () async {
-                                final messenger = ScaffoldMessenger.of(context);
-                                if (state.isDemoMode || !state.hasSession) {
-                                  messenger.showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Sign in to CUIMS first to run the All-Tabs Verification Probe.',
-                                      ),
-                                    ),
-                                  );
-                                  return;
-                                }
-                                if (state.isSyncing) {
-                                  messenger.showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                        'Another sync is active — wait a moment and tap again.',
-                                      ),
-                                    ),
-                                  );
-                                  return;
-                                }
-                                messenger.showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Starting All-Tabs Verification Probe...'),
-                                  ),
-                                );
-                                final res = await ctrl.runAllTabsProbe();
-                                if (!context.mounted) return;
-                                messenger.hideCurrentSnackBar();
-                                if (res.isOk) {
-                                  final data = res.dataOrNull!;
-                                  messenger.showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'Probe finished: ${data.capturedCount}/${data.totalCount} sections captured — ready to pull',
-                                      ),
-                                    ),
-                                  );
-                                } else {
-                                  messenger.showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        res.failureOrNull?.message ?? 'Probe failed.',
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
+                      CuAppIconBadge(
+                        icon: Icons.sync_rounded,
+                        color: CuPalette.green(context),
+                        size: 28,
+                        iconSize: 16,
                       ),
-                      if (state.isProbeRunning)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: LinearProgressIndicator(
-                            minHeight: 3,
-                            value: state.syncProgress > 0 && state.syncProgress < 1
-                                ? state.syncProgress
-                                : null,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'CUIMS Sync Status',
+                          style: CuType.rowTitle.copyWith(
+                            fontSize: 15,
+                            color: CuPalette.label(context),
                           ),
                         ),
+                      ),
+                      if (state.syncWarnings.isEmpty && !state.isSyncing)
+                        Container(
+                          width: 7,
+                          height: 7,
+                          margin: const EdgeInsets.only(right: 5),
+                          decoration: BoxDecoration(
+                            color: CuPalette.green(context),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      Flexible(
+                        child: Text(
+                          syncSummary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: CuPalette.secondaryLabel(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: CuPalette.tertiaryLabel(context),
+                      ),
                     ],
                   ),
-                ],
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.enhanced_encryption_outlined),
-                  title: const Text('Export Backup (.cuabak)'),
-                  onTap: () => _exportBackup(context, ref),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.restore_rounded),
-                  title: const Text('Restore Backup'),
-                  onTap: () => _restoreBackup(context, ref),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 4,
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.cloud_download_outlined),
-                  title: Text('Bundle v${state.bundle?.bundleVersion ?? 1}'),
-                  onTap: () => _editBundle(context, ref, prefs.remoteBundleUrl),
+                child: Row(
+                  children: [
+                    CuAppIconBadge(
+                      icon: Icons.schedule_send_rounded,
+                      color: CuPalette.blue(context),
+                      size: 28,
+                      iconSize: 16,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Auto-sync',
+                        style: CuType.rowTitle.copyWith(
+                          fontSize: 15,
+                          color: CuPalette.label(context),
+                        ),
+                      ),
+                    ),
+                    DropdownButton<int>(
+                      value: prefs.backgroundSyncHours,
+                      underline: const SizedBox(),
+                      items: const [
+                        DropdownMenuItem(value: 0, child: Text('Off')),
+                        DropdownMenuItem(value: 3, child: Text('3h')),
+                        DropdownMenuItem(value: 6, child: Text('6h')),
+                        DropdownMenuItem(value: 12, child: Text('12h')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          ctrl.updatePreferences(
+                            prefs.copyWith(backgroundSyncHours: v),
+                          );
+                        }
+                      },
+                    ),
+                  ],
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.logout_rounded, color: CuPalette.danger),
-                  title: const Text('Sign out', style: TextStyle(color: CuPalette.danger)),
-                  onTap: () async {
-                    final ok = await _confirmAction(
-                      context,
-                      title: 'Sign out?',
-                      body: 'Clears cached academic snapshots and alerts from this device.',
-                      confirmLabel: 'Sign out',
-                    );
-                    if (!ok) return;
-                    await ctrl.signOut(wipeLocalData: false);
-                    if (context.mounted) context.go('/onboarding');
-                  },
+              ),
+              InkWell(
+                onTap: () => _showDiagnosticsSheet(context, ref, state, ctrl),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      CuAppIconBadge(
+                        icon: Icons.speed_rounded,
+                        color: CuPalette.teal(context),
+                        size: 28,
+                        iconSize: 16,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Sync Diagnostics & Rate Guard',
+                          style: CuType.rowTitle.copyWith(
+                            fontSize: 15,
+                            color: CuPalette.label(context),
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: CuPalette.tertiaryLabel(context),
+                      ),
+                    ],
+                  ),
                 ),
-                const Divider(height: 1),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.delete_forever_outlined, color: CuPalette.danger),
-                  title: const Text('Reset Data', style: TextStyle(color: CuPalette.danger)),
-                  onTap: () async {
-                    final ok = await _confirmAction(
-                      context,
-                      title: 'Reset all data?',
-                      body: 'Deletes all cached snapshots, alerts, tasks, and settings.',
-                      confirmLabel: 'Reset',
-                    );
-                    if (!ok) return;
-                    await ctrl.signOut(wipeLocalData: true);
-                    if (context.mounted) context.go('/onboarding');
-                  },
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
+
+          // BACKUP & DATA
+          const CuSectionHeader(
+            title: 'Backup & Data',
+            padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+          ),
+          CuInsetGroupedList(
+            dividerIndent: 52,
+            children: [
+              InkWell(
+                onTap: () => _showBackupSheet(context, ref),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      CuAppIconBadge(
+                        icon: Icons.enhanced_encryption_rounded,
+                        color: CuPalette.blue(context),
+                        size: 28,
+                        iconSize: 16,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Encrypted Backup (.cuabak)',
+                              style: CuType.rowTitle.copyWith(
+                                fontSize: 15,
+                                color: CuPalette.label(context),
+                              ),
+                            ),
+                            Text(
+                              'Export or restore local data',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: CuPalette.secondaryLabel(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: CuPalette.tertiaryLabel(context),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: () async {
+                  final ok = await _confirmAction(
+                    context,
+                    title: 'Sign out?',
+                    body:
+                        'Clears cached academic snapshots and alerts from this device.',
+                    confirmLabel: 'Sign out',
+                  );
+                  if (!ok) return;
+                  await ctrl.signOut(wipeLocalData: false);
+                  if (context.mounted) context.go('/onboarding');
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      CuAppIconBadge(
+                        icon: Icons.logout_rounded,
+                        color: CuPalette.orange(context),
+                        size: 28,
+                        iconSize: 16,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Sign out',
+                          style: CuType.rowTitle.copyWith(
+                            fontSize: 15,
+                            color: CuPalette.label(context),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: () async {
+                  final ok = await _confirmAction(
+                    context,
+                    title: 'Reset all data?',
+                    body:
+                        'Deletes all cached snapshots, alerts, tasks, and settings.',
+                    confirmLabel: 'Reset',
+                  );
+                  if (!ok) return;
+                  await ctrl.signOut(wipeLocalData: true);
+                  if (context.mounted) context.go('/onboarding');
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      CuAppIconBadge(
+                        icon: Icons.delete_forever_rounded,
+                        color: CuPalette.red(context),
+                        size: 28,
+                        iconSize: 16,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Reset Local Data',
+                          style: CuType.rowTitle.copyWith(
+                            fontSize: 15,
+                            color: CuPalette.red(context),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 18),
           Text(
-            'Independent student-built tool. Not affiliated with Chandigarh University.',
+            'CU Pulse · Independent student-built tool.\nNot affiliated with Chandigarh University.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 11.5,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              height: 1.4,
+              color: CuPalette.secondaryLabel(context),
             ),
           ),
         ],
       ),
     );
   }
+}
+
+class _GlobalGoalSheet extends StatefulWidget {
+  const _GlobalGoalSheet({
+    required this.initialGoal,
+    required this.onChanged,
+  });
+
+  final int initialGoal;
+  final ValueChanged<int> onChanged;
+
+  @override
+  State<_GlobalGoalSheet> createState() => _GlobalGoalSheetState();
+}
+
+class _GlobalGoalSheetState extends State<_GlobalGoalSheet> {
+  late double _value = widget.initialGoal.toDouble();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
+        decoration: BoxDecoration(
+          color: CuPalette.cardBg(context),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: CuPalette.cardBorder(context), width: 0.6),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(context),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            Row(
+              children: [
+                Text(
+                  'Global Attendance Goal',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: CuPalette.label(context),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '${_value.round()}%',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: CuPalette.blue(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Slider(
+              value: _value,
+              min: 60,
+              max: 95,
+              divisions: 7,
+              onChanged: (v) {
+                setState(() => _value = v);
+                widget.onChanged(v.round());
+              },
+            ),
+          ],
+        ),
+      );
 }
 
 class _PassphraseDialog extends StatefulWidget {

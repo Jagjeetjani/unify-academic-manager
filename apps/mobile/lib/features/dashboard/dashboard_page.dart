@@ -1,6 +1,5 @@
-import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -9,6 +8,8 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../shell/main_shell.dart';
+import '../timetable/class_detail_sheet.dart';
+import '../timetable/timetable_helpers.dart';
 
 class DashboardPage extends ConsumerWidget {
   const DashboardPage({super.key});
@@ -27,48 +28,71 @@ class DashboardPage extends ConsumerWidget {
       );
     }
 
+    final ctrl = ref.read(appControllerProvider.notifier);
+    final prefs = state.preferences;
     final isDark = CuPalette.isDark(context);
-    final target = state.preferences.targetAttendance;
+    final target = prefs.targetAttendance;
+    final hideValues = prefs.hideCgpa;
+    final use24Hour = prefs.use24HourTime;
+
     final now = DateTime.now();
     final dateKicker = DateFormat('EEEE, MMM d').format(now).toUpperCase();
     final todayKey = _dayShort[now.weekday - 1];
-    final todaySlots = snap.timetable
+    final todayRaw = snap.timetable
         .where((s) => s.dayOfWeek == todayKey)
         .toList()
       ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+    final todayMerged = mergeConsecutiveSlots(todayRaw);
     final nowMins = now.hour * 60 + now.minute;
-    final nextSlot = todaySlots.where((s) => s.endMinutes > nowMins).firstOrNull;
-    final isLive = nextSlot != null && nextSlot.startMinutes <= nowMins;
+    final activeSlot = todayMerged.where((s) => s.endMinutes > nowMins).firstOrNull;
+    final isLive = activeSlot != null && activeSlot.startMinutes <= nowMins;
+
+    final nextDayPreview = activeSlot == null
+        ? _findNextScheduledSlot(snap.timetable, now)
+        : null;
 
     final stats = computeOverallAttendance(
       subjects: snap.attendance,
-      hiddenCodes: state.preferences.hiddenSubjectCodes,
+      hiddenCodes: prefs.hiddenSubjectCodes,
       targetPercent: target,
-      subjectGoals: state.preferences.subjectGoals,
+      subjectGoals: prefs.subjectGoals,
     );
+    final shortSorted = [...stats.shortSubjects]
+      ..sort((a, b) => a.percentage.compareTo(b.percentage));
+
     final overallColor = stats.overallPercentage == null
         ? CuPalette.secondaryLabel(context)
-        : CuPalette.attendanceColor(stats.overallPercentage!, target, dark: isDark);
-    final unread = state.unreadAlertsCount + state.unreadNoticesCount;
-    final nextMeal = _nextMeal(state.bundle?.messMenu ?? const [], now);
+        : CuPalette.attendanceColor(
+            stats.overallPercentage!,
+            target,
+            dark: isDark,
+          );
+    final recentNotices = snap.notices.take(3).toList();
     final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
 
-    // CGPA delta trend (latest - previous semester CGPA)
-    final results = snap.results;
-    final cgpaDelta = results.length >= 2
-        ? results.last.cgpa - results[results.length - 2].cgpa
+    final heroAtt = activeSlot != null
+        ? matchAttendanceForSlot(activeSlot.primary, snap.attendance)
         : null;
+    final heroGoal = heroAtt != null
+        ? effectiveGoalPercentForSubject(prefs, heroAtt.subjectCode)
+        : target;
+    final heroRailColor = activeSlot == null
+        ? CuPalette.green(context)
+        : (isLive ? CuPalette.red(context) : CuPalette.blue(context));
+
+    final isSyncedOk = !state.isSyncing &&
+        state.errorMessage == null &&
+        state.syncWarnings.isEmpty;
 
     return Scaffold(
       body: SafeArea(
         bottom: false,
         child: RefreshIndicator(
-          onRefresh: () =>
-              ref.read(appControllerProvider.notifier).refreshSnapshot(),
+          onRefresh: ctrl.refreshSnapshot,
           child: ListView(
             padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
             children: [
-              // Apple Health-style header
+              // Apple Health-style header: date kicker + Summary + 3 System Blue icons
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -94,43 +118,68 @@ class DashboardPage extends ConsumerWidget {
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    tooltip: 'Refresh',
-                    onPressed: state.isSyncing
-                        ? null
-                        : () => ref
-                            .read(appControllerProvider.notifier)
-                            .refreshSnapshot(),
+                    tooltip: 'Sync',
+                    onPressed: state.isSyncing ? null : ctrl.refreshSnapshot,
                     icon: state.isSyncing
                         ? const SizedBox(
                             width: 18,
                             height: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : Icon(
-                            Icons.refresh_rounded,
-                            color: CuPalette.blue(context),
+                        : Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                Icons.refresh_rounded,
+                                color: CuPalette.blue(context),
+                              ),
+                              if (isSyncedOk)
+                                Positioned(
+                                  right: -1,
+                                  top: -1,
+                                  child: Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: CuPalette.green(context),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Theme.of(context)
+                                            .scaffoldBackgroundColor,
+                                        width: 1.2,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    tooltip: 'Notices',
-                    onPressed: () => context.push('/notices'),
-                    icon: Badge(
-                      isLabelVisible: unread > 0,
-                      backgroundColor: CuPalette.red(context),
-                      label: Text('$unread'),
-                      child: Icon(
-                        Icons.notifications_none_rounded,
-                        color: CuPalette.blue(context),
-                      ),
+                    tooltip: hideValues ? 'Show values' : 'Hide values',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      ctrl.updatePreferences(
+                        prefs.copyWith(hideCgpa: !hideValues),
+                      );
+                    },
+                    icon: Icon(
+                      hideValues
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      color: CuPalette.blue(context),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  GestureDetector(
-                    onTap: () => context.push('/profile'),
-                    child: _HeaderAvatar(
-                      name: snap.profile.name,
-                      photoBase64: snap.profile.photoBase64,
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Digital ID',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      context.push('/profile');
+                    },
+                    icon: Icon(
+                      Icons.badge_outlined,
+                      color: CuPalette.blue(context),
                     ),
                   ),
                 ],
@@ -139,8 +188,12 @@ class DashboardPage extends ConsumerWidget {
 
               if (state.isDemoMode) ...[
                 CuGroupedCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-                  color: CuPalette.blue(context).withValues(alpha: isDark ? 0.18 : 0.10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 9,
+                  ),
+                  color: CuPalette.blue(context)
+                      .withValues(alpha: isDark ? 0.18 : 0.10),
                   borderColor: Colors.transparent,
                   radius: 12,
                   onTap: () => context.push('/login'),
@@ -173,268 +226,363 @@ class DashboardPage extends ConsumerWidget {
                 const SizedBox(height: 12),
               ],
 
-              // Up Next / Live Now card
+              // UP NEXT / LIVE NOW Hero Card with 3dp left accent rail
               CuGroupedCard(
-                padding: const EdgeInsets.all(15),
-                onTap: () => context.go('/timetable'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        if (isLive) ...[
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: CuPalette.red(context),
-                              shape: BoxShape.circle,
-                            ),
+                padding: EdgeInsets.zero,
+                onTap: () {
+                  if (activeSlot == null) {
+                    context.go('/timetable');
+                    return;
+                  }
+                  showClassDetailSheet(
+                    context,
+                    slot: activeSlot,
+                    attendance: heroAtt,
+                    targetPercent: heroGoal,
+                    use24Hour: use24Hour,
+                    initialNote: prefs.classNotes[activeSlot.noteKey] ?? '',
+                    onSaveNote: (text) {
+                      final nextNotes = Map<String, String>.from(prefs.classNotes);
+                      if (text.isEmpty) {
+                        nextNotes.remove(activeSlot.noteKey);
+                      } else {
+                        nextNotes[activeSlot.noteKey] = text;
+                      }
+                      ctrl.updatePreferences(
+                        prefs.copyWith(classNotes: nextNotes),
+                      );
+                    },
+                  );
+                },
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(width: 3.0, color: heroRailColor),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: double.infinity,
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  alignment: WrapAlignment.spaceBetween,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          activeSlot == null
+                                              ? 'TODAY'
+                                              : (isLive ? 'LIVE NOW' : 'UP NEXT'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: CuType.kicker.copyWith(
+                                            color: activeSlot == null
+                                                ? CuPalette.secondaryLabel(context)
+                                                : heroRailColor,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        StatusPill(
+                                          label: activeSlot == null
+                                              ? (todayRaw.isEmpty ? 'FREE' : 'DONE')
+                                              : (isLive
+                                                  ? '${_fmtDiff(activeSlot.endMinutes - nowMins)} left'
+                                                  : 'IN ${_fmtDiffUpper(activeSlot.startMinutes - nowMins)}'),
+                                          color: heroRailColor,
+                                        ),
+                                      ],
+                                    ),
+                                    if (heroAtt != null && heroAtt.delivered > 0)
+                                      StatusPill(
+                                        label: hideValues
+                                            ? '••%'
+                                            : '${heroAtt.percentage.round()}%',
+                                        color: hideValues
+                                            ? CuPalette.secondaryLabel(context)
+                                            : CuPalette.attendanceColor(
+                                                heroAtt.percentage,
+                                                heroGoal,
+                                                dark: isDark,
+                                              ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              if (activeSlot == null) ...[
+                                Text(
+                                  todayRaw.isEmpty
+                                      ? 'No classes scheduled today'
+                                      : 'All done for today',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 17.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.3,
+                                    color: CuPalette.label(context),
+                                  ),
+                                ),
+                                if (nextDayPreview != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Next: ${nextDayPreview.dayOfWeek} · ${formatClassTime(nextDayPreview.startTime, use24Hour: use24Hour)} · ${nextDayPreview.subjectName}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: CuPalette.secondaryLabel(context),
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ] else ...[
+                                Text(
+                                  activeSlot.subjectName,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 17.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.3,
+                                    height: 1.2,
+                                    color: CuPalette.label(context),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  [
+                                    formatTimeRange(
+                                      activeSlot.startTime,
+                                      activeSlot.endTime,
+                                      use24Hour: use24Hour,
+                                    ),
+                                    formatRoomLabel(activeSlot.room),
+                                    if (activeSlot.isMerged)
+                                      '${activeSlot.slotCount} slots',
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: CuPalette.secondaryLabel(context),
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                if (isLive) ...[
+                                  const SizedBox(height: 10),
+                                  CuSlimProgressBar(
+                                    progress: ((nowMins - activeSlot.startMinutes) /
+                                            (activeSlot.endMinutes -
+                                                    activeSlot.startMinutes)
+                                                .clamp(1, 300))
+                                        .clamp(0.0, 1.0),
+                                    color: CuPalette.red(context),
+                                    height: 4.5,
+                                  ),
+                                ],
+                              ],
+                              const SizedBox(height: 10),
+                              Divider(
+                                height: 0.6,
+                                thickness: 0.6,
+                                color: CuPalette.separator(context),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                todayRaw.isEmpty
+                                    ? 'Today · 0 classes'
+                                    : 'Today · ${todayRaw.length} class${todayRaw.length == 1 ? '' : 'es'} · Ends ${formatClassTime(todayRaw.last.endTime, use24Hour: use24Hour)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: CuPalette.secondaryLabel(context),
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 6),
-                        ],
-                        Text(
-                          nextSlot == null
-                              ? 'SCHEDULE'
-                              : (isLive
-                                  ? 'LIVE NOW · ${_fmtDiff(nextSlot.endMinutes - nowMins)} left'
-                                  : 'UP NEXT · in ${_fmtDiff(nextSlot.startMinutes - nowMins)}'),
-                          style: CuType.kicker.copyWith(
-                            color: isLive
-                                ? CuPalette.red(context)
-                                : CuPalette.secondaryLabel(context),
-                          ),
-                        ),
-                        const Spacer(),
-                        if (nextSlot != null)
-                          SubjectTypeChip(type: nextSlot.sessionType),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    if (nextSlot == null)
-                      Text(
-                        'All done for today',
-                        style: CuType.rowTitle.copyWith(
-                          fontSize: 17,
-                          color: CuPalette.label(context),
-                        ),
-                      )
-                    else ...[
-                      Text(
-                        nextSlot.subjectName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.3,
-                          color: CuPalette.label(context),
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        [
-                          '${nextSlot.startTime} – ${nextSlot.endTime}',
-                          if (nextSlot.room.isNotEmpty) nextSlot.room,
-                          if (nextSlot.teacherName.isNotEmpty) nextSlot.teacherName,
-                        ].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: CuType.rowSubtitle.copyWith(
-                          color: CuPalette.secondaryLabel(context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      if (isLive) ...[
-                        const SizedBox(height: 11),
-                        CuSlimProgressBar(
-                          progress: ((nowMins - nextSlot.startMinutes) /
-                                  (nextSlot.endMinutes - nextSlot.startMinutes)
-                                      .clamp(1, 300))
-                              .clamp(0.0, 1.0),
-                          color: CuPalette.red(context),
-                          height: 5,
-                        ),
-                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
 
-              // 2-Column Apple Health Metric Grid
-              IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              // Full-Width ATTENDANCE Standing Card (strictly NO CGPA/SGPA on Summary)
+              CuGroupedCard(
+                padding: const EdgeInsets.all(15),
+                onTap: () => context.go('/attendance'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: CuGroupedCard(
-                        padding: const EdgeInsets.all(14),
-                        onTap: () => context.go('/attendance'),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                CuAppIconBadge(
-                                  icon: Icons.fact_check_rounded,
-                                  color: CuPalette.green(context),
-                                  size: 26,
-                                  iconSize: 15,
-                                ),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    'Attendance',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: CuPalette.secondaryLabel(context),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          Text(
+                            'ATTENDANCE',
+                            style: CuType.kicker.copyWith(
+                              color: CuPalette.secondaryLabel(context),
                             ),
-                            const SizedBox(height: 14),
-                            Text(
-                              stats.overallPercentage == null
-                                  ? '—'
-                                  : '${stats.overallPercentage!.toStringAsFixed(1)}%',
-                              style: CuType.metric.copyWith(
-                                color: CuPalette.label(context),
+                          ),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              StatusPill(
+                                label: !stats.hasClasses
+                                    ? 'No classes'
+                                    : (stats.isOnTrack
+                                        ? 'All safe'
+                                        : '${shortSorted.length} short'),
+                                color: !stats.hasClasses
+                                    ? CuPalette.secondaryLabel(context)
+                                    : (stats.isOnTrack
+                                        ? CuPalette.green(context)
+                                        : CuPalette.orange(context)),
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${stats.totalEffectiveAttended} / ${stats.totalDelivered} classes',
-                              style: TextStyle(
-                                fontSize: 12,
+                              StatusPill(
+                                label: 'Goal ${target.round()}%',
                                 color: CuPalette.secondaryLabel(context),
-                                fontFeatures: const [FontFeature.tabularFigures()],
                               ),
-                            ),
-                            const SizedBox(height: 10),
-                            StatusPill(
-                              label: !stats.hasClasses
-                                  ? 'No classes'
-                                  : (stats.isOnTrack
-                                      ? 'On track'
-                                      : '${stats.shortSubjects.length} short'),
-                              color: overallColor,
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: CuGroupedCard(
-                        padding: const EdgeInsets.all(14),
-                        onTap: () => context.go('/academics'),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                CuAppIconBadge(
-                                  icon: Icons.school_rounded,
-                                  color: CuPalette.indigoColor(context),
-                                  size: 26,
-                                  iconSize: 15,
-                                ),
-                                const SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    'CGPA',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: CuPalette.secondaryLabel(context),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              state.preferences.hideCgpa
-                                  ? '•.••'
-                                  : (results.isEmpty
-                                      ? '—'
-                                      : snap.latestCgpa.toStringAsFixed(2)),
-                              style: CuType.metric.copyWith(
-                                color: CuPalette.label(context),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              results.isEmpty
-                                  ? 'No results yet'
-                                  : '${results.length} semester${results.length == 1 ? '' : 's'}',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: CuPalette.secondaryLabel(context),
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            if (!state.preferences.hideCgpa && cgpaDelta != null)
-                              StatusPill(
-                                label:
-                                    '${cgpaDelta >= 0 ? '+' : ''}${cgpaDelta.toStringAsFixed(2)}',
-                                color: cgpaDelta >= 0
-                                    ? CuPalette.green(context)
-                                    : CuPalette.orange(context),
-                              )
-                            else
-                              StatusPill(
-                                label: results.isEmpty
-                                    ? 'Pending'
-                                    : (state.preferences.hideCgpa
-                                        ? 'Hidden'
-                                        : 'SGPA ${results.last.sgpa.toStringAsFixed(2)}'),
-                                color: CuPalette.indigoColor(context),
-                              ),
-                          ],
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.end,
+                      children: [
+                        Text(
+                          hideValues
+                              ? '•••%'
+                              : (stats.overallPercentage == null
+                                  ? '—'
+                                  : '${stats.overallPercentage!.toStringAsFixed(1)}%'),
+                          style: TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.6,
+                            height: 1.05,
+                            color: hideValues
+                                ? CuPalette.secondaryLabel(context)
+                                : CuPalette.label(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: Text(
+                            hideValues
+                                ? 'Hidden'
+                                : '${stats.totalEffectiveAttended} / ${stats.totalDelivered} classes',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: CuPalette.secondaryLabel(context),
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    CuGoalTickProgressBar(
+                      progress: hideValues || stats.overallPercentage == null
+                          ? 0.0
+                          : (stats.overallPercentage! / 100.0).clamp(0.0, 1.0),
+                      goalPercent: target,
+                      color: hideValues
+                          ? CuPalette.secondaryLabel(context)
+                          : overallColor,
+                      height: 6.0,
                     ),
                   ],
                 ),
               ),
 
-              // Today's Schedule (inset grouped with color-coded left accent bar)
-              CuSectionHeader(
-                title: "Today's Schedule",
-                trailing: TextButton(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                  ),
-                  onPressed: () => context.go('/timetable'),
-                  child: const Text('See All', style: TextStyle(fontSize: 13)),
+              // ATTENTION NEEDED Section (omitted cleanly when zero short subjects)
+              if (shortSorted.isNotEmpty) ...[
+                CuSectionHeader(
+                  title: 'Attention Needed',
+                  padding: const EdgeInsets.fromLTRB(4, 18, 4, 6),
+                  trailing: shortSorted.length > 4
+                      ? TextButton(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          onPressed: () => context.go('/attendance'),
+                          child: Text(
+                            'View all ${shortSorted.length}',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        )
+                      : null,
                 ),
-                padding: const EdgeInsets.fromLTRB(4, 18, 4, 6),
-              ),
-              if (todaySlots.isEmpty)
-                CuGroupedCard(
-                  padding: const EdgeInsets.all(15),
-                  child: Text(
-                    'No classes scheduled today.',
-                    style: CuType.rowSubtitle.copyWith(
-                      color: CuPalette.secondaryLabel(context),
-                    ),
-                  ),
-                )
-              else
                 CuInsetGroupedList(
-                  dividerIndent: 26,
+                  dividerIndent: 14,
                   children: [
-                    for (final s in todaySlots)
+                    for (final s in shortSorted.take(4))
+                      _AttentionRow(
+                        subject: s,
+                        goalPercent: effectiveGoalPercentForSubject(
+                          prefs,
+                          s.subjectCode,
+                        ),
+                        hideValues: hideValues,
+                        onTap: () => context.push(
+                          '/attendance/${Uri.encodeComponent(s.subjectCode)}',
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+
+              // RECENT NOTICES Section (when notices exist in local store)
+              if (recentNotices.isNotEmpty) ...[
+                CuSectionHeader(
+                  title: 'Recent Notices',
+                  padding: const EdgeInsets.fromLTRB(4, 18, 4, 6),
+                  trailing: TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                    onPressed: () => context.push('/notices'),
+                    child: const Text('See all', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ),
+                CuInsetGroupedList(
+                  dividerIndent: 14,
+                  children: [
+                    for (final n in recentNotices)
                       InkWell(
-                        onTap: () => context.go('/timetable'),
+                        onTap: () => context.push('/notices'),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -442,77 +590,38 @@ class DashboardPage extends ConsumerWidget {
                           ),
                           child: Row(
                             children: [
-                              Container(
-                                width: 3.5,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  color: CuPalette.sessionTypeColor(
-                                    s.sessionType,
-                                    dark: isDark,
-                                  ),
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              SizedBox(
-                                width: 46,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      s.startTime,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: CuPalette.label(context),
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                    Text(
-                                      s.endTime,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: CuPalette.secondaryLabel(context),
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      s.subjectName,
+                                      n.title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: CuType.rowTitle.copyWith(
-                                        fontSize: 14.5,
+                                        fontSize: 14.2,
                                         color: CuPalette.label(context),
                                       ),
                                     ),
-                                    const SizedBox(height: 1),
+                                    const SizedBox(height: 2),
                                     Text(
                                       [
-                                        if (s.room.isNotEmpty) s.room,
-                                        if (s.teacherName.isNotEmpty) s.teacherName,
+                                        if (n.category.trim().isNotEmpty)
+                                          n.category.trim(),
+                                        if (n.date.trim().isNotEmpty)
+                                          n.date.trim(),
                                       ].join(' · '),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: CuType.rowSubtitle.copyWith(
-                                        fontSize: 12,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
                                         color: CuPalette.secondaryLabel(context),
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
+                              const SizedBox(width: 8),
                               Icon(
                                 Icons.chevron_right_rounded,
                                 size: 18,
@@ -524,63 +633,7 @@ class DashboardPage extends ConsumerWidget {
                       ),
                   ],
                 ),
-
-              // Compact footer card (Next Meal / Unread Notices)
-              const SizedBox(height: 14),
-              CuInsetGroupedList(
-                dividerIndent: 52,
-                children: [
-                  if (nextMeal != null)
-                    ListTile(
-                      dense: true,
-                      onTap: () => context.push('/hostel'),
-                      leading: CuAppIconBadge(
-                        icon: Icons.restaurant_menu_rounded,
-                        color: CuPalette.orange(context),
-                        size: 28,
-                        iconSize: 16,
-                      ),
-                      title: Text(
-                        nextMeal.$1,
-                        style: CuType.rowTitle.copyWith(fontSize: 14.5),
-                      ),
-                      subtitle: Text(
-                        nextMeal.$2,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: CuType.rowSubtitle.copyWith(
-                          fontSize: 12,
-                          color: CuPalette.secondaryLabel(context),
-                        ),
-                      ),
-                      trailing: Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: CuPalette.tertiaryLabel(context),
-                      ),
-                    ),
-                  if (unread > 0)
-                    ListTile(
-                      dense: true,
-                      onTap: () => context.push('/notices'),
-                      leading: CuAppIconBadge(
-                        icon: Icons.campaign_rounded,
-                        color: CuPalette.red(context),
-                        size: 28,
-                        iconSize: 16,
-                      ),
-                      title: Text(
-                        '$unread unread update${unread == 1 ? '' : 's'}',
-                        style: CuType.rowTitle.copyWith(fontSize: 14.5),
-                      ),
-                      trailing: Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: CuPalette.tertiaryLabel(context),
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ],
           ),
         ),
@@ -590,71 +643,82 @@ class DashboardPage extends ConsumerWidget {
 
   static String _fmtDiff(int m) => m < 60 ? '${m}m' : '${m ~/ 60}h ${m % 60}m';
 
-  static (String, String)? _nextMeal(List<DayMessMenu> menu, DateTime now) {
-    if (menu.isEmpty) return null;
-    final day = menu
-            .where((m) => m.dayOfWeek == _dayShort[now.weekday - 1])
-            .firstOrNull ??
-        menu.first;
-    final mins = now.hour * 60 + now.minute;
-    if (mins < 570) return ('Breakfast', day.breakfast);
-    if (mins < 870) return ('Lunch', day.lunch);
-    if (mins < 1095) return ('Snacks', day.snacks);
-    return ('Dinner', day.dinner);
+  static String _fmtDiffUpper(int m) =>
+      m < 60 ? '$m MIN' : '${m ~/ 60}H ${m % 60}M';
+
+  static TimetableSlot? _findNextScheduledSlot(
+    List<TimetableSlot> timetable,
+    DateTime now,
+  ) {
+    if (timetable.isEmpty) return null;
+    for (var offset = 1; offset <= 7; offset++) {
+      final dt = now.add(Duration(days: offset));
+      final key = _dayShort[dt.weekday - 1];
+      final slots = timetable.where((s) => s.dayOfWeek == key).toList()
+        ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+      if (slots.isNotEmpty) return slots.first;
+    }
+    return null;
   }
 }
 
-class _HeaderAvatar extends StatelessWidget {
-  const _HeaderAvatar({required this.name, required this.photoBase64});
-  final String name;
-  final String photoBase64;
+class _AttentionRow extends StatelessWidget {
+  const _AttentionRow({
+    required this.subject,
+    required this.goalPercent,
+    required this.hideValues,
+    required this.onTap,
+  });
 
-  String _initials() {
-    final parts = name
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (parts.isEmpty) return 'CU';
-    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-  }
-
-  Widget _fallback(BuildContext context) => CircleAvatar(
-        radius: 17,
-        backgroundColor: CuPalette.indigoColor(context),
-        child: Text(
-          _initials(),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
+  final SubjectAttendance subject;
+  final double goalPercent;
+  final bool hideValues;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final b64 = photoBase64.trim();
-    if (b64.isNotEmpty) {
-      try {
-        final cleaned = b64.contains(',') ? b64.split(',').last : b64;
-        final Uint8List bytes = base64Decode(cleaned);
-        if (bytes.isNotEmpty) {
-          return ClipOval(
-            child: Image.memory(
-              bytes,
-              width: 34,
-              height: 34,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _fallback(context),
+    final need = AttendancePredictor.mustAttend(
+      effectiveAttended: subject.effectiveAttended,
+      delivered: subject.delivered,
+      targetPercent: goalPercent,
+    );
+    final red = CuPalette.red(context);
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                subject.subjectName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: CuType.rowTitle.copyWith(
+                  fontSize: 14.5,
+                  color: CuPalette.label(context),
+                ),
+              ),
             ),
-          );
-        }
-      } catch (_) {
-        return _fallback(context);
-      }
-    }
-    return _fallback(context);
+            const SizedBox(width: 8),
+            Text(
+              hideValues ? '••%' : '${subject.percentage.toStringAsFixed(1)}%',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: hideValues ? CuPalette.secondaryLabel(context) : red,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(width: 8),
+            StatusPill(
+              label: hideValues ? 'Short' : 'Need $need',
+              color: red,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
