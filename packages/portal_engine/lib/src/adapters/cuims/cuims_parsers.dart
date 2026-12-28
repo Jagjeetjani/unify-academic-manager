@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:html/dom.dart';
 import '../../core/portal_bundle.dart';
 import '../../models/academic_models.dart';
@@ -6,6 +7,34 @@ import '../../webforms/webforms_helper.dart';
 
 /// Declarative selector-driven HTML & WebMethod JSON parsers for CUIMS Mohali (`students.cuchd.in`).
 /// Every CSS selector is read from [PortalBundle] so DOM updates can be patched remotely.
+/// Validates that [bytes] is a real PDF payload (`%PDF-` magic header and > 100 bytes).
+bool isValidPdfBytes(Uint8List bytes) =>
+    bytes.length > 100 &&
+    bytes[0] == 0x25 && // %
+    bytes[1] == 0x50 && // P
+    bytes[2] == 0x44 && // D
+    bytes[3] == 0x46 && // F
+    bytes[4] == 0x2D; // -
+
+/// Extracts `eventTarget`, `eventArg`, and optional `code` from a
+/// `cuims://lecture-plan?...` URI (supports legacy bare `'cuims://lecture-plan'`).
+({String eventTarget, String eventArg, String courseCode}) parseLecturePlanUri(
+  String rawUrl, {
+  String fallbackCode = '',
+}) {
+  final uri = Uri.tryParse(rawUrl.trim());
+  if (uri == null || uri.scheme != 'cuims' || uri.host != 'lecture-plan') {
+    return (eventTarget: '', eventArg: '', courseCode: fallbackCode.trim());
+  }
+  return (
+    eventTarget: uri.queryParameters['eventTarget']?.trim() ?? '',
+    eventArg: uri.queryParameters['eventArg']?.trim() ?? '',
+    courseCode: (uri.queryParameters['code']?.trim().isNotEmpty == true)
+        ? uri.queryParameters['code']!.trim()
+        : fallbackCode.trim(),
+  );
+}
+
 class CuimsParsers {
   const CuimsParsers(this.bundle);
 
@@ -1318,11 +1347,58 @@ class CuimsParsers {
       if (WebFormsHelper.cleanText(tds[0].text).toLowerCase() != targetCode) {
         continue;
       }
-      final lpHtml = tds[4].innerHtml.toLowerCase();
-      if (lpHtml.contains('btndownloadlp') || lpHtml.contains('__dopostback')) {
-        return 'cuims://lecture-plan';
+      final lpCell = tds[4];
+      final lpHtml = lpCell.innerHtml;
+      final lpLower = lpHtml.toLowerCase();
+      if (!lpLower.contains('btndownloadlp') &&
+          !lpLower.contains('__dopostback')) {
+        break;
       }
-      break;
+      // Prefer exact ASP.NET __doPostBack('target','arg') extracted from href/onclick.
+      final postBackRe = RegExp(
+        r"__doPostBack\s*\(\s*'([^']+)'\s*,\s*'([^']*)'\s*\)",
+        caseSensitive: false,
+      );
+      String eventTarget = '';
+      String eventArg = '';
+      for (final el in lpCell.querySelectorAll('a, input, button')) {
+        for (final attr in ['href', 'onclick']) {
+          final val = el.attributes[attr] ?? '';
+          final m = postBackRe.firstMatch(val);
+          if (m != null) {
+            eventTarget = m.group(1)!.trim();
+            eventArg = (m.group(2) ?? '').trim();
+            break;
+          }
+        }
+        if (eventTarget.isNotEmpty) break;
+        final nameAttr = (el.attributes['name'] ?? '').trim();
+        final idAttr = (el.attributes['id'] ?? '').toLowerCase();
+        if (nameAttr.isNotEmpty &&
+            (idAttr.contains('btndownloadlp') ||
+                nameAttr.toLowerCase().contains('btndownloadlp'))) {
+          eventTarget = nameAttr;
+          break;
+        }
+      }
+      if (eventTarget.isEmpty) {
+        final rawMatch = postBackRe.firstMatch(lpHtml);
+        if (rawMatch != null) {
+          eventTarget = rawMatch.group(1)!.trim();
+          eventArg = (rawMatch.group(2) ?? '').trim();
+        }
+      }
+      final params = <String, String>{
+        if (eventTarget.isNotEmpty) 'eventTarget': eventTarget,
+        if (eventArg.isNotEmpty) 'eventArg': eventArg,
+        if (courseCode.trim().isNotEmpty) 'code': courseCode.trim(),
+      };
+      if (params.isEmpty) return 'cuims://lecture-plan';
+      final query = params.entries
+          .map((e) =>
+              '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+          .join('&');
+      return 'cuims://lecture-plan?$query';
     }
     return '';
   }

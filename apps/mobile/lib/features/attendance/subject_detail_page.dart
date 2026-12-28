@@ -364,6 +364,9 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               onToggleMute: (_) => ref
                   .read(appControllerProvider.notifier)
                   .toggleHideSubject(subject.subjectCode),
+              onFetchPdf: (code, url) => ref
+                  .read(appControllerProvider.notifier)
+                  .fetchLecturePlanPdf(code, url),
             ),
         ],
       ),

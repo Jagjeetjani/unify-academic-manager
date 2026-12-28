@@ -112,6 +112,11 @@ abstract interface class CuimsBrowserTransport {
     int waitMs = 2500,
   });
   Future<BrowserBinaryResult> fetchBinary(String path);
+  Future<BrowserBinaryResult> downloadLecturePlanPdf({
+    required String courseCode,
+    String eventTarget = '',
+    String eventArg = '',
+  });
   Future<void> hydrateCookies(String cookieHeader);
   Future<String> getCookies();
   Future<void> clearSession();

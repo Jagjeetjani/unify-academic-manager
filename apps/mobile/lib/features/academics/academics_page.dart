@@ -363,20 +363,39 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
             ),
             if (results.length >= 2 && !blurred) ...[
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  _LegendDot(label: 'SGPA', color: CuPalette.blue(context)),
-                  const SizedBox(width: 14),
-                  _LegendDot(label: 'CGPA', color: CuPalette.pink(context)),
-                  const Spacer(),
-                  Text(
-                    'Tap point to switch semester',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: CuPalette.tertiaryLabel(context),
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _LegendDot(
+                          label: 'SGPA',
+                          color: CuPalette.blue(context),
+                        ),
+                        const SizedBox(width: 14),
+                        _LegendDot(
+                          label: 'CGPA',
+                          color: CuPalette.pink(context),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
+                    Text(
+                      'Tap point to switch semester',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: CuPalette.tertiaryLabel(context),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 10),
               SizedBox(

@@ -1778,6 +1778,71 @@ class CuimsMohaliAdapter implements PortalAdapter {
     );
   }
 
+  /// Downloads a course's Lecture Plan PDF on-demand via the headless Chromium
+  /// WebView using ASP.NET postback (`btnDownloadLP`), strictly gated by
+  /// [AspxPageRateLimiter] and supporting one-shot silent OCR re-login.
+  Future<PortalResult<Uint8List>> fetchLecturePlanPdf(
+    String courseCode, {
+    String coursePlanUrl = '',
+    Future<bool> Function()? onSessionPoisoned,
+  }) async {
+    if (browserTransport == null) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.portalDown,
+          message: 'Lecture plan download requires the Android WebView session.',
+        ),
+      );
+    }
+
+    final parsed = parseLecturePlanUri(
+      coursePlanUrl,
+      fallbackCode: courseCode,
+    );
+
+    Future<PortalResult<Uint8List>> attempt() async {
+      await _effectivePageLimiter.pace();
+      try {
+        final res = await browserTransport!.downloadLecturePlanPdf(
+          courseCode: parsed.courseCode,
+          eventTarget: parsed.eventTarget,
+          eventArg: parsed.eventArg,
+        );
+        if (!res.ok || res.bytes == null) {
+          return PortalErr(
+            PortalFailure(
+              code: _mapBrowserErrorCode(res.errorCode),
+              message: res.message ?? 'Could not download lecture plan PDF.',
+            ),
+          );
+        }
+        final bytes = res.bytes!;
+        if (!isValidPdfBytes(bytes)) {
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.parseError,
+              message: 'Lecture plan PDF not uploaded yet.',
+            ),
+          );
+        }
+        return PortalOk(bytes);
+      } finally {
+        _effectivePageLimiter.recordPageLoad();
+      }
+    }
+
+    var res = await attempt();
+    if (res.isErr &&
+        res.failureOrNull?.code == PortalErrorCode.sessionExpired &&
+        onSessionPoisoned != null) {
+      final recovered = await onSessionPoisoned();
+      if (recovered) {
+        res = await attempt();
+      }
+    }
+    return res;
+  }
+
   @override
   Future<PortalResult<FeeSummary>> fetchFeeStatements() async {
     final detailsRes = await _fetchAuthenticatedHtml(

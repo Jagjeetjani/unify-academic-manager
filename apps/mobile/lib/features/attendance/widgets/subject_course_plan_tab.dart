@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
@@ -94,6 +96,7 @@ class SubjectCoursePlanTab extends StatefulWidget {
     required this.isMuted,
     required this.onPickGoal,
     required this.onToggleMute,
+    this.onFetchPdf,
   });
 
   final SubjectAttendance subject;
@@ -104,6 +107,8 @@ class SubjectCoursePlanTab extends StatefulWidget {
   final bool isMuted;
   final VoidCallback onPickGoal;
   final ValueChanged<bool> onToggleMute;
+  final Future<Uint8List?> Function(String courseCode, String coursePlanUrl)?
+      onFetchPdf;
 
   @override
   State<SubjectCoursePlanTab> createState() => _SubjectCoursePlanTabState();
@@ -130,9 +135,37 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
     }
   }
 
+  Future<void> _rasterizeAndStore(Uint8List bytes) async {
+    final rendered = <Uint8List>[];
+    final canRaster = kIsWeb || Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+    if (canRaster) {
+      try {
+        await for (final page in Printing.raster(bytes, dpi: 110)
+            .take(6)
+            .timeout(const Duration(seconds: 3))) {
+          rendered.add(await page.toPng().timeout(const Duration(seconds: 2)));
+          if (rendered.length >= 6) break;
+        }
+      } catch (_) {
+        // Platforms without native rasterizer or slow PDFs fall back cleanly.
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _pdfBytes = bytes;
+      _pages = rendered;
+      _loading = false;
+      _error = null;
+    });
+  }
+
   Future<void> _loadPlanPreview() async {
     final course = widget.course;
-    if (course == null || course.syllabusTopics.isEmpty) {
+    final hasCuimsLp = course != null &&
+        course.coursePlanUrl.startsWith('cuims://lecture-plan');
+    final hasTopics = course != null && course.syllabusTopics.isNotEmpty;
+
+    if (!hasCuimsLp && !hasTopics) {
       setState(() {
         _pdfBytes = null;
         _pages = const [];
@@ -148,31 +181,52 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
     });
 
     try {
-      final bytes = await _buildLecturePlanPdfBytes(
-        subject: widget.subject,
-        course: course,
-      );
-      // Rasterize preview pages cleanly in memory using existing `printing` plugin.
-      final rendered = <Uint8List>[];
-      try {
-        await for (final page in Printing.raster(bytes, dpi: 110)) {
-          rendered.add(await page.toPng());
-          if (rendered.length >= 6) break;
+      // 1. Live CUIMS Lecture Plan PDF download (cache-first via AppController).
+      if (!widget.isDemoMode && hasCuimsLp && widget.onFetchPdf != null) {
+        final fetched = await widget.onFetchPdf!(
+          course.courseCode.isNotEmpty
+              ? course.courseCode
+              : widget.subject.subjectCode,
+          course.coursePlanUrl,
+        );
+        if (fetched != null && isValidPdfBytes(fetched)) {
+          await _rasterizeAndStore(fetched);
+          return;
         }
-      } catch (_) {
-        // Headless widget tests / platforms without native rasterizer fall back cleanly.
+        if (!hasTopics) {
+          if (!mounted) return;
+          setState(() {
+            _pdfBytes = null;
+            _pages = const [];
+            _loading = false;
+            _error = "Couldn't load lecture plan PDF";
+          });
+          return;
+        }
       }
+
+      // 2. Demo Mode or syllabus topics fallback PDF (zero network calls).
+      if (hasTopics) {
+        final bytes = await _buildLecturePlanPdfBytes(
+          subject: widget.subject,
+          course: course,
+        );
+        await _rasterizeAndStore(bytes);
+        return;
+      }
+
       if (!mounted) return;
       setState(() {
-        _pdfBytes = bytes;
-        _pages = rendered;
+        _pdfBytes = null;
+        _pages = const [];
         _loading = false;
+        _error = null;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Could not prepare lecture plan preview.';
+        _error = "Couldn't load lecture plan PDF";
       });
     }
   }
@@ -198,8 +252,8 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
   Widget build(BuildContext context) {
     final course = widget.course;
     final topics = course?.syllabusTopics ?? const <String>[];
-    final hasCuimsPostbackOnly =
-        course != null && course.coursePlanUrl == 'cuims://lecture-plan';
+    final hasCuimsPostbackOnly = course != null &&
+        course.coursePlanUrl.startsWith('cuims://lecture-plan');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -407,6 +461,35 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
       );
     }
 
+    if (_pdfBytes != null && topics.isEmpty) {
+      return Column(
+        children: [
+          Icon(
+            Icons.picture_as_pdf_rounded,
+            size: 32,
+            color: CuPalette.blue(context),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Lecture plan PDF ready',
+            style: CuType.rowTitle.copyWith(
+              fontSize: 15,
+              color: CuPalette.label(context),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Tap "Open Full Screen Viewer" above to view or share.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: CuPalette.secondaryLabel(context),
+            ),
+          ),
+        ],
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Column(
@@ -420,7 +503,7 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
           Text(
             _error ??
                 (hasCuimsPostbackOnly
-                    ? 'Lecture plan PDF is available on CUIMS'
+                    ? "Couldn't load lecture plan PDF"
                     : 'Lecture plan PDF not uploaded yet'),
             textAlign: TextAlign.center,
             style: CuType.rowTitle.copyWith(
@@ -431,7 +514,7 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
           const SizedBox(height: 4),
           Text(
             hasCuimsPostbackOnly
-                ? 'In-app download for CUIMS postback PDFs is not wired yet.'
+                ? 'Tap Retry to fetch the latest PDF from CUIMS.'
                 : 'Pull to refresh attendance or retry once uploaded.',
             textAlign: TextAlign.center,
             style: TextStyle(

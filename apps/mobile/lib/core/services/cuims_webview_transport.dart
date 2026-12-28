@@ -189,6 +189,36 @@ class CuimsWebViewTransport implements CuimsBrowserTransport {
   }
 
   @override
+  Future<BrowserBinaryResult> downloadLecturePlanPdf({
+    required String courseCode,
+    String eventTarget = '',
+    String eventArg = '',
+  }) async {
+    final map = await _channel.invokeMapMethod<String, dynamic>(
+      'downloadLecturePlanPdf',
+      {
+        'courseCode': courseCode,
+        'eventTarget': eventTarget,
+        'eventArg': eventArg,
+      },
+    );
+    if (map == null) {
+      return const BrowserBinaryResult(
+        ok: false,
+        errorCode: 'networkError',
+        message: 'Native WebView PDF download returned empty response.',
+      );
+    }
+    return BrowserBinaryResult(
+      ok: map['ok'] as bool? ?? false,
+      statusCode: (map['statusCode'] as num?)?.toInt() ?? 0,
+      bytes: _decodeB64(map['base64']),
+      errorCode: map['errorCode'] as String?,
+      message: map['message'] as String?,
+    );
+  }
+
+  @override
   Future<void> hydrateCookies(String cookieHeader) async {
     if (cookieHeader.trim().isEmpty) return;
     await _channel.invokeMethod<bool>(

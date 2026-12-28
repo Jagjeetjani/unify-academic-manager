@@ -11,6 +11,7 @@ import 'package:portal_engine/portal_engine.dart';
 import '../services/background_sync_service.dart';
 import '../services/cuims_webview_transport.dart';
 import '../services/debug_capture_service.dart';
+import '../services/lecture_plan_cache.dart';
 import '../services/notification_service.dart';
 import '../services/secure_credentials.dart';
 import '../services/widget_sync_service.dart';
@@ -1406,10 +1407,41 @@ class AppController extends StateNotifier<AppState> {
     return updated;
   }
 
+  /// Fetches a course's Lecture Plan PDF on-demand (checks temp cache first,
+  /// then performs a rate-limited `btnDownloadLP` postback with one-shot silent
+  /// OCR re-login on session expiry). Never writes PII to logs.
+  Future<Uint8List?> fetchLecturePlanPdf(
+    String courseCode,
+    String coursePlanUrl,
+  ) async {
+    final cached = await LecturePlanCache.read(courseCode);
+    if (cached != null) return cached;
+    if (state.isDemoMode) return null;
+
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    final adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    if (adapter is! CuimsMohaliAdapter) return null;
+
+    await _hydrateCookiesIfLive(adapter);
+    final res = await adapter.fetchLecturePlanPdf(
+      courseCode,
+      coursePlanUrl: coursePlanUrl,
+      onSessionPoisoned: () => _renewAdapterInPlace(adapter),
+    );
+    if (res.isErr) return null;
+    final bytes = res.dataOrNull!;
+    if (!isValidPdfBytes(bytes)) return null;
+    await LecturePlanCache.write(courseCode, bytes);
+    return bytes;
+  }
+
   Future<void> signOut({bool wipeLocalData = false}) async {
     await _activeAdapter?.logout();
     await _creds.clearCuimsCredentials();
     await _creds.clearSessionCookies();
+    await LecturePlanCache.clearAll();
     _lastRefreshByScope.clear();
     if (wipeLocalData) {
       _db?.wipeAll();

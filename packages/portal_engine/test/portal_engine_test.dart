@@ -573,11 +573,34 @@ void main() {
       final courses = parsers.parseCourses(fixture('courses.html'));
       expect(courses, hasLength(3));
       expect(courses[0].category, 'Theory');
-      expect(courses[0].coursePlanUrl, 'cuims://lecture-plan');
+      expect(courses[0].coursePlanUrl, startsWith('cuims://lecture-plan?'));
+      final lp0 = parseLecturePlanUri(courses[0].coursePlanUrl);
+      expect(lp0.eventTarget, r'ctl00$ContentPlaceHolder1$gvMyCourses$ctl02$btnDownloadLP');
+      expect(lp0.eventArg, isEmpty);
+      expect(lp0.courseCode, '23CSH-312');
       expect(courses[1].category, 'Practical');
       expect(courses[1].coursePlanUrl, isEmpty);
       expect(courses[2].category, 'Theory/Practical');
-      expect(courses[2].coursePlanUrl, 'cuims://lecture-plan');
+      final lp2 = parseLecturePlanUri(courses[2].coursePlanUrl);
+      expect(lp2.eventTarget, r'ctl00$ContentPlaceHolder1$gvMyCourses$ctl04$btnDownloadLP');
+      expect(lp2.courseCode, '23CST-314');
+
+      // Legacy bare URI fallback stays compatible
+      final legacy = parseLecturePlanUri('cuims://lecture-plan', fallbackCode: '23CST-999');
+      expect(legacy.eventTarget, isEmpty);
+      expect(legacy.courseCode, '23CST-999');
+
+      // isValidPdfBytes checks %PDF- magic header and > 100 bytes
+      final validPdf = Uint8List.fromList([
+        ...('%PDF-1.4\n'.codeUnits),
+        ...List<int>.filled(120, 0x20),
+      ]);
+      final htmlBytes = Uint8List.fromList('<html><body>error</body></html>'.codeUnits);
+      final tinyPdf = Uint8List.fromList('%PDF-1.4'.codeUnits);
+      expect(isValidPdfBytes(validPdf), isTrue);
+      expect(isValidPdfBytes(htmlBytes), isFalse);
+      expect(isValidPdfBytes(tinyPdf), isFalse);
+      expect(isValidPdfBytes(Uint8List(0)), isFalse);
 
       final fees = parsers.parseFeeStatements(
         fixture('fees.html'),
@@ -1299,6 +1322,21 @@ class _FakeBrowserTransport implements CuimsBrowserTransport {
   @override
   Future<BrowserBinaryResult> fetchBinary(String path) async =>
       BrowserBinaryResult(ok: true, statusCode: 200, bytes: _dummyPng);
+
+  @override
+  Future<BrowserBinaryResult> downloadLecturePlanPdf({
+    required String courseCode,
+    String eventTarget = '',
+    String eventArg = '',
+  }) async =>
+      BrowserBinaryResult(
+        ok: true,
+        statusCode: 200,
+        bytes: Uint8List.fromList([
+          ...('%PDF-1.4\n'.codeUnits),
+          ...List<int>.filled(120, 0x20),
+        ]),
+      );
 
   @override
   Future<void> hydrateCookies(String cookieHeader) async {}

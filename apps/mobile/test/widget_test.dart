@@ -7,6 +7,7 @@ import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart'
 import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
 import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
 import 'package:cu_pulse/features/attendance/widgets/horizon_ruler_scrubber.dart';
+import 'package:cu_pulse/features/attendance/widgets/subject_course_plan_tab.dart';
 import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
 import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
 import 'package:cu_pulse/features/settings/settings_page.dart';
@@ -532,6 +533,121 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
+  });
+
+  testWidgets('Academics Results & GPA renders cleanly at 360dp with zero overflow', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Results'));
+    await tester.pumpAndSettle();
+    expect(find.text('Results & GPA'), findsOneWidget);
+    expect(find.text('SGPA'), findsOneWidget);
+    expect(find.text('CGPA'), findsWidgets);
+    expect(find.text('SEMESTER 5'), findsOneWidget);
+  });
+
+  testWidgets('SubjectCoursePlanTab renders live-fetched PDF and fallback Retry cleanly', (tester) async {
+    final validPdf = Uint8List.fromList([
+      ...('%PDF-1.4\n'.codeUnits),
+      ...List<int>.filled(120, 0x20),
+    ]);
+    const subject = SubjectAttendance(
+      subjectCode: '23CSH-312',
+      subjectName: 'Operating Systems',
+      delivered: 20,
+      attended: 17,
+    );
+    const course = CourseInfo(
+      courseCode: '23CSH-312',
+      courseName: 'Operating Systems',
+      credits: 4,
+      coursePlanUrl:
+          'cuims://lecture-plan?eventTarget=ctl00%24ContentPlaceHolder1%24gvMyCourses%24ctl02%24btnDownloadLP&code=23CSH-312',
+    );
+
+    // Case 1: Fetch succeeds with valid PDF bytes -> ready banner enabled
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SubjectCoursePlanTab(
+              subject: subject,
+              course: course,
+              isDemoMode: false,
+              goalPercent: 75,
+              isCustomGoal: false,
+              isMuted: false,
+              onPickGoal: () {},
+              onToggleMute: (_) {},
+              onFetchPdf: (_, __) async => validPdf,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Lecture plan PDF ready'), findsOneWidget);
+    expect(find.text('Zoom, search, and share PDF'), findsOneWidget);
+
+    // Case 2: Fetch returns null -> graceful fallback + Retry button
+    var calls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SubjectCoursePlanTab(
+              key: const ValueKey('fallback_tab'),
+              subject: subject,
+              course: course,
+              isDemoMode: false,
+              goalPercent: 75,
+              isCustomGoal: false,
+              isMuted: false,
+              onPickGoal: () {},
+              onToggleMute: (_) {},
+              onFetchPdf: (_, __) async {
+                calls++;
+                return null;
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't load lecture plan PDF"), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(calls, 2);
   });
 
   testWidgets('Campus (More) tab renders non-overlapping ID Pass and Mess QR Pass cards at 360dp', (tester) async {
