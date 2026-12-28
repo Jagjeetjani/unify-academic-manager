@@ -149,11 +149,31 @@ void main() {
     expect(find.textContaining('EST est. /58:'), findsOneWidget);
   });
 
-  testWidgets('Academics Results tab renders trajectory, sem pills, grade badges & GPA studio', (tester) async {
+  testWidgets('Academics Results tab renders Credit-Share Ledger, Pass fix & GPA studio', (tester) async {
     final demoRes = await tester.runAsync(
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
-    final snap = demoRes!.dataOrNull!;
+    final baseSnap = demoRes!.dataOrNull!;
+    // Clone latest semester with an extra QUALIFIED non-GPA subject to verify Pass fix
+    final updatedResults = [...baseSnap.results];
+    final lastSem = updatedResults.last;
+    updatedResults[updatedResults.length - 1] = SemesterResult(
+      semester: lastSem.semester,
+      session: lastSem.session,
+      sgpa: lastSem.sgpa,
+      cgpa: lastSem.cgpa,
+      subjects: [
+        ...lastSem.subjects,
+        const SubjectGrade(
+          subjectCode: '23GP-301',
+          subjectName: 'Community Service',
+          credits: 1,
+          grade: 'QUALIFIED',
+        ),
+      ],
+    );
+    final snap = baseSnap.copyWith(results: updatedResults);
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -191,13 +211,27 @@ void main() {
     );
     expect(sem1Pill, findsOneWidget);
     expect(sem5Pill, findsOneWidget);
+    expect(find.text('SEMESTER 5'), findsOneWidget);
     expect(find.text('SGPA 9.05'), findsOneWidget);
-    expect(find.text('Machine Learning'), findsOneWidget);
-    expect(find.text('10 pts'), findsOneWidget);
+    expect(find.text('Sort: Impact ↓'), findsOneWidget);
+    expect(find.text('O · 10.0'), findsOneWidget);
+    expect(find.text('A+ · 9.0'), findsWidgets);
+    // Qualifying course renders sleek "Pass" pill and never "0 pts" or "QUALIFIED"
+    expect(find.text('Pass'), findsOneWidget);
+    expect(find.text('0 pts'), findsNothing);
+    expect(find.textContaining('QUAL'), findsNothing);
+
+    // Scroll slightly so Sort pill clears the floating dock overlay, then toggle sort
+    await tester.drag(find.byType(ListView).first, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sort: Impact ↓'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sort: Grade ↓'), findsOneWidget);
 
     // Switch semester via pill chip
     await tester.tap(sem1Pill);
     await tester.pumpAndSettle();
+    expect(find.text('SEMESTER 1'), findsOneWidget);
     expect(find.text('SGPA 8.12'), findsOneWidget);
     expect(find.text('Programming in C'), findsOneWidget);
 

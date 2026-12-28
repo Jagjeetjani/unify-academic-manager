@@ -3,31 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/shared_widgets.dart';
+import 'semester_credit_ledger.dart';
+
+export 'semester_credit_ledger.dart' show creditBandColor, formatCredits;
 
 /// Semantic tint colors for letter-grade badges across Light, Dark & AMOLED.
-Color letterGradeColor(BuildContext context, String rawGrade) {
-  final isDark = CuPalette.isDark(context);
-  return switch (rawGrade.trim().toUpperCase()) {
-    'O' || 'A+' => isDark ? const Color(0xFF10B981) : const Color(0xFF059669),
-    'A' => CuPalette.green(context),
-    'B+' || 'B' => CuPalette.blue(context),
-    'C' || 'D' || 'P' => CuPalette.orange(context),
-    'F' || 'I' || 'AB' => CuPalette.red(context),
-    'Q' || 'PASS' || 'S' => CuPalette.teal(context),
-    _ => CuPalette.secondaryLabel(context),
-  };
-}
-
-bool isPassOnlyGrade(String rawGrade) {
-  final g = rawGrade.trim().toUpperCase();
-  return g == 'Q' || g == 'PASS' || g == 'S';
-}
-
-String formatCredits(double credits) {
-  final rounded = credits.roundToDouble();
-  if ((credits - rounded).abs() < 0.05) return rounded.toInt().toString();
-  return credits.toStringAsFixed(1);
-}
+Color letterGradeColor(BuildContext context, String rawGrade) =>
+    creditBandColor(context, rawGrade);
 
 enum _StudioMode { simulate, target }
 
@@ -88,7 +70,6 @@ class _GpaStudioCardState extends State<GpaStudioCard> {
   @override
   Widget build(BuildContext context) {
     final isDark = CuPalette.isDark(context);
-    final hasSimCourses = widget.simCourses.isNotEmpty;
     final simSubjects = widget.simCourses
         .map((c) => SubjectGrade(
               subjectCode: c.courseCode,
@@ -117,12 +98,6 @@ class _GpaStudioCardState extends State<GpaStudioCard> {
                 widget.currentCgpa * completedCredits) /
             _nextCredits;
 
-    final headerPillLabel = widget.blurred
-        ? 'Hidden'
-        : hasSimCourses
-            ? 'Projected ${projCgpa.toStringAsFixed(2)}'
-            : 'Target ${targetCgpa.toStringAsFixed(1)}';
-
     return CuGroupedCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -133,9 +108,16 @@ class _GpaStudioCardState extends State<GpaStudioCard> {
               setState(() => _expanded = !_expanded);
             },
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+              padding: const EdgeInsets.fromLTRB(16, 13, 14, 13),
               child: Row(
                 children: [
+                  CuAppIconBadge(
+                    icon: Icons.tune_rounded,
+                    color: CuPalette.indigoColor(context),
+                    size: 32,
+                    iconSize: 18,
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -158,11 +140,6 @@ class _GpaStudioCardState extends State<GpaStudioCard> {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  StatusPill(
-                    label: headerPillLabel,
-                    color: CuPalette.blue(context),
-                  ),
-                  const SizedBox(width: 4),
                   AnimatedRotation(
                     turns: _expanded ? 0.5 : 0.0,
                     duration: const Duration(milliseconds: 220),
