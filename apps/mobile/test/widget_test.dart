@@ -2,6 +2,7 @@ import 'package:cu_pulse/app/theme.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
+import 'package:cu_pulse/features/settings/settings_page.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -264,5 +265,149 @@ void main() {
     await tester.tap(find.text('Target CGPA'));
     await tester.pumpAndSettle();
     expect(find.textContaining('SGPA this semester'), findsOneWidget);
+  });
+
+  testWidgets('Timetable fits Mon-Sat at 360dp, uses 12h format, cleans rooms & saves note', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final baseSnap = demoRes!.dataOrNull!;
+    final snap = baseSnap.copyWith(
+      timetable: [
+        const TimetableSlot(
+          dayOfWeek: 'Mon',
+          startTime: '13:40',
+          endTime: '14:30',
+          subjectCode: '23CST-901',
+          subjectName: 'Software Testing',
+          room: 'Room Block-C1-208-A',
+          teacherName: 'Faculty Sample',
+          group: 'B',
+          sessionType: 'L',
+        ),
+        const TimetableSlot(
+          dayOfWeek: 'Mon',
+          startTime: '14:30',
+          endTime: '15:20',
+          subjectCode: '23CSP-902',
+          subjectName: 'Testing Lab',
+          room: 'Room Block-C3-101',
+          teacherName: 'Faculty Sample',
+          group: 'G1',
+          sessionType: 'P',
+        ),
+        const TimetableSlot(
+          dayOfWeek: 'Mon',
+          startTime: '15:20',
+          endTime: '16:10',
+          subjectCode: '23CSP-902',
+          subjectName: 'Testing Lab',
+          room: 'Room Block-C3-101',
+          teacherName: 'Faculty Sample',
+          group: 'G1',
+          sessionType: 'P',
+        ),
+        ...baseSnap.timetable.where((s) => s.dayOfWeek != 'Mon'),
+      ],
+      attendance: [
+        const SubjectAttendance(
+          subjectCode: '23CST-901',
+          subjectName: 'Software Testing',
+          delivered: 20,
+          attended: 17,
+          type: 'L',
+        ),
+        ...baseSnap.attendance,
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Timetable').last);
+    await tester.pumpAndSettle();
+
+    // All 6 days visible cleanly at 360dp
+    for (final d in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']) {
+      expect(find.text(d), findsOneWidget);
+    }
+
+    await tester.tap(find.text('Mon'));
+    await tester.pumpAndSettle();
+
+    // Raw period count (3), 12h default format, cleaned room, merged lab pill & move divider
+    expect(find.textContaining('MON · 3 CLASSES'), findsOneWidget);
+    expect(find.text('1:40'), findsOneWidget);
+    expect(find.text('PM'), findsWidgets);
+    expect(find.textContaining('Room Block-'), findsNothing);
+    expect(find.textContaining('C1-208-A'), findsOneWidget);
+    expect(find.text('2 slots'), findsOneWidget);
+    expect(find.text('Move: C1 → C3'), findsOneWidget);
+    expect(find.text('85%'), findsOneWidget);
+
+    // Tap class card to open ClassDetailSheet with Bunk Impact + save Quick Note
+    await tester.tap(find.text('Software Testing'));
+    await tester.pumpAndSettle();
+    expect(find.text('BUNK IMPACT'), findsOneWidget);
+    expect(find.text('Skip this class'), findsOneWidget);
+
+    await tester.tap(find.text('Bring lab file'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save Note'));
+    await tester.tap(find.text('Save Note'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Bring lab file'), findsOneWidget);
+  });
+
+  testWidgets('SettingsPage shows 24-Hour Time switch defaulting to off', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(home: SettingsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('24-Hour Time'), findsOneWidget);
+    final tileFinder = find.ancestor(
+      of: find.text('24-Hour Time'),
+      matching: find.byType(SwitchListTile),
+    );
+    final tile = tester.widget<SwitchListTile>(tileFinder);
+    expect(tile.value, isFalse);
   });
 }
