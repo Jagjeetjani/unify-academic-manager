@@ -1,11 +1,13 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../shell/main_shell.dart';
+import 'widgets/performance_radar_card.dart';
 
 enum _AcademicsTab { marks, results }
 
@@ -18,7 +20,49 @@ class AcademicsPage extends ConsumerStatefulWidget {
 
 class _AcademicsPageState extends ConsumerState<AcademicsPage> {
   final Map<String, String> _whatIfGrades = {};
+  final Set<String> _expandedSubjectCodes = {};
+  final Map<String, GlobalKey> _subjectCardKeys = {};
+  String? _selectedRadarCode;
   _AcademicsTab _tab = _AcademicsTab.marks;
+
+  GlobalKey _keyForSubject(String code) =>
+      _subjectCardKeys.putIfAbsent(code, () => GlobalKey());
+
+  void _toggleSubject(String code) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (!_expandedSubjectCodes.remove(code)) {
+        _expandedSubjectCodes.add(code);
+      }
+    });
+  }
+
+  void _focusSubjectCard(String code) {
+    setState(() {
+      _expandedSubjectCodes.add(code);
+      _selectedRadarCode = code;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _subjectCardKeys[code]?.currentContext;
+      if (ctx != null && ctx.mounted) {
+        Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          alignment: 0.15,
+        );
+      }
+    });
+  }
+
+  String _formatFreshness(DateTime fetchedAt) {
+    final diff = DateTime.now().difference(fetchedAt);
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    if (diff.inDays == 1) return 'Yesterday';
+    return '${diff.inDays}d ago';
+  }
 
   @override
   void initState() {
@@ -89,7 +133,12 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
             ),
             const SizedBox(height: 14),
             if (_tab == _AcademicsTab.marks)
-              ..._buildMarksSections(snap.marks, hideCgpa, state.syncWarnings)
+              ..._buildMarksSections(
+                snap.marks,
+                hideCgpa,
+                state.syncWarnings,
+                snap.fetchedAt,
+              )
             else
               ..._buildResultsSections(snap, hideCgpa, state.syncWarnings),
           ],
@@ -102,6 +151,7 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
     List<SubjectMarks> marks,
     bool blurred,
     List<String> warnings,
+    DateTime fetchedAt,
   ) {
     final marksWarn = warnings
         .where((w) => w.toLowerCase().contains('marks'))
@@ -125,7 +175,6 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
       ];
     }
 
-    final isDark = CuPalette.isDark(context);
     final activeSessionRaw = marks
         .map((m) => m.semester.trim())
         .firstWhere((s) => s.isNotEmpty, orElse: () => '');
@@ -134,241 +183,82 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
         : (RegExp(r'^\d+$').hasMatch(activeSessionRaw)
             ? 'Sem $activeSessionRaw'
             : activeSessionRaw);
-    final scrollableMarks = marks.length > 5;
-    final chartWidth = scrollableMarks ? (marks.length * 56.0) : null;
+    final totalExams = marks.fold<int>(0, (s, m) => s + m.components.length);
+    final allExpanded = marks.isNotEmpty &&
+        marks.every((m) => _expandedSubjectCodes.contains(m.subjectCode));
 
     return [
-      CuGroupedCard(
-        padding: const EdgeInsets.fromLTRB(12, 16, 16, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(left: 4, bottom: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'SUBJECT PERFORMANCE (%)',
-                      style: CuType.kicker.copyWith(
-                        color: CuPalette.secondaryLabel(context),
-                      ),
-                    ),
-                  ),
-                  if (activeSession.isNotEmpty)
-                    StatusPill(
-                      label: activeSession,
-                      color: CuPalette.blue(context),
-                    ),
-                ],
+      PerformanceRadarCard(
+        marks: marks,
+        sessionLabel: activeSession,
+        blurred: blurred,
+        selectedSubjectCode: _selectedRadarCode,
+        onSelectSubject: (code) => setState(() => _selectedRadarCode = code),
+        onViewSubject: _focusSubjectCard,
+      ),
+      const SizedBox(height: 12),
+
+      // Compact Metadata Strip
+      Row(
+        children: [
+          _MetaPill(
+            icon: Icons.menu_book_outlined,
+            label: '${marks.length} subject${marks.length == 1 ? '' : 's'}',
+          ),
+          const SizedBox(width: 8),
+          _MetaPill(
+            icon: Icons.description_outlined,
+            label: '$totalExams exam${totalExams == 1 ? '' : 's'}',
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _formatFreshness(fetchedAt),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: CuPalette.secondaryLabel(context),
               ),
             ),
-            SizedBox(
-              height: 196,
-              child: LayoutBuilder(
-                builder: (ctx, constraints) {
-                  final chart = BarChart(
-                    BarChartData(
-                      maxY: 100,
-                      barTouchData: BarTouchData(
-                        touchTooltipData: BarTouchTooltipData(
-                          getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                            final m = marks[group.x];
-                            return BarTooltipItem(
-                              '${m.subjectCode}\n${rod.toY.toStringAsFixed(1)}%',
-                              const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      gridData: FlGridData(
-                        show: true,
-                        drawVerticalLine: false,
-                        horizontalInterval: 25,
-                        getDrawingHorizontalLine: (_) => FlLine(
-                          color: CuPalette.separator(context),
-                          strokeWidth: 0.6,
-                        ),
-                      ),
-                      borderData: FlBorderData(show: false),
-                      titlesData: FlTitlesData(
-                        topTitles: const AxisTitles(
-                          sideTitles: SideTitles(showTitles: false),
-                        ),
-                        rightTitles: const AxisTitles(
-                          sideTitles: SideTitles(showTitles: false),
-                        ),
-                        leftTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            reservedSize: 30,
-                            interval: 25,
-                            getTitlesWidget: (v, _) => Text(
-                              '${v.toInt()}',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: CuPalette.secondaryLabel(context),
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        bottomTitles: AxisTitles(
-                          sideTitles: SideTitles(
-                            showTitles: true,
-                            reservedSize: 26,
-                            getTitlesWidget: (value, meta) {
-                              final idx = value.toInt();
-                              if (idx < 0 || idx >= marks.length) {
-                                return const SizedBox.shrink();
-                              }
-                              final code = marks[idx].subjectCode;
-                              return Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: Text(
-                                  code.length > 6
-                                      ? code.substring(code.length - 3)
-                                      : code,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: CuPalette.secondaryLabel(context),
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                      barGroups: List.generate(marks.length, (i) {
-                        final pct = blurred ? 0.0 : marks[i].percentage;
-                        return BarChartGroupData(
-                          x: i,
-                          barRods: [
-                            BarChartRodData(
-                              toY: pct,
-                              width: 18,
-                              color: CuPalette.attendanceColor(
-                                pct,
-                                75,
-                                dark: isDark,
-                              ),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ],
-                        );
-                      }),
-                    ),
-                  );
-                  if (!scrollableMarks) return chart;
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: chartWidth!.clamp(constraints.maxWidth, 2400),
-                      child: chart,
-                    ),
-                  );
-                },
-              ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            tooltip: allExpanded ? 'Collapse all' : 'Expand all',
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              setState(() {
+                if (allExpanded) {
+                  _expandedSubjectCodes.clear();
+                } else {
+                  _expandedSubjectCodes
+                      .addAll(marks.map((m) => m.subjectCode));
+                }
+              });
+            },
+            icon: Icon(
+              allExpanded
+                  ? Icons.unfold_less_rounded
+                  : Icons.unfold_more_rounded,
+              size: 20,
+              color: CuPalette.blue(context),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
-      const CuSectionHeader(
-        title: 'Assessments',
-        padding: EdgeInsets.fromLTRB(4, 18, 4, 8),
-      ),
+      const SizedBox(height: 8),
+
+      // Collapsible Subject Accordion Cards (all collapsed by default)
       for (final m in marks)
         Padding(
+          key: _keyForSubject(m.subjectCode),
           padding: const EdgeInsets.only(bottom: 10),
-          child: CuGroupedCard(
-            padding: const EdgeInsets.all(15),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            m.subjectName,
-                            style: CuType.rowTitle.copyWith(
-                              color: CuPalette.label(context),
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            m.subjectCode,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: CuPalette.secondaryLabel(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    StatusPill(
-                      label: blurred
-                          ? 'Hidden'
-                          : '${m.totalObtained.toStringAsFixed(1)} / ${m.totalMax.toStringAsFixed(0)}',
-                      color: CuPalette.blue(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Divider(height: 0.6, color: CuPalette.separator(context)),
-                const SizedBox(height: 8),
-                for (final c in m.components)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                c.title,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                            ),
-                            Text(
-                              blurred
-                                  ? '•• / ••'
-                                  : '${c.obtained.toStringAsFixed(1)} / ${c.maxMarks.toStringAsFixed(0)}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        CuSlimProgressBar(
-                          progress: blurred || c.maxMarks <= 0
-                              ? 0
-                              : (c.obtained / c.maxMarks),
-                          color: CuPalette.attendanceColor(
-                            c.percentage,
-                            75,
-                            dark: isDark,
-                          ),
-                          height: 4.5,
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
+          child: _MarksAccordionCard(
+            marks: m,
+            blurred: blurred,
+            isExpanded: _expandedSubjectCodes.contains(m.subjectCode),
+            isHighlighted: _selectedRadarCode == m.subjectCode,
+            onToggle: () => _toggleSubject(m.subjectCode),
           ),
         ),
     ];
@@ -831,4 +721,232 @@ class _LegendDot extends StatelessWidget {
           ),
         ],
       );
+}
+
+class _MetaPill extends StatelessWidget {
+  const _MetaPill({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: CuPalette.secondaryFill(context).withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13.5, color: CuPalette.secondaryLabel(context)),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: CuPalette.label(context),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class _MarksAccordionCard extends StatelessWidget {
+  const _MarksAccordionCard({
+    required this.marks,
+    required this.blurred,
+    required this.isExpanded,
+    required this.isHighlighted,
+    required this.onToggle,
+  });
+
+  final SubjectMarks marks;
+  final bool blurred;
+  final bool isExpanded;
+  final bool isHighlighted;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scoreColor = blurred
+        ? CuPalette.secondaryLabel(context)
+        : marksScoreColor(context, marks.percentage);
+    final examCount = marks.components.length;
+
+    return CuGroupedCard(
+      padding: EdgeInsets.zero,
+      borderColor: isHighlighted
+          ? CuPalette.green(context).withValues(alpha: 0.55)
+          : null,
+      child: Column(
+        children: [
+          InkWell(
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${marks.subjectName} (${marks.subjectCode})',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: CuType.rowTitle.copyWith(
+                            color: CuPalette.label(context),
+                            height: 1.25,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.description_outlined,
+                              size: 13.5,
+                              color: CuPalette.secondaryLabel(context),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '$examCount exam${examCount == 1 ? '' : 's'}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: CuPalette.secondaryLabel(context),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              '  •  ',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: CuPalette.tertiaryLabel(context),
+                              ),
+                            ),
+                            Text(
+                              blurred
+                                  ? '••%'
+                                  : '${marks.percentage.toStringAsFixed(1)}%',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: scoreColor,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  AnimatedRotation(
+                    turns: isExpanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 22,
+                      color: CuPalette.tertiaryLabel(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: !isExpanded
+                ? const SizedBox.shrink()
+                : AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: isExpanded ? 1.0 : 0.0,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                      child: Column(
+                        children: [
+                          Divider(
+                            height: 0.6,
+                            thickness: 0.6,
+                            color: CuPalette.separator(context),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Text(
+                                'ASSESSMENTS',
+                                style: CuType.kicker.copyWith(
+                                  fontSize: 10.5,
+                                  color: CuPalette.secondaryLabel(context),
+                                ),
+                              ),
+                              const Spacer(),
+                              StatusPill(
+                                label: blurred
+                                    ? 'Hidden'
+                                    : '${marks.totalObtained.toStringAsFixed(1)} / ${marks.totalMax.toStringAsFixed(0)}',
+                                color: scoreColor,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          for (final c in marks.components)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 5),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          c.title,
+                                          style: const TextStyle(fontSize: 13),
+                                        ),
+                                      ),
+                                      Text(
+                                        blurred
+                                            ? '•• / ••'
+                                            : '${c.obtained.toStringAsFixed(1)} / ${c.maxMarks.toStringAsFixed(0)}',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  CuSlimProgressBar(
+                                    progress: blurred || c.maxMarks <= 0
+                                        ? 0
+                                        : (c.obtained / c.maxMarks),
+                                    color: blurred
+                                        ? CuPalette.secondaryFill(context)
+                                        : marksScoreColor(context, c.percentage),
+                                    height: 4.5,
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }

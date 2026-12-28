@@ -75,4 +75,48 @@ void main() {
     expect(find.text('Timetable'), findsWidgets);
     expect(find.text('Academics'), findsWidgets);
   });
+
+  testWidgets('Academics Marks tab renders Performance Radar and collapsible accordion', (tester) async {
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Navigate to Academics tab
+    await tester.tap(find.text('Academics').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Performance Radar'), findsOneWidget);
+    // All subjects start collapsed by default
+    expect(find.text('MST 1'), findsNothing);
+
+    // Scroll down so Operating Systems clears the floating dock overlay
+    await tester.drag(find.text('Performance Radar'), const Offset(0, -260));
+    await tester.pumpAndSettle();
+
+    // Tap Operating Systems card header to expand its components
+    await tester.tap(find.text('Operating Systems (23CSH-312)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('MST 1'), findsOneWidget);
+    expect(find.text('Assignment 1'), findsOneWidget);
+  });
 }
