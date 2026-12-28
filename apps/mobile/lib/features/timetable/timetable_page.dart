@@ -172,6 +172,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                     mergedSlots,
                     attendance: snap.attendance,
                     targetPercent: prefs.targetAttendance,
+                    subjectGoals: prefs.subjectGoals,
                     classNotes: prefs.classNotes,
                     use24Hour: use24Hour,
                     isViewingToday: isViewingToday,
@@ -187,6 +188,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     List<MergedTimetableSlot> slots, {
     required List<SubjectAttendance> attendance,
     required double targetPercent,
+    required Map<String, int> subjectGoals,
     required Map<String, String> classNotes,
     required bool use24Hour,
     required bool isViewingToday,
@@ -237,6 +239,12 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             : 0.0;
 
         final att = matchAttendanceForSlot(slot.primary, attendance);
+        final slotTarget = att != null
+            ? (subjectGoals[normalizeSubjectGoalKey(att.subjectCode)]
+                    ?.clamp(60, 95)
+                    .toDouble() ??
+                targetPercent)
+            : targetPercent;
         final noteText = classNotes[slot.noteKey] ?? '';
         final room = formatRoomLabel(slot.room);
         final group = formatGroupLabel(slot.group);
@@ -255,7 +263,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             ctx,
             slot: slot,
             attendance: att,
-            targetPercent: targetPercent,
+            targetPercent: slotTarget,
             use24Hour: use24Hour,
             initialNote: noteText,
             onSaveNote: (text) => _saveNote(slot.noteKey, text),
@@ -343,7 +351,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                               const SizedBox(width: 6),
                               _AttendanceCornerPill(
                                 attendance: att,
-                                targetPercent: targetPercent,
+                                targetPercent: slotTarget,
                               ),
                             ],
                           ],

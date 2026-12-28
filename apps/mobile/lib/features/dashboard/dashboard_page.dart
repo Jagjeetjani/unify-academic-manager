@@ -44,6 +44,7 @@ class DashboardPage extends ConsumerWidget {
       subjects: snap.attendance,
       hiddenCodes: state.preferences.hiddenSubjectCodes,
       targetPercent: target,
+      subjectGoals: state.preferences.subjectGoals,
     );
     final overallColor = stats.overallPercentage == null
         ? CuPalette.secondaryLabel(context)

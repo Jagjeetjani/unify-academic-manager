@@ -97,6 +97,7 @@ class AppPreferences {
     this.autoSolveCaptcha = true,
     this.use24HourTime = false,
     this.classNotes = const {},
+    this.subjectGoals = const {},
   });
 
   final double targetAttendance;
@@ -113,6 +114,7 @@ class AppPreferences {
   final bool autoSolveCaptcha;
   final bool use24HourTime;
   final Map<String, String> classNotes;
+  final Map<String, int> subjectGoals;
 
   AppPreferences copyWith({
     double? targetAttendance,
@@ -129,6 +131,7 @@ class AppPreferences {
     bool? autoSolveCaptcha,
     bool? use24HourTime,
     Map<String, String>? classNotes,
+    Map<String, int>? subjectGoals,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -146,6 +149,7 @@ class AppPreferences {
         autoSolveCaptcha: autoSolveCaptcha ?? this.autoSolveCaptcha,
         use24HourTime: use24HourTime ?? this.use24HourTime,
         classNotes: classNotes ?? this.classNotes,
+        subjectGoals: subjectGoals ?? this.subjectGoals,
       );
 
   Map<String, dynamic> toJson() => {
@@ -163,6 +167,7 @@ class AppPreferences {
         'autoSolveCaptcha': autoSolveCaptcha,
         'use24HourTime': use24HourTime,
         'classNotes': classNotes,
+        'subjectGoals': subjectGoals,
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -186,6 +191,13 @@ class AppPreferences {
         use24HourTime: j['use24HourTime'] as bool? ?? false,
         classNotes: (j['classNotes'] as Map<dynamic, dynamic>? ?? const {}).map(
           (k, v) => MapEntry(k.toString(), v.toString()),
+        ),
+        subjectGoals:
+            (j['subjectGoals'] as Map<dynamic, dynamic>? ?? const {}).map(
+          (k, v) => MapEntry(
+            k.toString().trim().toUpperCase(),
+            (v as num).round().clamp(60, 95),
+          ),
         ),
       );
 }
