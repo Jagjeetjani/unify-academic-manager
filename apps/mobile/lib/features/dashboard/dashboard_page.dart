@@ -1,28 +1,106 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../mess/mess_pass_sheet.dart';
 import '../shell/main_shell.dart';
 import '../timetable/class_detail_sheet.dart';
 import '../timetable/timetable_helpers.dart';
+import 'home_context_resolver.dart';
+import 'sync_diff_engine.dart';
 
-class DashboardPage extends ConsumerWidget {
+/// Adaptive, time-aware `Home` tab (strictly zero CGPA/SGPA and zero overall attendance %).
+class DashboardPage extends ConsumerStatefulWidget {
   const DashboardPage({super.key});
 
-  static const _dayShort = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  @override
+  ConsumerState<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends ConsumerState<DashboardPage> {
+  Timer? _tickTimer;
+  late final PageController _heroController = PageController();
+  int _heroPage = 0;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void initState() {
+    super.initState();
+    _tickTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tickTimer?.cancel();
+    _tickTimer = null;
+    _heroController.dispose();
+    super.dispose();
+  }
+
+  Color _toneColor(BuildContext context, HomeAccentTone tone) => switch (tone) {
+        HomeAccentTone.red => CuPalette.red(context),
+        HomeAccentTone.blue => CuPalette.blue(context),
+        HomeAccentTone.orange => CuPalette.orange(context),
+        HomeAccentTone.green => CuPalette.green(context),
+        HomeAccentTone.indigo => CuPalette.indigoColor(context),
+        HomeAccentTone.neutral => CuPalette.secondaryLabel(context),
+      };
+
+  Color _changeDotColor(BuildContext context, SyncChangeKind kind) =>
+      switch (kind) {
+        SyncChangeKind.attendanceAbsent => CuPalette.red(context),
+        SyncChangeKind.attendancePresent => CuPalette.green(context),
+        SyncChangeKind.attendanceLeave => CuPalette.blue(context),
+        SyncChangeKind.marksPosted => CuPalette.blue(context),
+        SyncChangeKind.leaveUpdated => CuPalette.orange(context),
+        SyncChangeKind.datesheetUpdated => CuPalette.indigoColor(context),
+      };
+
+  void _openClassSheet(
+    BuildContext context,
+    MergedTimetableSlot slot,
+    List<SubjectAttendance> attendance,
+    AppPreferences prefs,
+    AppController ctrl,
+  ) {
+    final att = matchAttendanceForSlot(slot.primary, attendance);
+    final goal = att != null
+        ? effectiveGoalPercentForSubject(prefs, att.subjectCode)
+        : prefs.targetAttendance;
+    showClassDetailSheet(
+      context,
+      slot: slot,
+      attendance: att,
+      targetPercent: goal,
+      use24Hour: prefs.use24HourTime,
+      initialNote: prefs.classNotes[slot.noteKey] ?? '',
+      onSaveNote: (text) {
+        final nextNotes = Map<String, String>.from(prefs.classNotes);
+        if (text.isEmpty) {
+          nextNotes.remove(slot.noteKey);
+        } else {
+          nextNotes[slot.noteKey] = text;
+        }
+        ctrl.updatePreferences(prefs.copyWith(classNotes: nextNotes));
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
     final snap = state.snapshot;
     if (snap == null) {
       return const EmptyHint(
-        icon: Icons.school_outlined,
+        icon: Icons.home_outlined,
         title: 'No data',
         subtitle: '',
       );
@@ -31,58 +109,60 @@ class DashboardPage extends ConsumerWidget {
     final ctrl = ref.read(appControllerProvider.notifier);
     final prefs = state.preferences;
     final isDark = CuPalette.isDark(context);
-    final target = prefs.targetAttendance;
     final hideValues = prefs.hideCgpa;
     final use24Hour = prefs.use24HourTime;
-
     final now = DateTime.now();
-    final dateKicker = DateFormat('EEEE, MMM d').format(now).toUpperCase();
-    final todayKey = _dayShort[now.weekday - 1];
-    final todayRaw = snap.timetable
-        .where((s) => s.dayOfWeek == todayKey)
-        .toList()
-      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
-    final todayMerged = mergeConsecutiveSlots(todayRaw);
-    final nowMins = now.hour * 60 + now.minute;
-    final activeSlot = todayMerged.where((s) => s.endMinutes > nowMins).firstOrNull;
-    final isLive = activeSlot != null && activeSlot.startMinutes <= nowMins;
 
-    final nextDayPreview = activeSlot == null
-        ? _findNextScheduledSlot(snap.timetable, now)
-        : null;
-
-    final stats = computeOverallAttendance(
-      subjects: snap.attendance,
-      hiddenCodes: prefs.hiddenSubjectCodes,
-      targetPercent: target,
-      subjectGoals: prefs.subjectGoals,
+    final hasHostelMess = snap.hostel?.isAllocated == true ||
+        (snap.hostel?.messName.trim().isNotEmpty ?? false);
+    final heroCards = HomeContextResolver.resolve(
+      now: now,
+      timetableEntries: snap.timetable,
+      attendanceSubjects: snap.attendance,
+      datesheetEntries: snap.dateSheet,
+      prefs: prefs,
+      hasHostelMess: hasHostelMess,
     );
-    final shortSorted = [...stats.shortSubjects]
+    final safePage = _heroPage.clamp(0, (heroCards.length - 1).clamp(0, 10));
+
+    final shortTodayCodes = HomeContextResolver.todayShortSubjectCodes(
+      now: now,
+      timetableEntries: snap.timetable,
+      attendanceSubjects: snap.attendance,
+      prefs: prefs,
+    );
+    final shortSubjects = snap.attendance
+        .where((a) {
+          if (prefs.hiddenSubjectCodes.contains(a.subjectCode)) return false;
+          if (a.delivered <= 0) return false;
+          final goal = effectiveGoalPercentForSubject(prefs, a.subjectCode);
+          return a.percentage < goal;
+        })
+        .toList()
       ..sort((a, b) => a.percentage.compareTo(b.percentage));
 
-    final overallColor = stats.overallPercentage == null
-        ? CuPalette.secondaryLabel(context)
-        : CuPalette.attendanceColor(
-            stats.overallPercentage!,
-            target,
-            dark: isDark,
-          );
-    final recentNotices = snap.notices.take(3).toList();
-    final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
-
-    final heroAtt = activeSlot != null
-        ? matchAttendanceForSlot(activeSlot.primary, snap.attendance)
+    final storedChanges = SyncDiffEngine.decode(prefs.lastSyncChangesJson);
+    final changes = storedChanges.isNotEmpty
+        ? storedChanges.take(3).toList()
+        : (state.isDemoMode
+            ? SyncDiffEngine.demoChanges(now).take(3).toList()
+            : const <SyncChangeItem>[]);
+    final sinceDt = DateTime.tryParse(prefs.lastSyncChangesAtIso) ??
+        (changes.isNotEmpty
+            ? DateTime.tryParse(changes.first.createdAtIso)
+            : null);
+    final sinceLabel = sinceDt != null
+        ? 'Since ${formatClassTime('${sinceDt.hour * 60 + sinceDt.minute}', use24Hour: use24Hour)}'
         : null;
-    final heroGoal = heroAtt != null
-        ? effectiveGoalPercentForSubject(prefs, heroAtt.subjectCode)
-        : target;
-    final heroRailColor = activeSlot == null
-        ? CuPalette.green(context)
-        : (isLive ? CuPalette.red(context) : CuPalette.blue(context));
 
     final isSyncedOk = !state.isSyncing &&
         state.errorMessage == null &&
         state.syncWarnings.isEmpty;
+    final syncLabel = state.isSyncing ? 'SYNCING' : 'SYNCED';
+    final dateKicker =
+        '${DateFormat('EEEE, MMM d').format(now).toUpperCase()} · $syncLabel';
+    final unreadNotices = state.unreadNoticesCount;
+    final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       body: SafeArea(
@@ -92,7 +172,7 @@ class DashboardPage extends ConsumerWidget {
           child: ListView(
             padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
             children: [
-              // Apple Health-style header: date kicker + Summary + 3 System Blue icons
+              // Header: Date + Sync kicker, Home title, and exactly 2 System Blue icons
               Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -102,13 +182,15 @@ class DashboardPage extends ConsumerWidget {
                       children: [
                         Text(
                           dateKicker,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: CuType.kicker.copyWith(
                             color: CuPalette.secondaryLabel(context),
                           ),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Summary',
+                          'Home',
                           style: CuType.largeTitle.copyWith(
                             color: CuPalette.label(context),
                           ),
@@ -170,18 +252,6 @@ class DashboardPage extends ConsumerWidget {
                       color: CuPalette.blue(context),
                     ),
                   ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: 'Digital ID',
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      context.push('/profile');
-                    },
-                    icon: Icon(
-                      Icons.badge_outlined,
-                      color: CuPalette.blue(context),
-                    ),
-                  ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -226,363 +296,201 @@ class DashboardPage extends ConsumerWidget {
                 const SizedBox(height: 12),
               ],
 
-              // UP NEXT / LIVE NOW Hero Card with 3dp left accent rail
-              CuGroupedCard(
-                padding: EdgeInsets.zero,
-                onTap: () {
-                  if (activeSlot == null) {
-                    context.go('/timetable');
-                    return;
-                  }
-                  showClassDetailSheet(
+              // ZONE 1 — Adaptive "Now" Hero Card (swipeable when > 1 context exists)
+              if (heroCards.length == 1)
+                _HeroContextCard(
+                  data: heroCards.first,
+                  hideValues: hideValues,
+                  toneColor: _toneColor(context, heroCards.first.accentTone),
+                  rightToneColor:
+                      _toneColor(context, heroCards.first.rightBadgeTone),
+                  dockedToneColor: heroCards.first.dockedStrip != null
+                      ? _toneColor(
+                          context,
+                          heroCards.first.dockedStrip!.attendanceTone,
+                        )
+                      : CuPalette.secondaryLabel(context),
+                  onTapCard: () => _handleHeroTap(
                     context,
-                    slot: activeSlot,
-                    attendance: heroAtt,
-                    targetPercent: heroGoal,
-                    use24Hour: use24Hour,
-                    initialNote: prefs.classNotes[activeSlot.noteKey] ?? '',
-                    onSaveNote: (text) {
-                      final nextNotes = Map<String, String>.from(prefs.classNotes);
-                      if (text.isEmpty) {
-                        nextNotes.remove(activeSlot.noteKey);
-                      } else {
-                        nextNotes[activeSlot.noteKey] = text;
-                      }
-                      ctrl.updatePreferences(
-                        prefs.copyWith(classNotes: nextNotes),
+                    heroCards.first,
+                    snap.attendance,
+                    prefs,
+                    ctrl,
+                  ),
+                  onTapDocked: () => _handleDockedTap(
+                    context,
+                    heroCards.first.dockedStrip,
+                    snap.attendance,
+                    prefs,
+                    ctrl,
+                  ),
+                  onTapQr: () => showMessPassSheet(context),
+                )
+              else ...[
+                SizedBox(
+                  height: _estimateHeroHeight(heroCards[safePage]),
+                  child: PageView.builder(
+                    controller: _heroController,
+                    itemCount: heroCards.length,
+                    onPageChanged: (i) => setState(() => _heroPage = i),
+                    itemBuilder: (_, i) {
+                      final card = heroCards[i];
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: _HeroContextCard(
+                          data: card,
+                          hideValues: hideValues,
+                          toneColor: _toneColor(context, card.accentTone),
+                          rightToneColor:
+                              _toneColor(context, card.rightBadgeTone),
+                          dockedToneColor: card.dockedStrip != null
+                              ? _toneColor(
+                                  context,
+                                  card.dockedStrip!.attendanceTone,
+                                )
+                              : CuPalette.secondaryLabel(context),
+                          onTapCard: () => _handleHeroTap(
+                            context,
+                            card,
+                            snap.attendance,
+                            prefs,
+                            ctrl,
+                          ),
+                          onTapDocked: () => _handleDockedTap(
+                            context,
+                            card.dockedStrip,
+                            snap.attendance,
+                            prefs,
+                            ctrl,
+                          ),
+                          onTapQr: () => showMessPassSheet(context),
+                        ),
                       );
                     },
-                  );
-                },
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(width: 3.0, color: heroRailColor),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SizedBox(
-                                width: double.infinity,
-                                child: Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  alignment: WrapAlignment.spaceBetween,
-                                  children: [
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          activeSlot == null
-                                              ? 'TODAY'
-                                              : (isLive ? 'LIVE NOW' : 'UP NEXT'),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: CuType.kicker.copyWith(
-                                            color: activeSlot == null
-                                                ? CuPalette.secondaryLabel(context)
-                                                : heroRailColor,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        StatusPill(
-                                          label: activeSlot == null
-                                              ? (todayRaw.isEmpty ? 'FREE' : 'DONE')
-                                              : (isLive
-                                                  ? '${_fmtDiff(activeSlot.endMinutes - nowMins)} left'
-                                                  : 'IN ${_fmtDiffUpper(activeSlot.startMinutes - nowMins)}'),
-                                          color: heroRailColor,
-                                        ),
-                                      ],
-                                    ),
-                                    if (heroAtt != null && heroAtt.delivered > 0)
-                                      StatusPill(
-                                        label: hideValues
-                                            ? '••%'
-                                            : '${heroAtt.percentage.round()}%',
-                                        color: hideValues
-                                            ? CuPalette.secondaryLabel(context)
-                                            : CuPalette.attendanceColor(
-                                                heroAtt.percentage,
-                                                heroGoal,
-                                                dark: isDark,
-                                              ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              if (activeSlot == null) ...[
-                                Text(
-                                  todayRaw.isEmpty
-                                      ? 'No classes scheduled today'
-                                      : 'All done for today',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 17.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.3,
-                                    color: CuPalette.label(context),
-                                  ),
-                                ),
-                                if (nextDayPreview != null) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Next: ${nextDayPreview.dayOfWeek} · ${formatClassTime(nextDayPreview.startTime, use24Hour: use24Hour)} · ${nextDayPreview.subjectName}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      color: CuPalette.secondaryLabel(context),
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ] else ...[
-                                Text(
-                                  activeSlot.subjectName,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 17.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.3,
-                                    height: 1.2,
-                                    color: CuPalette.label(context),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  [
-                                    formatTimeRange(
-                                      activeSlot.startTime,
-                                      activeSlot.endTime,
-                                      use24Hour: use24Hour,
-                                    ),
-                                    formatRoomLabel(activeSlot.room),
-                                    if (activeSlot.isMerged)
-                                      '${activeSlot.slotCount} slots',
-                                  ].join(' · '),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    color: CuPalette.secondaryLabel(context),
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                                if (isLive) ...[
-                                  const SizedBox(height: 10),
-                                  CuSlimProgressBar(
-                                    progress: ((nowMins - activeSlot.startMinutes) /
-                                            (activeSlot.endMinutes -
-                                                    activeSlot.startMinutes)
-                                                .clamp(1, 300))
-                                        .clamp(0.0, 1.0),
-                                    color: CuPalette.red(context),
-                                    height: 4.5,
-                                  ),
-                                ],
-                              ],
-                              const SizedBox(height: 10),
-                              Divider(
-                                height: 0.6,
-                                thickness: 0.6,
-                                color: CuPalette.separator(context),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                todayRaw.isEmpty
-                                    ? 'Today · 0 classes'
-                                    : 'Today · ${todayRaw.length} class${todayRaw.length == 1 ? '' : 'es'} · Ends ${formatClassTime(todayRaw.last.endTime, use24Hour: use24Hour)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  color: CuPalette.secondaryLabel(context),
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-
-              // Full-Width ATTENDANCE Standing Card (strictly NO CGPA/SGPA on Summary)
-              CuGroupedCard(
-                padding: const EdgeInsets.all(15),
-                onTap: () => context.go('/attendance'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          Text(
-                            'ATTENDANCE',
-                            style: CuType.kicker.copyWith(
-                              color: CuPalette.secondaryLabel(context),
-                            ),
-                          ),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 4,
-                            children: [
-                              StatusPill(
-                                label: !stats.hasClasses
-                                    ? 'No classes'
-                                    : (stats.isOnTrack
-                                        ? 'All safe'
-                                        : '${shortSorted.length} short'),
-                                color: !stats.hasClasses
-                                    ? CuPalette.secondaryLabel(context)
-                                    : (stats.isOnTrack
-                                        ? CuPalette.green(context)
-                                        : CuPalette.orange(context)),
-                              ),
-                              StatusPill(
-                                label: 'Goal ${target.round()}%',
-                                color: CuPalette.secondaryLabel(context),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 2,
-                      crossAxisAlignment: WrapCrossAlignment.end,
-                      children: [
-                        Text(
-                          hideValues
-                              ? '•••%'
-                              : (stats.overallPercentage == null
-                                  ? '—'
-                                  : '${stats.overallPercentage!.toStringAsFixed(1)}%'),
-                          style: TextStyle(
-                            fontSize: 30,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.6,
-                            height: 1.05,
-                            color: hideValues
-                                ? CuPalette.secondaryLabel(context)
-                                : CuPalette.label(context),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
-                          child: Text(
-                            hideValues
-                                ? 'Hidden'
-                                : '${stats.totalEffectiveAttended} / ${stats.totalDelivered} classes',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: CuPalette.secondaryLabel(context),
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    CuGoalTickProgressBar(
-                      progress: hideValues || stats.overallPercentage == null
-                          ? 0.0
-                          : (stats.overallPercentage! / 100.0).clamp(0.0, 1.0),
-                      goalPercent: target,
-                      color: hideValues
-                          ? CuPalette.secondaryLabel(context)
-                          : overallColor,
-                      height: 6.0,
-                    ),
-                  ],
-                ),
-              ),
-
-              // ATTENTION NEEDED Section (omitted cleanly when zero short subjects)
-              if (shortSorted.isNotEmpty) ...[
-                CuSectionHeader(
-                  title: 'Attention Needed',
-                  padding: const EdgeInsets.fromLTRB(4, 18, 4, 6),
-                  trailing: shortSorted.length > 4
-                      ? TextButton(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                          ),
-                          onPressed: () => context.go('/attendance'),
-                          child: Text(
-                            'View all ${shortSorted.length}',
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                        )
-                      : null,
-                ),
-                CuInsetGroupedList(
-                  dividerIndent: 14,
-                  children: [
-                    for (final s in shortSorted.take(4))
-                      _AttentionRow(
-                        subject: s,
-                        goalPercent: effectiveGoalPercentForSubject(
-                          prefs,
-                          s.subjectCode,
-                        ),
-                        hideValues: hideValues,
-                        onTap: () => context.push(
-                          '/attendance/${Uri.encodeComponent(s.subjectCode)}',
+                    for (var i = 0; i < heroCards.length; i++)
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        width: i == safePage ? 14 : 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: i == safePage
+                              ? CuPalette.blue(context)
+                              : CuPalette.secondaryFill(context),
+                          borderRadius: BorderRadius.circular(999),
                         ),
                       ),
                   ],
                 ),
               ],
+              const SizedBox(height: 14),
 
-              // RECENT NOTICES Section (when notices exist in local store)
-              if (recentNotices.isNotEmpty) ...[
-                CuSectionHeader(
-                  title: 'Recent Notices',
-                  padding: const EdgeInsets.fromLTRB(4, 18, 4, 6),
-                  trailing: TextButton(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
+              // ZONE 2 — 4-Tile Quick Access Row (NO header, NO Mess QR duplicate)
+              Row(
+                children: [
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.badge_rounded,
+                      color: CuPalette.blue(context),
+                      label: 'Digital ID',
+                      onTap: () => context.push('/profile'),
                     ),
-                    onPressed: () => context.push('/notices'),
-                    child: const Text('See all', style: TextStyle(fontSize: 12.5)),
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.event_available_rounded,
+                      color: CuPalette.orange(context),
+                      label: 'Datesheet',
+                      onTap: () => context.push('/datesheet'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.notifications_rounded,
+                      color: CuPalette.red(context),
+                      label: 'Notices',
+                      showDot: unreadNotices > 0,
+                      onTap: () => context.push('/notices'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.event_note_rounded,
+                      color: CuPalette.teal(context),
+                      label: 'Leaves',
+                      onTap: () => context.push('/leaves'),
+                    ),
+                  ),
+                ],
+              ),
+
+              // ZONE 3 — SUBJECT RISK WATCH (strictly NO overall % and NO CGPA)
+              const CuSectionHeader(
+                title: 'Subject Risk Watch',
+                padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+              ),
+              if (shortSubjects.isEmpty)
+                CuGroupedCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 13,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 20,
+                        color: CuPalette.green(context),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'All subjects meet attendance goals',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: CuPalette.label(context),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      StatusPill(
+                        label: 'All Safe',
+                        color: CuPalette.green(context),
+                      ),
+                    ],
+                  ),
+                )
+              else
                 CuInsetGroupedList(
                   dividerIndent: 14,
                   children: [
-                    for (final n in recentNotices)
+                    for (final s in shortSubjects.take(4))
+                      _RiskWatchRow(
+                        subject: s,
+                        goalPercent:
+                            effectiveGoalPercentForSubject(prefs, s.subjectCode),
+                        isToday: shortTodayCodes
+                            .contains(normalizeSubjectGoalKey(s.subjectCode)),
+                        hideValues: hideValues,
+                        onTap: () => context.push(
+                          '/attendance/${Uri.encodeComponent(s.subjectCode)}',
+                        ),
+                      ),
+                    if (shortSubjects.length > 4)
                       InkWell(
-                        onTap: () => context.push('/notices'),
+                        onTap: () => context.go('/attendance'),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -591,37 +499,15 @@ class DashboardPage extends ConsumerWidget {
                           child: Row(
                             children: [
                               Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      n.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: CuType.rowTitle.copyWith(
-                                        fontSize: 14.2,
-                                        color: CuPalette.label(context),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      [
-                                        if (n.category.trim().isNotEmpty)
-                                          n.category.trim(),
-                                        if (n.date.trim().isNotEmpty)
-                                          n.date.trim(),
-                                      ].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: CuPalette.secondaryLabel(context),
-                                      ),
-                                    ),
-                                  ],
+                                child: Text(
+                                  'View all ${shortSubjects.length} short',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: CuPalette.blue(context),
+                                  ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
                               Icon(
                                 Icons.chevron_right_rounded,
                                 size: 18,
@@ -633,7 +519,104 @@ class DashboardPage extends ConsumerWidget {
                       ),
                   ],
                 ),
-              ],
+
+              // ZONE 4 — WHAT CHANGED (Smart CUIMS Sync Diff Feed)
+              CuSectionHeader(
+                title: 'What Changed',
+                padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+                trailing: sinceLabel != null
+                    ? Text(
+                        sinceLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: CuPalette.secondaryLabel(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      )
+                    : null,
+              ),
+              if (changes.isEmpty)
+                CuGroupedCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
+                  child: Text(
+                    "No changes since last sync · You're up to date",
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                )
+              else
+                CuInsetGroupedList(
+                  dividerIndent: 30,
+                  children: [
+                    for (final item in changes)
+                      InkWell(
+                        onTap: () => context.push(item.route),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 11,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: _changeDotColor(context, item.kind),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: CuType.rowTitle.copyWith(
+                                        fontSize: 13.8,
+                                        color: CuPalette.label(context),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1.5),
+                                    Text(
+                                      hideValues &&
+                                              item.maskedSubtitle.isNotEmpty
+                                          ? item.maskedSubtitle
+                                          : item.subtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: CuPalette.secondaryLabel(context),
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                size: 18,
+                                color: CuPalette.tertiaryLabel(context),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
             ],
           ),
         ),
@@ -641,37 +624,340 @@ class DashboardPage extends ConsumerWidget {
     );
   }
 
-  static String _fmtDiff(int m) => m < 60 ? '${m}m' : '${m ~/ 60}h ${m % 60}m';
+  double _estimateHeroHeight(HomeHeroCardData data) {
+    var h = 156.0;
+    if (data.progress != null) h += 16.0;
+    if (data.dockedStrip != null) h += 40.0;
+    return h;
+  }
 
-  static String _fmtDiffUpper(int m) =>
-      m < 60 ? '$m MIN' : '${m ~/ 60}H ${m % 60}M';
-
-  static TimetableSlot? _findNextScheduledSlot(
-    List<TimetableSlot> timetable,
-    DateTime now,
+  void _handleHeroTap(
+    BuildContext context,
+    HomeHeroCardData card,
+    List<SubjectAttendance> attendance,
+    AppPreferences prefs,
+    AppController ctrl,
   ) {
-    if (timetable.isEmpty) return null;
-    for (var offset = 1; offset <= 7; offset++) {
-      final dt = now.add(Duration(days: offset));
-      final key = _dayShort[dt.weekday - 1];
-      final slots = timetable.where((s) => s.dayOfWeek == key).toList()
-        ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
-      if (slots.isNotEmpty) return slots.first;
+    switch (card.mode) {
+      case HomeContextMode.exam:
+        context.push('/datesheet');
+      case HomeContextMode.meal:
+        showMessPassSheet(context);
+      case HomeContextMode.classHours:
+      case HomeContextMode.dayBrief:
+        if (card.slot != null) {
+          _openClassSheet(context, card.slot!, attendance, prefs, ctrl);
+        } else {
+          context.go('/timetable');
+        }
     }
-    return null;
+  }
+
+  void _handleDockedTap(
+    BuildContext context,
+    HomeDockedStrip? strip,
+    List<SubjectAttendance> attendance,
+    AppPreferences prefs,
+    AppController ctrl,
+  ) {
+    if (strip == null) return;
+    switch (strip.action) {
+      case HomeDockedAction.qr:
+        showMessPassSheet(context);
+      case HomeDockedAction.datesheet:
+        context.push('/datesheet');
+      case HomeDockedAction.timetable:
+        context.go('/timetable');
+      case HomeDockedAction.classDetail:
+        if (strip.slot != null) {
+          _openClassSheet(context, strip.slot!, attendance, prefs, ctrl);
+        }
+      case HomeDockedAction.none:
+        break;
+    }
   }
 }
 
-class _AttentionRow extends StatelessWidget {
-  const _AttentionRow({
+class _HeroContextCard extends StatelessWidget {
+  const _HeroContextCard({
+    required this.data,
+    required this.hideValues,
+    required this.toneColor,
+    required this.rightToneColor,
+    required this.dockedToneColor,
+    required this.onTapCard,
+    required this.onTapDocked,
+    required this.onTapQr,
+  });
+
+  final HomeHeroCardData data;
+  final bool hideValues;
+  final Color toneColor;
+  final Color rightToneColor;
+  final Color dockedToneColor;
+  final VoidCallback onTapCard;
+  final VoidCallback onTapDocked;
+  final VoidCallback onTapQr;
+
+  @override
+  Widget build(BuildContext context) {
+    final docked = data.dockedStrip;
+
+    return CuGroupedCard(
+      padding: EdgeInsets.zero,
+      onTap: onTapCard,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(width: 3.5, color: toneColor),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                data.kicker,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: CuType.kicker.copyWith(color: toneColor),
+                              ),
+                              StatusPill(
+                                label: data.badgeLabel,
+                                color: toneColor,
+                              ),
+                            ],
+                          ),
+                          if (data.showOpenQrButton)
+                            GestureDetector(
+                              onTap: onTapQr,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: CuPalette.blue(context),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text(
+                                  'Open QR',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (data.rightBadgeLabel != null)
+                            StatusPill(
+                              label: hideValues &&
+                                      data.rightBadgeLabel!.contains('%')
+                                  ? '••%'
+                                  : data.rightBadgeLabel!,
+                              color: hideValues &&
+                                      data.rightBadgeLabel!.contains('%')
+                                  ? CuPalette.secondaryLabel(context)
+                                  : rightToneColor,
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      data.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                        height: 1.18,
+                        color: CuPalette.label(context),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      data.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: CuPalette.secondaryLabel(context),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (data.progress != null) ...[
+                      const SizedBox(height: 9),
+                      CuSlimProgressBar(
+                        progress: data.progress!,
+                        color: toneColor,
+                        height: 4.5,
+                      ),
+                    ],
+                    if (docked != null) ...[
+                      const SizedBox(height: 10),
+                      Divider(
+                        height: 0.6,
+                        thickness: 0.6,
+                        color: CuPalette.separator(context),
+                      ),
+                      const SizedBox(height: 8),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: docked.action == HomeDockedAction.none
+                            ? null
+                            : onTapDocked,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                docked.text,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: CuPalette.secondaryLabel(context),
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (docked.attendancePercent != null) ...[
+                              const SizedBox(width: 6),
+                              StatusPill(
+                                label: hideValues
+                                    ? '••%'
+                                    : '${docked.attendancePercent}%',
+                                color: hideValues
+                                    ? CuPalette.secondaryLabel(context)
+                                    : dockedToneColor,
+                              ),
+                            ] else if (docked.actionLabel != null) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                '${docked.actionLabel} ›',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: CuPalette.blue(context),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickTile extends StatelessWidget {
+  const _QuickTile({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.onTap,
+    this.showDot = false,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String label;
+  final VoidCallback onTap;
+  final bool showDot;
+
+  @override
+  Widget build(BuildContext context) => CuGroupedCard(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+        radius: 14,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                CuAppIconBadge(
+                  icon: icon,
+                  color: color,
+                  size: 32,
+                  iconSize: 18,
+                ),
+                if (showDot)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: CuPalette.red(context),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: CuPalette.cardBg(context),
+                          width: 1.4,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: CuPalette.label(context),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+class _RiskWatchRow extends StatelessWidget {
+  const _RiskWatchRow({
     required this.subject,
     required this.goalPercent,
+    required this.isToday,
     required this.hideValues,
     required this.onTap,
   });
 
   final SubjectAttendance subject;
   final double goalPercent;
+  final bool isToday;
   final bool hideValues;
   final VoidCallback onTap;
 
@@ -691,21 +977,34 @@ class _AttentionRow extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: Text(
-                subject.subjectName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: CuType.rowTitle.copyWith(
-                  fontSize: 14.5,
-                  color: CuPalette.label(context),
-                ),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      subject.subjectName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: CuType.rowTitle.copyWith(
+                        fontSize: 14.2,
+                        color: CuPalette.label(context),
+                      ),
+                    ),
+                  ),
+                  if (isToday) ...[
+                    const SizedBox(width: 6),
+                    StatusPill(
+                      label: 'Today',
+                      color: CuPalette.blue(context),
+                    ),
+                  ],
+                ],
               ),
             ),
             const SizedBox(width: 8),
             Text(
               hideValues ? '••%' : '${subject.percentage.toStringAsFixed(1)}%',
               style: TextStyle(
-                fontSize: 13.5,
+                fontSize: 13.2,
                 fontWeight: FontWeight.w700,
                 color: hideValues ? CuPalette.secondaryLabel(context) : red,
                 fontFeatures: const [FontFeature.tabularFigures()],

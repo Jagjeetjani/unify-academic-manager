@@ -14,6 +14,7 @@ import '../services/debug_capture_service.dart';
 import '../services/notification_service.dart';
 import '../services/secure_credentials.dart';
 import '../services/widget_sync_service.dart';
+import '../../features/dashboard/sync_diff_engine.dart';
 
 class AppState {
   const AppState({
@@ -554,11 +555,14 @@ class AppController extends StateNotifier<AppState> {
       }
       await _persistCookiesIfLive(adapter);
       final snap = res.dataOrNull!;
+      final prevSnap = state.snapshot;
+      final nextPrefs = _recordSyncDiff(prevSnap, snap);
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
       state = state.copyWith(
         isSyncing: false,
         snapshot: snap,
+        preferences: nextPrefs,
         syncStage: '',
         syncProgress: 1.0,
         alerts: alerts,
@@ -648,6 +652,8 @@ class AppController extends StateNotifier<AppState> {
       }
       await _persistCookiesIfLive(adapter);
       final snap = res.dataOrNull!;
+      final prevSnap = state.snapshot;
+      final nextPrefs = _recordSyncDiff(prevSnap, snap);
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
       state = state.copyWith(
@@ -655,6 +661,7 @@ class AppController extends StateNotifier<AppState> {
         syncStage: '',
         syncProgress: 1.0,
         snapshot: snap,
+        preferences: nextPrefs,
         alerts: alerts,
         syncWarnings: snap.syncWarnings,
       );
@@ -1376,6 +1383,29 @@ class AppController extends StateNotifier<AppState> {
     );
   }
 
+  AppPreferences _recordSyncDiff(
+    AcademicSnapshot? previous,
+    AcademicSnapshot next,
+  ) {
+    final prefs = state.preferences;
+    if (previous == null || previous.portalId != next.portalId) {
+      return prefs;
+    }
+    final now = DateTime.now();
+    final diff = SyncDiffEngine.computeDiff(
+      previous: previous,
+      next: next,
+      syncTime: now,
+    );
+    if (diff.isEmpty) return prefs;
+    final updated = prefs.copyWith(
+      lastSyncChangesJson: diff.map((e) => e.toJson()).toList(),
+      lastSyncChangesAtIso: now.toIso8601String(),
+    );
+    _db?.savePreferences(updated);
+    return updated;
+  }
+
   Future<void> signOut({bool wipeLocalData = false}) async {
     await _activeAdapter?.logout();
     await _creds.clearCuimsCredentials();
@@ -1388,12 +1418,21 @@ class AppController extends StateNotifier<AppState> {
       // so the next student signing in never sees the previous student's data.
       _db?.clearAccountData();
     }
+    final clearedPrefs = wipeLocalData
+        ? const AppPreferences()
+        : state.preferences.copyWith(
+            lastSyncChangesJson: const [],
+            lastSyncChangesAtIso: '',
+          );
+    if (!wipeLocalData) {
+      _db?.savePreferences(clearedPrefs);
+    }
     state = state.copyWith(
       clearSnapshot: true,
       clearError: true,
       syncWarnings: const [],
       isUnlocked: true,
-      preferences: wipeLocalData ? const AppPreferences() : state.preferences,
+      preferences: clearedPrefs,
       alerts: const [],
       readNoticeIds: const {},
       tasks: wipeLocalData ? const [] : state.tasks,

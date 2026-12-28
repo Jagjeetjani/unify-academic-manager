@@ -71,7 +71,7 @@ void main() {
     expect(find.text('Demo Mode'), findsOneWidget);
   });
 
-  testWidgets('Authenticated demo session renders minimal dashboard', (tester) async {
+  testWidgets('Authenticated demo session renders adaptive Home tab', (tester) async {
     final demoRes = await tester.runAsync(
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
@@ -95,10 +95,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Summary'), findsWidgets);
-    expect(find.text('81.1%'), findsOneWidget);
-    expect(find.text('100.0%'), findsNothing);
-    expect(find.text('2 short'), findsOneWidget);
+    expect(find.text('Home'), findsWidgets);
+    expect(find.text('Digital ID'), findsOneWidget);
+    expect(find.text('Datesheet'), findsOneWidget);
+    expect(find.text('Notices'), findsOneWidget);
+    expect(find.text('Leaves'), findsOneWidget);
+    expect(find.text('SUBJECT RISK WATCH'), findsOneWidget);
+    expect(find.text('WHAT CHANGED'), findsOneWidget);
+    expect(find.text('81.1%'), findsNothing);
+    expect(find.text('CGPA'), findsNothing);
     expect(find.text('Attendance'), findsWidgets);
     expect(find.text('Timetable'), findsWidgets);
     expect(find.text('Academics'), findsWidgets);
@@ -457,7 +462,7 @@ void main() {
     expect(find.text('Reset Local Data'), findsOneWidget);
   });
 
-  testWidgets('Summary at 360dp omits CGPA, renders hero + goal-tick bar + Attention Needed', (tester) async {
+  testWidgets('Home at 360dp omits CGPA and overall %, renders risk watch & changes', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -488,10 +493,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Summary'), findsWidgets);
-    expect(find.text('ATTENDANCE'), findsOneWidget);
-    expect(find.byType(CuGoalTickProgressBar), findsOneWidget);
-    expect(find.text('ATTENTION NEEDED'), findsOneWidget);
+    expect(find.text('Home'), findsWidgets);
+    expect(find.text('SUBJECT RISK WATCH'), findsOneWidget);
+    expect(find.text('WHAT CHANGED'), findsOneWidget);
+    expect(find.text('81.1%'), findsNothing);
+    expect(find.byType(CuGoalTickProgressBar), findsNothing);
     expect(find.text('CGPA'), findsNothing);
     expect(find.textContaining('SGPA'), findsNothing);
   });

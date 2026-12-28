@@ -100,6 +100,8 @@ class AppPreferences {
     this.subjectGoals = const {},
     this.messMaxBrightness = true,
     this.messPassMode = 'both',
+    this.lastSyncChangesJson = const [],
+    this.lastSyncChangesAtIso = '',
   });
 
   final double targetAttendance;
@@ -120,6 +122,10 @@ class AppPreferences {
   final bool messMaxBrightness;
   /// Valid values: `'both'`, `'qr'`, `'barcode'`.
   final String messPassMode;
+  /// Up to 5 lightweight serialized sync diff items for the Home "What Changed" feed.
+  final List<Map<String, dynamic>> lastSyncChangesJson;
+  /// ISO-8601 timestamp of the sync that produced [lastSyncChangesJson].
+  final String lastSyncChangesAtIso;
 
   AppPreferences copyWith({
     double? targetAttendance,
@@ -139,6 +145,8 @@ class AppPreferences {
     Map<String, int>? subjectGoals,
     bool? messMaxBrightness,
     String? messPassMode,
+    List<Map<String, dynamic>>? lastSyncChangesJson,
+    String? lastSyncChangesAtIso,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -159,6 +167,8 @@ class AppPreferences {
         subjectGoals: subjectGoals ?? this.subjectGoals,
         messMaxBrightness: messMaxBrightness ?? this.messMaxBrightness,
         messPassMode: _normalizeMessPassMode(messPassMode ?? this.messPassMode),
+        lastSyncChangesJson: lastSyncChangesJson ?? this.lastSyncChangesJson,
+        lastSyncChangesAtIso: lastSyncChangesAtIso ?? this.lastSyncChangesAtIso,
       );
 
   static String _normalizeMessPassMode(String raw) => switch (raw.trim().toLowerCase()) {
@@ -185,6 +195,8 @@ class AppPreferences {
         'subjectGoals': subjectGoals,
         'messMaxBrightness': messMaxBrightness,
         'messPassMode': _normalizeMessPassMode(messPassMode),
+        'lastSyncChangesJson': lastSyncChangesJson,
+        'lastSyncChangesAtIso': lastSyncChangesAtIso,
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -220,5 +232,10 @@ class AppPreferences {
         messPassMode: _normalizeMessPassMode(
           j['messPassMode'] as String? ?? 'both',
         ),
+        lastSyncChangesJson: (j['lastSyncChangesJson'] as List<dynamic>? ?? const [])
+            .whereType<Map<dynamic, dynamic>>()
+            .map((m) => m.map((k, v) => MapEntry(k.toString(), v)))
+            .toList(),
+        lastSyncChangesAtIso: j['lastSyncChangesAtIso'] as String? ?? '',
       );
 }
