@@ -115,7 +115,7 @@ void main() {
       expect(allPresent.leaveCount, 0);
       expect(allPresent.projectedPercentage, closeTo(85.71, 0.05));
 
-      // Toggle first lab Absent, second lab Leave -> (8 + 2) / (10 + 4) = 10/14 = 71.4%
+      // Toggle first lab Absent (2), second lab Leave (neutral +0/+0) -> 8/12 = 66.67%
       final toggled = computePredictorProjection(
         subject: labSubject,
         lectures: twoWeeks,
@@ -128,7 +128,46 @@ void main() {
       expect(toggled.presentCount, 0);
       expect(toggled.absentCount, 2);
       expect(toggled.leaveCount, 2);
-      expect(toggled.projectedPercentage, closeTo(71.43, 0.05));
+      expect(toggled.projectedAttended, 8);
+      expect(toggled.projectedDelivered, 12);
+      expect(toggled.projectedPercentage, closeTo(66.67, 0.05));
+
+      // Leave-only keeps attendance strictly unchanged vs subject baseline (8/10 = 80%)
+      final onlyLeave = computePredictorProjection(
+        subject: labSubject,
+        lectures: [twoWeeks[0]],
+        overrides: {twoWeeks[0].id: UpcomingLectureStatus.leave},
+        goalPercent: 75,
+      );
+      expect(onlyLeave.projectedAttended, labSubject.effectiveAttended);
+      expect(onlyLeave.projectedDelivered, labSubject.delivered);
+      expect(onlyLeave.projectedPercentage, closeTo(80.0, 0.001));
+      expect(onlyLeave.leaveCount, 2);
+      expect(
+        onlyLeave.safeToSkipAfter,
+        AttendancePredictor.safeToSkip(
+          effectiveAttended: labSubject.effectiveAttended,
+          delivered: labSubject.delivered,
+          targetPercent: 75,
+        ),
+      );
+      expect(
+        onlyLeave.mustAttendAfter,
+        AttendancePredictor.mustAttend(
+          effectiveAttended: labSubject.effectiveAttended,
+          delivered: labSubject.delivered,
+          targetPercent: 75,
+        ),
+      );
+
+      // Zero-day horizon returns empty cleanly
+      final zeroDays = generateUpcomingLectures(
+        subject: labSubject,
+        timetable: timetable,
+        startDate: start,
+        horizonDays: 0,
+      );
+      expect(zeroDays, isEmpty);
     });
   });
 
@@ -193,7 +232,7 @@ void main() {
       expect(hitSeries.absentSlots, 0);
       expect(hitSeries.leaveSlots, 0);
 
-      // Start safe: 15 / 20 = 75.0% -> Absent(2) = 15/22 (68.2%) -> Leave(2) = 17/24 (70.8%)
+      // Start safe: 15 / 20 = 75.0% -> Absent(2) = 15/22 (68.18%) -> Leave(2) = STRICTLY 15/22 (68.18%)
       const goalSubj = SubjectAttendance(
         subjectCode: '23CSP-301',
         subjectName: 'Lab Course',
@@ -215,7 +254,25 @@ void main() {
       expect(dropSeries.presentSlots, 0);
       expect(dropSeries.absentSlots, 2);
       expect(dropSeries.leaveSlots, 2);
-      expect(dropSeries.endPercent, closeTo(70.83, 0.05));
+      // Verify Leave point kept attended, delivered, and runningPercent strictly equal
+      expect(dropSeries.points[1].runningAttended, dropSeries.points[0].runningAttended);
+      expect(dropSeries.points[1].runningDelivered, dropSeries.points[0].runningDelivered);
+      expect(dropSeries.points[1].runningPercent, equals(dropSeries.points[0].runningPercent));
+      expect(dropSeries.endPercent, closeTo(68.18, 0.05));
+      expect(dropSeries.finalAttended, 15);
+      expect(dropSeries.finalDelivered, 22);
+
+      // Empty occurrences (horizonDays == 0) stay neutral without NaN
+      final emptySeries = computeTrajectorySeries(
+        subject: goalSubj,
+        occurrences: const [],
+        states: const {},
+        goalPercent: 75,
+      );
+      expect(emptySeries.points, isEmpty);
+      expect(emptySeries.startPercent, closeTo(75.0, 0.001));
+      expect(emptySeries.endPercent, equals(emptySeries.startPercent));
+      expect(emptySeries.deltaPercent, equals(0.0));
     });
   });
 }

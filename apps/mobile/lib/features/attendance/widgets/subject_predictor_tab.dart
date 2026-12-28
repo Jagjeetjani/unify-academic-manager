@@ -91,6 +91,12 @@ class SubjectPredictorTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
+    final hasWeekTimetable = generateUpcomingLectures(
+      subject: subject,
+      timetable: timetable,
+      startDate: now,
+      horizonDays: 7,
+    ).isNotEmpty;
     final upcoming = generateUpcomingLectures(
       subject: subject,
       timetable: timetable,
@@ -98,32 +104,32 @@ class SubjectPredictorTab extends StatelessWidget {
       horizonDays: horizonDays,
       holidayDates: holidayDates,
     );
-    final hasTimetable = upcoming.isNotEmpty;
     final series = computeTrajectorySeries(
       subject: subject,
-      occurrences: hasTimetable ? upcoming : _buildSyntheticFallback(now),
-      states: hasTimetable ? overrides : const {},
+      occurrences: hasWeekTimetable ? upcoming : _buildSyntheticFallback(now),
+      states: hasWeekTimetable ? overrides : const {},
       goalPercent: goalPercent,
     );
 
     final horizonEnd = now.add(Duration(days: horizonDays));
-    final tillLabel = 'Till ${DateFormat('MMM d').format(horizonEnd)}';
+    final tillLabel =
+        horizonDays == 0 ? 'Today' : 'Till ${DateFormat('MMM d').format(horizonEnd)}';
     final goal = goalPercent.toDouble();
     final hasClasses = subject.delivered > 0 || series.finalDelivered > 0;
     final delta = series.deltaPercent;
     final Color deltaColor;
-    if (hideValues || !hasClasses) {
+    if (hideValues || !hasClasses || delta.abs() < 0.05) {
       deltaColor = CuPalette.secondaryLabel(context);
     } else if (delta > 0.05) {
       deltaColor = CuPalette.green(context);
-    } else if (delta < -0.05) {
-      deltaColor = CuPalette.red(context);
     } else {
-      deltaColor = CuPalette.secondaryLabel(context);
+      deltaColor = CuPalette.red(context);
     }
     final deltaLabel = hideValues
         ? '••%'
-        : '${delta >= 0 ? '+' : ''}${delta.toStringAsFixed(1)}%';
+        : (delta.abs() < 0.05
+            ? '0.0%'
+            : '${delta >= 0 ? '+' : ''}${delta.toStringAsFixed(1)}%');
 
     final metricText = hideValues
         ? '•••% → •••%'
@@ -185,6 +191,7 @@ class SubjectPredictorTab extends StatelessWidget {
                 child: _TrajectoryLineChart(
                   series: series,
                   goalPercent: goal,
+                  horizonDays: horizonDays,
                   horizonEnd: horizonEnd,
                   hideValues: hideValues,
                   hasClasses: hasClasses,
@@ -194,7 +201,7 @@ class SubjectPredictorTab extends StatelessWidget {
 
               // Precision Tick-Ruler Horizon Scrubber
               HorizonRulerScrubber(
-                value: horizonDays.clamp(7, 30),
+                value: horizonDays.clamp(0, 30),
                 onChanged: onHorizonChanged,
               ),
               const SizedBox(height: 10),
@@ -226,7 +233,7 @@ class SubjectPredictorTab extends StatelessWidget {
         ),
 
         // Scheduled Classes Inset Grouped List (or manual stepper fallback)
-        if (hasTimetable) ...[
+        if (hasWeekTimetable) ...[
           CuSectionHeader(
             title: 'Scheduled Classes',
             padding: const EdgeInsets.fromLTRB(4, 16, 0, 6),
@@ -247,19 +254,31 @@ class SubjectPredictorTab extends StatelessWidget {
               ),
             ),
           ),
-          CuInsetGroupedList(
-            dividerIndent: 14,
-            children: [
-              for (final pt in series.points)
-                _ScheduledClassRow(
-                  point: pt,
-                  goalPercent: goal,
-                  use24Hour: use24Hour,
-                  hideValues: hideValues,
-                  onStateChanged: (st) => onSetLectureState(pt.occurrence, st),
+          if (series.points.isNotEmpty)
+            CuInsetGroupedList(
+              dividerIndent: 14,
+              children: [
+                for (final pt in series.points)
+                  _ScheduledClassRow(
+                    point: pt,
+                    goalPercent: goal,
+                    use24Hour: use24Hour,
+                    hideValues: hideValues,
+                    onStateChanged: (st) => onSetLectureState(pt.occurrence, st),
+                  ),
+              ],
+            )
+          else
+            CuGroupedCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+              child: Text(
+                'No classes in this window — scrub the ruler right to forecast upcoming days',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: CuPalette.secondaryLabel(context),
                 ),
-            ],
-          ),
+              ),
+            ),
         ] else ...[
           const CuSectionHeader(
             title: 'Manual Simulation',
@@ -306,6 +325,7 @@ class _TrajectoryLineChart extends StatelessWidget {
   const _TrajectoryLineChart({
     required this.series,
     required this.goalPercent,
+    required this.horizonDays,
     required this.horizonEnd,
     required this.hideValues,
     required this.hasClasses,
@@ -313,6 +333,7 @@ class _TrajectoryLineChart extends StatelessWidget {
 
   final TrajectorySeries series;
   final double goalPercent;
+  final int horizonDays;
   final DateTime horizonEnd;
   final bool hideValues;
   final bool hasClasses;
@@ -322,6 +343,7 @@ class _TrajectoryLineChart extends StatelessWidget {
     final isDark = CuPalette.isDark(context);
     final green = CuPalette.green(context);
     final red = CuPalette.red(context);
+    final blue = CuPalette.blue(context);
     final neutralLine = isDark
         ? Colors.white.withValues(alpha: 0.48)
         : Colors.black.withValues(alpha: 0.35);
@@ -354,8 +376,9 @@ class _TrajectoryLineChart extends StatelessWidget {
           : 'At ${goalPercent.round()}% goal';
       calloutColor = green;
     } else {
-      calloutText =
-          'Need ${series.projectedNeedToRecover} more after ${DateFormat('MMM d').format(horizonEnd)}';
+      calloutText = horizonDays == 0
+          ? 'Need ${series.projectedNeedToRecover} more to reach ${goalPercent.round()}%'
+          : 'Need ${series.projectedNeedToRecover} more after ${DateFormat('MMM d').format(horizonEnd)}';
       calloutColor = red;
     }
 
@@ -371,6 +394,7 @@ class _TrajectoryLineChart extends StatelessWidget {
         secondaryColor: CuPalette.secondaryLabel(context),
         green: green,
         red: red,
+        blue: blue,
         neutralLine: neutralLine,
         goalLineColor: goalLineColor,
         calloutText: hideValues ? 'Hidden' : calloutText,
@@ -393,6 +417,7 @@ class _TrajectoryPainter extends CustomPainter {
     required this.secondaryColor,
     required this.green,
     required this.red,
+    required this.blue,
     required this.neutralLine,
     required this.goalLineColor,
     required this.calloutText,
@@ -410,6 +435,7 @@ class _TrajectoryPainter extends CustomPainter {
   final Color secondaryColor;
   final Color green;
   final Color red;
+  final Color blue;
   final Color neutralLine;
   final Color goalLineColor;
   final String calloutText;
@@ -539,9 +565,12 @@ class _TrajectoryPainter extends CustomPainter {
       );
     }
 
-    // Intermediate dots
+    // Intermediate dots (Leave occurrences rendered in Apple System Blue)
     for (var i = 1; i < coords.length - 1; i++) {
-      final dotColor = pcts[i] >= goalPercent ? green : red;
+      final isLeave = series.points[i - 1].status == UpcomingLectureStatus.leave;
+      final dotColor = isLeave
+          ? blue
+          : (pcts[i] >= goalPercent ? green : red);
       canvas.drawCircle(
         coords[i],
         3.2,
@@ -577,13 +606,21 @@ class _TrajectoryPainter extends CustomPainter {
       startTp.paint(
         canvas,
         Offset(
-          coords.first.dx.clamp(2.0, padLeft + chartW - startTp.width),
+          (coords.length == 1
+                  ? coords.first.dx - startTp.width / 2
+                  : coords.first.dx)
+              .clamp(2.0, padLeft + chartW - startTp.width)
+              .toDouble(),
           startLy.clamp(padTop - 4, baseY - startTp.height - 2),
         ),
       );
 
       if (coords.length > 1) {
-        final endColor = pcts.last >= goalPercent ? green : red;
+        final endIsLeave =
+            series.points.last.status == UpcomingLectureStatus.leave;
+        final endColor = endIsLeave
+            ? blue
+            : (pcts.last >= goalPercent ? green : red);
         drawHaloDot(coords.last, endColor);
         final endTp = TextPainter(
           text: TextSpan(
@@ -644,7 +681,7 @@ class _TrajectoryPainter extends CustomPainter {
     );
     calloutTp.paint(canvas, Offset(pillLeft + 7, 4.5));
 
-    // X-axis date labels (3–4 non-overlapping formatted labels)
+    // X-axis date labels (3–4 non-overlapping formatted labels, or Today when empty)
     if (series.points.isNotEmpty) {
       final fmt = DateFormat('MMM d');
       final indices = <int>{0};
@@ -680,6 +717,19 @@ class _TrajectoryPainter extends CustomPainter {
           lastRight = left + tp.width;
         }
       }
+    } else {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: 'Today',
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w500,
+            color: secondaryColor,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(xForIndex(0) - tp.width / 2, baseY + 6));
     }
   }
 
@@ -688,6 +738,8 @@ class _TrajectoryPainter extends CustomPainter {
       old.series != series ||
       old.goalPercent != goalPercent ||
       old.hideValues != hideValues ||
+      old.hasClasses != hasClasses ||
+      old.blue != blue ||
       old.calloutText != calloutText ||
       old.isDark != isDark;
 }

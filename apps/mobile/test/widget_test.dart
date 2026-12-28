@@ -525,11 +525,16 @@ void main() {
     // Clean header card without mini ring
     expect(find.text('70.0%'), findsOneWidget);
     expect(find.textContaining('14 / 20 · Need'), findsOneWidget);
-    // Trajectory card, Tick-Ruler scrubber & Scheduled Classes inset list
+    // Trajectory card, Tick-Ruler scrubber (0..30d) & Scheduled Classes inset list
     expect(find.text('ATTENDANCE TRAJECTORY'), findsOneWidget);
-    expect(find.byType(HorizonRulerScrubber), findsOneWidget);
+    final scrubber = tester.widget<HorizonRulerScrubber>(
+      find.byType(HorizonRulerScrubber),
+    );
+    expect(scrubber.minDays, 0);
+    expect(scrubber.maxDays, 30);
     expect(find.text('14 days'), findsOneWidget);
     expect(find.text('0 Absent'), findsOneWidget);
+    expect(find.text('0 Leave'), findsOneWidget);
 
     final detailList = find.descendant(
       of: find.byType(SubjectDetailPage),
@@ -546,7 +551,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1 Absent'), findsOneWidget);
 
-    // Tap Reset -> restores all classes to Present (0 Absent)
+    // Tap 'L' on first scheduled class -> strictly neutral (row stays 70.0%, 1 Leave)
+    await tester.drag(detailList, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('L').first);
+    await tester.pumpAndSettle();
+    // Header + first scheduled row both reflect unchanged 70.0%
+    expect(find.text('70.0%'), findsWidgets);
+    await tester.drag(detailList, const Offset(0, 320));
+    await tester.pumpAndSettle();
+    expect(find.text('0 Absent'), findsOneWidget);
+    expect(find.text('1 Leave'), findsOneWidget);
+    expect(find.text('70.0%'), findsAtLeastNWidgets(2));
+
+    // Tap Reset -> restores all classes to Present (0 Leave)
     await tester.drag(detailList, const Offset(0, -240));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reset'));
@@ -554,6 +572,7 @@ void main() {
     await tester.drag(detailList, const Offset(0, 240));
     await tester.pumpAndSettle();
     expect(find.text('0 Absent'), findsOneWidget);
+    expect(find.text('0 Leave'), findsOneWidget);
 
     // Switch to History tab
     await tester.tap(find.text('History'));

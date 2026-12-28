@@ -149,8 +149,9 @@ class PredictorProjection {
 }
 
 /// Computes projected attendance across toggled [lectures].
-/// Follows CUIMS & `SubjectAttendance.effectiveAttended` DL/ML convention:
-/// both `present` and `leave` count as attended AND delivered (`+slotCount`).
+/// Follows CU Leave neutral rule: `present` adds `+slotCount` to both attended
+/// and delivered, `absent` adds `+slotCount` to delivered only, and `leave`
+/// is strictly neutral (`+0 / +0`).
 PredictorProjection computePredictorProjection({
   required SubjectAttendance subject,
   required List<UpcomingLecture> lectures,
@@ -173,8 +174,8 @@ PredictorProjection computePredictorProjection({
     }
   }
 
-  final totalEff = subject.effectiveAttended + present + leave;
-  final totalDel = subject.delivered + present + absent + leave;
+  final totalEff = subject.effectiveAttended + present;
+  final totalDel = subject.delivered + present + absent;
   final pct = totalDel <= 0 ? 0.0 : (totalEff / totalDel) * 100.0;
   final g = goalPercent.toDouble();
 
@@ -247,9 +248,9 @@ class TrajectorySeries {
 }
 
 /// Computes the chronological running attendance trajectory across [occurrences],
-/// weighting each step by `occurrence.slotCount` and using CUIMS's DL/ML rule
-/// (`present` and `leave` add `+slotCount` to both attended & delivered;
-/// `absent` adds `+slotCount` to delivered only).
+/// weighting each step by `occurrence.slotCount` and using the neutral CU Leave
+/// rule (`present` adds `+slotCount` to attended & delivered; `absent` adds
+/// `+slotCount` to delivered only; `leave` is strictly `+0 / +0`).
 TrajectorySeries computeTrajectorySeries({
   required SubjectAttendance subject,
   required List<UpcomingLecture> occurrences,
@@ -279,8 +280,6 @@ TrajectorySeries computeTrajectorySeries({
         curDel += occ.slotCount;
         presentSlots += occ.slotCount;
       case UpcomingLectureStatus.leave:
-        curEff += occ.slotCount;
-        curDel += occ.slotCount;
         leaveSlots += occ.slotCount;
       case UpcomingLectureStatus.absent:
         curDel += occ.slotCount;

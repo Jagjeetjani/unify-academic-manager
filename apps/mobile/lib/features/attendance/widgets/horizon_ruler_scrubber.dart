@@ -3,12 +3,12 @@ import 'package:flutter/services.dart';
 import '../../../app/theme.dart';
 
 /// Precision Apple Camera-style horizontal tick-ruler scrubber for choosing
-/// the forecast horizon in whole days (`7..30` by default).
+/// the forecast horizon in whole days (`0..30` by default).
 class HorizonRulerScrubber extends StatelessWidget {
   const HorizonRulerScrubber({
     super.key,
     required this.value,
-    this.minDays = 7,
+    this.minDays = 0,
     this.maxDays = 30,
     required this.onChanged,
   });
@@ -84,7 +84,7 @@ class HorizonRulerScrubber extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         child: Text(
-                          '$clamped days',
+                          clamped == 1 ? '1 day' : '$clamped days',
                           maxLines: 1,
                           style: const TextStyle(
                             color: Colors.white,
@@ -176,7 +176,13 @@ class _RulerTickPainter extends CustomPainter {
       Paint()..color = accent.withValues(alpha: fillWashAlpha),
     );
 
-    final majors = <int>{minDays, 14, 21, maxDays};
+    final majors = <int>{
+      minDays,
+      if (minDays < 7 && maxDays > 7) 7,
+      if (minDays < 14 && maxDays > 14) 14,
+      if (minDays < 21 && maxDays > 21) 21,
+      maxDays,
+    };
     for (var day = minDays; day <= maxDays; day++) {
       final x = sidePad + usable * ((day - minDays) / span);
       final isMajor = majors.contains(day);
