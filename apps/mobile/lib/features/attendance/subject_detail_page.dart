@@ -1,5 +1,5 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
@@ -7,12 +7,13 @@ import '../../app/theme.dart';
 import '../../core/services/pdf_export_service.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import 'attendance_helpers.dart';
 import 'widgets/goal_picker_sheet.dart';
+import 'widgets/subject_course_plan_tab.dart';
 import 'widgets/subject_history_tab.dart';
-import 'widgets/subject_plan_tab.dart';
-import 'widgets/subject_simulator_tab.dart';
+import 'widgets/subject_predictor_tab.dart';
 
-enum _DetailTab { simulator, history, plan }
+enum _DetailTab { predictor, history, coursePlan }
 
 class SubjectDetailPage extends ConsumerStatefulWidget {
   const SubjectDetailPage({super.key, required this.subjectCode});
@@ -23,7 +24,9 @@ class SubjectDetailPage extends ConsumerStatefulWidget {
 }
 
 class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
-  _DetailTab _tab = _DetailTab.simulator;
+  _DetailTab _tab = _DetailTab.predictor;
+  int _horizonDays = 14;
+  final Map<String, UpcomingLectureStatus> _lectureOverrides = {};
   int _extraAttend = 0;
   int _extraSkip = 0;
 
@@ -67,6 +70,16 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         .firstOrNull;
   }
 
+  void _cycleLecture(UpcomingLecture lec) {
+    final current = _lectureOverrides[lec.id] ?? lec.status;
+    final next = switch (current) {
+      UpcomingLectureStatus.present => UpcomingLectureStatus.absent,
+      UpcomingLectureStatus.absent => UpcomingLectureStatus.leave,
+      UpcomingLectureStatus.leave => UpcomingLectureStatus.present,
+    };
+    setState(() => _lectureOverrides[lec.id] = next);
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
@@ -101,6 +114,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         .toList()
       ..sort((a, b) => b.date.compareTo(a.date));
 
+    final band = classifyAttendanceBand(subject, effectiveGoal);
     final skip = AttendancePredictor.safeToSkip(
       effectiveAttended: subject.effectiveAttended,
       delivered: subject.delivered,
@@ -114,18 +128,19 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
 
     final Color statusColor;
     final String statusLabel;
-    if (!hasClasses) {
-      statusColor = CuPalette.secondaryLabel(context);
-      statusLabel = 'No classes';
-    } else if (subject.percentage < goalDouble) {
-      statusColor = CuPalette.red(context);
-      statusLabel = 'Need $need';
-    } else if (skip == 0) {
-      statusColor = CuPalette.orange(context);
-      statusLabel = 'At goal';
-    } else {
-      statusColor = CuPalette.green(context);
-      statusLabel = 'Skip $skip';
+    switch (band) {
+      case AttendanceBand.notStarted:
+        statusColor = CuPalette.secondaryLabel(context);
+        statusLabel = 'No classes';
+      case AttendanceBand.short:
+        statusColor = CuPalette.red(context);
+        statusLabel = 'Need $need';
+      case AttendanceBand.atGoal:
+        statusColor = CuPalette.orange(context);
+        statusLabel = 'At goal';
+      case AttendanceBand.safe:
+        statusColor = CuPalette.green(context);
+        statusLabel = 'Skip $skip';
     }
 
     final typeLabel = switch (subject.type.toUpperCase()) {
@@ -133,19 +148,22 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       'T' => 'TUT',
       _ => 'LEC',
     };
+    final credits = subject.credits > 0
+        ? subject.credits
+        : (course != null && course.credits > 0 ? course.credits : 0.0);
     final subtitle = [
       subject.subjectCode.trim(),
       typeLabel,
-      if (course != null && course.section.trim().isNotEmpty)
-        course.section.trim(),
+      if (credits > 0)
+        '${credits == credits.roundToDouble() ? credits.toInt() : credits.toStringAsFixed(1)} cr',
     ].where((p) => p.isNotEmpty).join(' · ');
 
-    void openGoalPicker() => showSubjectGoalPickerSheet(
+    void openGoalSliderSheet() => showSubjectGoalSliderSheet(
           context,
-          subjectName: subject.subjectName,
+          subject: subject,
           globalGoal: globalGoal,
           currentOverride: goalOverride,
-          onSelected: (g) => _setSubjectGoal(prefs, g),
+          onChanged: (g) => _setSubjectGoal(prefs, g),
         );
 
     return Scaffold(
@@ -175,13 +193,13 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             onSelected: (v) {
               switch (v) {
                 case 'goal':
-                  openGoalPicker();
+                  openGoalSliderSheet();
+                case 'reset_goal':
+                  _setSubjectGoal(prefs, null);
                 case 'mute':
                   ref
                       .read(appControllerProvider.notifier)
                       .toggleHideSubject(subject.subjectCode);
-                case 'reset_goal':
-                  _setSubjectGoal(prefs, null);
                 case 'pdf':
                   PdfExportService.shareSubjectReport(
                     profile: snap.profile,
@@ -192,16 +210,19 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem(value: 'goal', child: Text('Set Goal')),
-              PopupMenuItem(
-                value: 'mute',
-                child: Text(isMuted ? 'Unhide' : 'Mute'),
+              const PopupMenuItem(
+                value: 'goal',
+                child: Text('Set Custom Goal'),
               ),
               if (isCustomGoal)
                 const PopupMenuItem(
                   value: 'reset_goal',
-                  child: Text('Reset Override'),
+                  child: Text('Reset Goal to Global'),
                 ),
+              PopupMenuItem(
+                value: 'mute',
+                child: Text(isMuted ? 'Unhide' : 'Mute'),
+              ),
               const PopupMenuDivider(),
               const PopupMenuItem(value: 'pdf', child: Text('Export PDF')),
             ],
@@ -216,98 +237,94 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           28 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          // Compact Header Card
+          // Shared Compact Header Card with Mini Circular Ring
           CuGroupedCard(
             padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(
-                  subject.subjectName,
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
-                    height: 1.2,
-                    color: CuPalette.label(context),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        subject.subjectName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 18.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.3,
+                          height: 1.2,
+                          color: CuPalette.label(context),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: CuPalette.secondaryLabel(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      StatusPill(
+                        label: hideValues ? 'Hidden' : statusLabel,
+                        color: hideValues
+                            ? CuPalette.secondaryLabel(context)
+                            : statusColor,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: CuPalette.secondaryLabel(context),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                const SizedBox(width: 14),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
+                    SizedBox(
+                      width: 56,
+                      height: 56,
+                      child: CustomPaint(
+                        painter: _MiniRingPainter(
+                          progress: (!hideValues && hasClasses)
+                              ? (subject.percentage / 100.0).clamp(0.0, 1.0)
+                              : 0.0,
+                          color: (!hideValues && hasClasses)
+                              ? statusColor
+                              : CuPalette.secondaryFill(context),
+                          trackColor: CuPalette.secondaryFill(context),
+                        ),
+                        child: Center(
+                          child: Text(
                             hideValues
-                                ? '•••%'
+                                ? '••%'
                                 : (hasClasses
-                                    ? '${subject.percentage.toStringAsFixed(1)}%'
+                                    ? '${subject.percentage.round()}%'
                                     : '—'),
                             style: TextStyle(
-                              fontSize: 30,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.w700,
-                              letterSpacing: -0.6,
-                              height: 1.05,
-                              color: hideValues
-                                  ? CuPalette.secondaryLabel(context)
-                                  : statusColor,
+                              color: CuPalette.label(context),
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),
                               ],
                             ),
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            hideValues
-                                ? 'Classes hidden'
-                                : '${subject.effectiveAttended} / ${subject.delivered} attended',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: CuPalette.secondaryLabel(context),
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        InkWell(
-                          borderRadius: BorderRadius.circular(999),
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            openGoalPicker();
-                          },
-                          child: StatusPill(
-                            label: 'Goal $effectiveGoal%',
-                            color: isCustomGoal
-                                ? CuPalette.indigoColor(context)
-                                : CuPalette.secondaryLabel(context),
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        StatusPill(
-                          label: hideValues ? 'Hidden' : statusLabel,
-                          color: hideValues
-                              ? CuPalette.secondaryLabel(context)
-                              : statusColor,
-                        ),
-                      ],
+                    const SizedBox(height: 4),
+                    Text(
+                      hideValues
+                          ? '•/•'
+                          : '${subject.effectiveAttended}/${subject.delivered}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: CuPalette.secondaryLabel(context),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ],
                 ),
@@ -318,30 +335,33 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
 
           CuSegmentedControl<_DetailTab>(
             segments: const [
-              (_DetailTab.simulator, 'Simulator'),
+              (_DetailTab.predictor, 'Predictor'),
               (_DetailTab.history, 'History'),
-              (_DetailTab.plan, 'Plan'),
+              (_DetailTab.coursePlan, 'Course Plan'),
             ],
             selected: _tab,
             onChanged: (v) => setState(() => _tab = v),
           ),
           const SizedBox(height: 12),
 
-          if (_tab == _DetailTab.simulator)
-            SubjectSimulatorTab(
+          if (_tab == _DetailTab.predictor)
+            SubjectPredictorTab(
               subject: subject,
               timetable: snap.timetable,
               holidayDates:
                   state.bundle?.academicCalendar.holidayDateSet ?? const {},
               goalPercent: effectiveGoal,
-              isCustomGoal: isCustomGoal,
+              horizonDays: _horizonDays,
+              overrides: _lectureOverrides,
               extraAttend: _extraAttend,
               extraSkip: _extraSkip,
+              use24Hour: prefs.use24HourTime,
               hideValues: hideValues,
+              onHorizonChanged: (d) => setState(() => _horizonDays = d),
+              onToggleLecture: _cycleLecture,
+              onResetLectures: () => setState(_lectureOverrides.clear),
               onExtraAttendChanged: (v) => setState(() => _extraAttend = v),
               onExtraSkipChanged: (v) => setState(() => _extraSkip = v),
-              onGoalChanged: (g) => _setSubjectGoal(prefs, g),
-              onResetGoal: () => _setSubjectGoal(prefs, null),
             )
           else if (_tab == _DetailTab.history)
             SubjectHistoryTab(
@@ -349,13 +369,14 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               use24Hour: prefs.use24HourTime,
             )
           else
-            SubjectPlanTab(
+            SubjectCoursePlanTab(
               subject: subject,
               course: course,
+              isDemoMode: state.isDemoMode,
               goalPercent: effectiveGoal,
               isCustomGoal: isCustomGoal,
               isMuted: isMuted,
-              onPickGoal: openGoalPicker,
+              onPickGoal: openGoalSliderSheet,
               onToggleMute: (_) => ref
                   .read(appControllerProvider.notifier)
                   .toggleHideSubject(subject.subjectCode),
@@ -364,4 +385,50 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       ),
     );
   }
+}
+
+class _MiniRingPainter extends CustomPainter {
+  _MiniRingPainter({
+    required this.progress,
+    required this.color,
+    required this.trackColor,
+  });
+
+  final double progress;
+  final Color color;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const strokeW = 5.5;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) - strokeW) / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = trackColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeW,
+    );
+    if (progress > 0.005) {
+      canvas.drawArc(
+        rect,
+        -math.pi / 2,
+        math.pi * 2 * progress,
+        false,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeW
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniRingPainter old) =>
+      old.progress != progress || old.color != color;
 }

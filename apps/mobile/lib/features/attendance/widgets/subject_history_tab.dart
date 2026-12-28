@@ -97,7 +97,7 @@ class _SubjectHistoryTabState extends State<SubjectHistoryTab> {
         padding: EdgeInsets.all(24),
         child: EmptyHint(
           icon: Icons.event_busy_outlined,
-          title: 'No lecture history yet',
+          title: 'No lecture history recorded yet',
           subtitle: 'Date-wise attendance records will appear here after sync.',
         ),
       );
