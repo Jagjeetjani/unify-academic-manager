@@ -1066,7 +1066,7 @@ class SettingsPage extends ConsumerWidget {
 
           const SizedBox(height: 18),
           Text(
-            'CU Pulse · Independent student-built tool.\nNot affiliated with Chandigarh University.',
+            'Unify · Unified Campus Hub\nIndependent student-built tool. Not affiliated with Chandigarh University.',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 11.5,

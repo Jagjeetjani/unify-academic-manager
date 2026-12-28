@@ -17,7 +17,6 @@ import '../features/campus/notices_page.dart';
 import '../features/campus/profile_id_card_page.dart';
 import '../features/dashboard/dashboard_page.dart';
 import '../features/onboarding/login_page.dart';
-import '../features/onboarding/onboarding_page.dart';
 import '../features/planner/planner_page.dart';
 import '../features/predictor/predictor_page.dart';
 import '../features/settings/settings_page.dart';
@@ -30,18 +29,21 @@ final routerProvider = Provider<GoRouter>((ref) {
   final isInit = ref.watch(appControllerProvider.select((s) => s.isInitialized));
 
   return GoRouter(
-    initialLocation: hasSession ? '/home' : '/onboarding',
+    initialLocation: hasSession ? '/home' : '/login',
     redirect: (context, state) {
       if (!isInit) return null;
       final loc = state.matchedLocation;
-      final isAuthRoute = loc == '/onboarding' || loc == '/login';
-      if (!hasSession && !isAuthRoute) return '/onboarding';
-      if (hasSession && loc == '/onboarding') return '/home';
+      if (loc == '/onboarding' || loc == '/welcome') {
+        return hasSession ? '/home' : '/login';
+      }
+      final isAuthRoute = loc == '/login';
+      if (!hasSession && !isAuthRoute) return '/login';
       if (hasSession && !isDemoMode && loc == '/login') return '/home';
       return null;
     },
     routes: [
-      GoRoute(path: '/onboarding', builder: (_, __) => const OnboardingPage()),
+      GoRoute(path: '/onboarding', redirect: (_, __) => '/login'),
+      GoRoute(path: '/welcome', redirect: (_, __) => '/login'),
       GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
       StatefulShellRoute.indexedStack(
         builder: (context, state, shell) => MainShell(navigationShell: shell),

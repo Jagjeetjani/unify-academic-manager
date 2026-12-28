@@ -38,7 +38,7 @@ class _BiometricLockOverlayState extends ConsumerState<BiometricLockOverlay> {
         return;
       }
       final ok = await _auth.authenticate(
-        localizedReason: 'Unlock CU Pulse',
+        localizedReason: 'Unlock Unify',
         options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
       );
       if (!mounted) return;
@@ -74,7 +74,7 @@ class _BiometricLockOverlayState extends ConsumerState<BiometricLockOverlay> {
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  'CU Pulse Locked',
+                  'Unify Locked',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),

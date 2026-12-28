@@ -3,6 +3,7 @@ import 'package:cu_pulse/app/theme.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
 import 'package:cu_pulse/core/widgets/code128_barcode.dart';
 import 'package:cu_pulse/core/widgets/shared_widgets.dart';
+import 'package:cu_pulse/core/widgets/unify_logo.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
 import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
@@ -49,27 +50,68 @@ class _TestAppController extends AppController {
 }
 
 void main() {
-  testWidgets('Onboarding screen renders minimal CU Pulse actions', (tester) async {
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appControllerProvider.overrideWith(
-            (_) => _TestAppController(
-              AppState(
-                isInitialized: true,
-                bundle: PortalBundle.cuimsDefault(),
-              ),
+  testWidgets('UnifyLogoMark renders cleanly across animation phases', (tester) async {
+    for (final p in [0.0, 0.5, 1.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: UnifyLogoMark(size: 88, progress: p),
             ),
           ),
-        ],
-        child: const CuPulseApp(),
-      ),
-    );
-    await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(UnifyLogoMark), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
-    expect(find.text('CU Pulse'), findsOneWidget);
-    expect(find.text('Sign in'), findsOneWidget);
-    expect(find.text('Demo Mode'), findsOneWidget);
+  testWidgets('Unauthenticated launch renders minimal Unify LoginPage at 360dp (Light & Dark)', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    for (final choice in [AppThemeChoice.light, AppThemeChoice.dark]) {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('login_${choice.name}'),
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _TestAppController(
+                AppState(
+                  isInitialized: true,
+                  bundle: PortalBundle.cuimsDefault(),
+                  preferences: AppPreferences(themeChoice: choice),
+                ),
+              ),
+            ),
+          ],
+          child: const CuPulseApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(UnifyLogoMark), findsOneWidget);
+      expect(find.text('Unify'), findsOneWidget);
+      expect(find.text('Unified Campus Hub'), findsOneWidget);
+      expect(find.text('University ID'), findsOneWidget);
+      expect(find.text('Password'), findsOneWidget);
+      expect(find.text('Sign In'), findsOneWidget);
+      expect(find.text('Demo Mode'), findsOneWidget);
+      expect(find.text('Restore .cuabak'), findsOneWidget);
+      // Debug diagnostics must NOT clutter the main login form
+      expect(find.text('Capture Debug Diagnostics'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+
+    // Opening debug icon sheet reveals diagnostics toggle cleanly
+    await tester.tap(find.byTooltip('Developer diagnostics'));
+    await tester.pumpAndSettle();
+    expect(find.text('Capture Debug Diagnostics'), findsOneWidget);
   });
 
   testWidgets('Authenticated demo session renders adaptive Home tab', (tester) async {
@@ -733,7 +775,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('CU PULSE · STUDENT ID'), findsOneWidget);
+    expect(find.text('UNIFY · STUDENT ID'), findsOneWidget);
     expect(find.byType(Code128Barcode), findsOneWidget);
     expect(find.text('Sample Student'), findsOneWidget);
     expect(find.text('FACULTY MENTOR'), findsNothing);
@@ -749,7 +791,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Show Student ID'));
     await tester.pumpAndSettle();
-    expect(find.text('CU PULSE · STUDENT ID'), findsOneWidget);
+    expect(find.text('UNIFY · STUDENT ID'), findsOneWidget);
   });
 
   testWidgets('Mess QR sheet opens from detached QR button cleanly without barcode', (tester) async {

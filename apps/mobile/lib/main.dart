@@ -4,6 +4,7 @@ import 'package:local_db/local_db.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/state/app_controller.dart';
+import 'features/auth/boot_splash_page.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,9 +19,17 @@ class CuPulseApp extends ConsumerStatefulWidget {
 }
 
 class _CuPulseAppState extends ConsumerState<CuPulseApp> {
+  bool _showBootSplash = true;
+  bool _bootAnimDone = false;
+
   @override
   void initState() {
     super.initState();
+    // Skip boot splash automatically when state is already hydrated (e.g. widget tests).
+    if (ref.read(appControllerProvider).isInitialized) {
+      _showBootSplash = false;
+      _bootAnimDone = true;
+    }
     Future.microtask(() => ref.read(appControllerProvider.notifier).bootstrap());
   }
 
@@ -29,36 +38,39 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
     final state = ref.watch(appControllerProvider);
     final router = ref.watch(routerProvider);
     final choice = state.preferences.themeChoice;
-    final darkTheme = choice == AppThemeChoice.amoled ? CuTheme.amoled() : CuTheme.dark();
+    final darkTheme =
+        choice == AppThemeChoice.amoled ? CuTheme.amoled() : CuTheme.dark();
+    final themeMode = CuTheme.themeModeFor(choice);
 
-    if (!state.isInitialized) {
+    final showSplash = _showBootSplash && (!_bootAnimDone || !state.isInitialized);
+
+    if (showSplash) {
       return MaterialApp(
+        title: 'Unify',
         debugShowCheckedModeBanner: false,
         theme: CuTheme.light(),
         darkTheme: darkTheme,
-        home: const Scaffold(
-          body: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.bolt_rounded, size: 48, color: CuPalette.brand),
-                SizedBox(height: 12),
-                Text('CU Pulse', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                SizedBox(height: 18),
-                SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
-              ],
-            ),
-          ),
+        themeMode: themeMode,
+        home: UnifyBootScreen(
+          onSequenceComplete: () {
+            if (!mounted) return;
+            setState(() {
+              _bootAnimDone = true;
+              if (ref.read(appControllerProvider).isInitialized) {
+                _showBootSplash = false;
+              }
+            });
+          },
         ),
       );
     }
 
     return MaterialApp.router(
-      title: 'CU Pulse',
+      title: 'Unify',
       debugShowCheckedModeBanner: false,
       theme: CuTheme.light(),
       darkTheme: darkTheme,
-      themeMode: CuTheme.themeModeFor(choice),
+      themeMode: themeMode,
       routerConfig: router,
     );
   }

@@ -677,34 +677,44 @@ class _GapDivider extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: Divider(height: 0.6, color: CuPalette.separator(context)),
-          ),
-          const SizedBox(width: 8),
-          Icon(
-            blockChanged
-                ? Icons.directions_walk_rounded
-                : Icons.schedule_rounded,
-            size: 12.5,
-            color: secondary,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: secondary,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Divider(height: 0.6, color: CuPalette.separator(context)),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxLabelW = (constraints.maxWidth - 60).clamp(60.0, double.infinity);
+          return Row(
+            children: [
+              Expanded(
+                child: Divider(height: 0.6, color: CuPalette.separator(context)),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                blockChanged
+                    ? Icons.directions_walk_rounded
+                    : Icons.schedule_rounded,
+                size: 12.5,
+                color: secondary,
+              ),
+              const SizedBox(width: 4),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxLabelW),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: secondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Divider(height: 0.6, color: CuPalette.separator(context)),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

@@ -319,7 +319,7 @@ class _StudentFrontPass extends StatelessWidget {
             children: [
               const Expanded(
                 child: Text(
-                  'CU PULSE · STUDENT ID',
+                  'UNIFY · STUDENT ID',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -535,7 +535,7 @@ class _MentorBackPass extends StatelessWidget {
             children: [
               const Expanded(
                 child: Text(
-                  'CU PULSE · ADVISOR',
+                  'UNIFY · ADVISOR',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
