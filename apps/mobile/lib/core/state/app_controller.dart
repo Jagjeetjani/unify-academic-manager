@@ -19,6 +19,7 @@ class AppState {
   const AppState({
     this.isInitialized = false,
     this.isSyncing = false,
+    this.isProbeRunning = false,
     this.syncStage = '',
     this.syncProgress = 0.0,
     this.isUnlocked = true,
@@ -36,6 +37,7 @@ class AppState {
 
   final bool isInitialized;
   final bool isSyncing;
+  final bool isProbeRunning;
   final String syncStage;
   final double syncProgress;
   final bool isUnlocked;
@@ -61,6 +63,7 @@ class AppState {
   AppState copyWith({
     bool? isInitialized,
     bool? isSyncing,
+    bool? isProbeRunning,
     String? syncStage,
     double? syncProgress,
     bool? isUnlocked,
@@ -80,6 +83,7 @@ class AppState {
       AppState(
         isInitialized: isInitialized ?? this.isInitialized,
         isSyncing: isSyncing ?? this.isSyncing,
+        isProbeRunning: isProbeRunning ?? this.isProbeRunning,
         syncStage: syncStage ?? this.syncStage,
         syncProgress: syncProgress ?? this.syncProgress,
         isUnlocked: isUnlocked ?? this.isUnlocked,
@@ -116,6 +120,7 @@ class AppController extends StateNotifier<AppState> {
   final Map<String, DateTime> _lastRefreshByScope = {};
   final Set<String> _loadingSections = {};
   bool _permissionAskedThisRun = false;
+  bool _reloginInProgress = false;
 
   static const Duration kManualRefreshCooldown = Duration(seconds: 60);
 
@@ -183,6 +188,84 @@ class AppController extends StateNotifier<AppState> {
     if (adapter is CuimsMohaliAdapter) {
       final raw = await _creds.readSessionCookies();
       adapter.hydrateCookiesJson(raw);
+    }
+  }
+
+  bool _shouldAttemptSilentRelogin(PortalFailure? failure, PortalAdapter adapter) {
+    if (state.preferences.portalId != 'cuims_mohali') return false;
+    if (_reloginInProgress) return false;
+    final ocrAllowed = state.preferences.autoSolveCaptcha &&
+        (state.bundle?.ocrEnabled ?? true);
+    if (!ocrAllowed) return false;
+    final poisoned = adapter is CuimsMohaliAdapter && adapter.lastSessionPoisoned;
+    final sessionDead = failure?.code == PortalErrorCode.sessionExpired ||
+        (failure?.code == PortalErrorCode.portalDown && poisoned);
+    return sessionDead || poisoned;
+  }
+
+  /// Performs at most one silent re-login using Keystore-saved credentials and
+  /// our pure-Dart Offline Hybrid OCR (`max 2 attempts`, confidence `>= 0.72`).
+  /// Clears stale cookies first and fails cleanly if credentials/OCR fail.
+  Future<PortalResult<CuimsMohaliAdapter>> _silentReloginOnce({
+    String stageLabel = 'Renewing CUIMS session...',
+  }) async {
+    if (_reloginInProgress) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.sessionExpired,
+          message: 'Session expired — Sign in',
+        ),
+      );
+    }
+    final ocrAllowed = state.preferences.autoSolveCaptcha &&
+        (state.bundle?.ocrEnabled ?? true);
+    if (!ocrAllowed) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.sessionExpired,
+          message: 'Session expired — Sign in',
+        ),
+      );
+    }
+    final saved = await _creds.readCuimsCredentials();
+    if (saved == null) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.sessionExpired,
+          message: 'Session expired — Sign in',
+        ),
+      );
+    }
+
+    _reloginInProgress = true;
+    try {
+      state = state.copyWith(syncStage: stageLabel);
+      await _activeAdapter?.logout();
+      await _creds.clearSessionCookies();
+      final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+      final freshAdapter = _createLiveAdapter(bundle) as CuimsMohaliAdapter;
+      _activeAdapter = freshAdapter;
+      final loginRes = await freshAdapter.login(
+        PortalCredentials(uid: saved.$1, password: saved.$2),
+        captchaSolver: const _SilentOcrCaptchaSolver(),
+      );
+      if (loginRes.isErr) {
+        final code = loginRes.failureOrNull?.code;
+        return PortalErr(
+          PortalFailure(
+            code: code == PortalErrorCode.invalidCredentials
+                ? PortalErrorCode.invalidCredentials
+                : PortalErrorCode.sessionExpired,
+            message: code == PortalErrorCode.invalidCredentials
+                ? 'Saved password rejected — Sign in again'
+                : 'Session expired — Sign in',
+          ),
+        );
+      }
+      await _persistCookiesIfLive(freshAdapter);
+      return PortalOk(freshAdapter);
+    } finally {
+      _reloginInProgress = false;
     }
   }
 
@@ -369,7 +452,7 @@ class AppController extends StateNotifier<AppState> {
     _lastRefreshByScope['full'] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
-    final adapter =
+    var adapter =
         _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
@@ -383,7 +466,7 @@ class AppController extends StateNotifier<AppState> {
     );
 
     try {
-      final res = adapter is CuimsMohaliAdapter
+      var res = adapter is CuimsMohaliAdapter
           ? await adapter.fetchCoreSnapshot(
               previousSnapshot: state.snapshot,
               onProgress: (stage, completed, total) {
@@ -402,6 +485,23 @@ class AppController extends StateNotifier<AppState> {
                 );
               },
             );
+      if (_shouldAttemptSilentRelogin(res.failureOrNull, adapter) && res.isErr) {
+        final renewed = await _silentReloginOnce();
+        if (renewed.isOk) {
+          adapter = renewed.dataOrNull!;
+          res = await renewed.dataOrNull!.fetchCoreSnapshot(
+            previousSnapshot: state.snapshot,
+            onProgress: (stage, completed, total) {
+              state = state.copyWith(
+                syncStage: stage,
+                syncProgress: total > 0 ? completed / total : 0,
+              );
+            },
+          );
+        } else {
+          res = PortalErr(renewed.failureOrNull!);
+        }
+      }
       if (res.isErr) {
         state = state.copyWith(
           isSyncing: false,
@@ -518,6 +618,116 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  /// Runs the debug-only 12-step All-Tabs Verification Probe.
+  /// Always enables debug capture, bypasses the 60s manual cooldown, mints a fresh
+  /// session via silent OCR re-login if the current session is stale/poisoned, and
+  /// guarantees `isSyncing` and `isProbeRunning` reset cleanly in `finally`.
+  Future<
+      PortalResult<
+          ({
+            AcademicSnapshot snapshot,
+            int capturedCount,
+            int totalCount,
+          })>> runAllTabsProbe() async {
+    if (!kDebugMode) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.unsupported,
+          message: 'Debug builds only.',
+        ),
+      );
+    }
+    if (state.isDemoMode || !state.hasSession) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.sessionExpired,
+          message: 'Sign in to CUIMS first to run the All-Tabs Verification Probe.',
+        ),
+      );
+    }
+    if (state.isProbeRunning) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.cancelled,
+          message: 'All-Tabs Verification Probe is already running.',
+        ),
+      );
+    }
+
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    if (!state.debugCaptureEnabled) {
+      state = state.copyWith(debugCaptureEnabled: true);
+    }
+    await _debugCapture.resetSession();
+    state = state.copyWith(
+      isSyncing: true,
+      isProbeRunning: true,
+      syncStage: 'Checking CUIMS session...',
+      syncProgress: 0.02,
+      clearError: true,
+      syncWarnings: const [],
+    );
+
+    try {
+      final wasPoisoned =
+          _activeAdapter is CuimsMohaliAdapter &&
+              (_activeAdapter as CuimsMohaliAdapter).lastSessionPoisoned;
+      var adapter = _createLiveAdapter(bundle) as CuimsMohaliAdapter;
+      _activeAdapter = adapter;
+      await _hydrateCookiesIfLive(adapter);
+
+      final alive = !wasPoisoned && await adapter.hasValidSession();
+      if (!alive) {
+        final renewed = await _silentReloginOnce(
+          stageLabel: 'Renewing clean CUIMS session (OCR)...',
+        );
+        if (renewed.isErr) {
+          final msg = renewed.failureOrNull?.message ?? 'Session expired — Sign in';
+          state = state.copyWith(errorMessage: msg);
+          return PortalErr(renewed.failureOrNull!);
+        }
+        adapter = renewed.dataOrNull!;
+      }
+
+      final res = await adapter.runAllTabsProbe(
+        previousSnapshot: state.snapshot,
+        onProgress: (stage, completed, total) {
+          state = state.copyWith(
+            syncStage: stage,
+            syncProgress: total > 0 ? completed / total : 0,
+          );
+        },
+      );
+      if (res.isErr) {
+        state = state.copyWith(errorMessage: res.failureOrNull?.message);
+        return res;
+      }
+      await _persistCookiesIfLive(adapter);
+      final data = res.dataOrNull!;
+      await _db?.saveSnapshot(data.snapshot);
+      final alerts = await _db?.listAlerts() ?? const [];
+      state = state.copyWith(
+        snapshot: data.snapshot,
+        alerts: alerts,
+        syncWarnings: data.snapshot.syncWarnings,
+        syncProgress: 1.0,
+      );
+      unawaited(WidgetSyncService.pushTimetable(data.snapshot.timetable));
+      return res;
+    } catch (e) {
+      state = state.copyWith(errorMessage: '$e');
+      return PortalErr(
+        PortalFailure(code: PortalErrorCode.networkError, message: '$e'),
+      );
+    } finally {
+      state = state.copyWith(
+        isSyncing: false,
+        isProbeRunning: false,
+        syncStage: '',
+      );
+    }
+  }
+
   /// Lazily loads a single tab on first visit if not yet cached in live mode.
   Future<void> ensureSectionLoaded(String section) async {
     final snap = state.snapshot;
@@ -553,7 +763,7 @@ class AppController extends StateNotifier<AppState> {
     _lastRefreshByScope[section] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
-    final adapter =
+    var adapter =
         _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
@@ -564,58 +774,69 @@ class AppController extends StateNotifier<AppState> {
       syncProgress: 0.4,
       clearError: true,
     );
+    Future<PortalResult<AcademicSnapshot>> exec(PortalAdapter a) =>
+        switch (section) {
+          'marks' => () async {
+              final r = await a.fetchMarks();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(marks: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          'results' => () async {
+              final r = await a.fetchResults();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(results: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          'dateSheet' => () async {
+              final r = await a.fetchDateSheet();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(dateSheet: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          'courses' => () async {
+              final r = await a.fetchCourses();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(courses: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          'fees' => () async {
+              final r = await a.fetchFeeStatements();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(feeSummary: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          'hostel' => () async {
+              final r = await a.fetchHostelDetails();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(hostel: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          'leaves' => () async {
+              final r = await a.fetchLeaves();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(leaves: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          'moocs' => () async {
+              final r = await a.fetchMoocCoordinators();
+              return r.isErr
+                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                  : PortalOk(current.copyWith(moocCoordinators: r.dataOrNull!, fetchedAt: DateTime.now()));
+            }(),
+          _ => Future.value(PortalOk(current)),
+        };
     try {
-      final PortalResult<AcademicSnapshot> res = await switch (section) {
-        'marks' => () async {
-            final r = await adapter.fetchMarks();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(marks: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        'results' => () async {
-            final r = await adapter.fetchResults();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(results: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        'dateSheet' => () async {
-            final r = await adapter.fetchDateSheet();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(dateSheet: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        'courses' => () async {
-            final r = await adapter.fetchCourses();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(courses: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        'fees' => () async {
-            final r = await adapter.fetchFeeStatements();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(feeSummary: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        'hostel' => () async {
-            final r = await adapter.fetchHostelDetails();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(hostel: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        'leaves' => () async {
-            final r = await adapter.fetchLeaves();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(leaves: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        'moocs' => () async {
-            final r = await adapter.fetchMoocCoordinators();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(moocCoordinators: r.dataOrNull!, fetchedAt: DateTime.now()));
-          }(),
-        _ => Future.value(PortalOk(current)),
-      };
+      var res = await exec(adapter);
+      if (res.isErr && _shouldAttemptSilentRelogin(res.failureOrNull, adapter)) {
+        final renewed = await _silentReloginOnce();
+        if (renewed.isOk) {
+          adapter = renewed.dataOrNull!;
+          res = await exec(adapter);
+        } else {
+          res = PortalErr(renewed.failureOrNull!);
+        }
+      }
 
       if (res.isErr) {
         state = state.copyWith(
@@ -711,7 +932,7 @@ class AppController extends StateNotifier<AppState> {
     _lastRefreshByScope[scope] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
-    final adapter =
+    var adapter =
         _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
@@ -723,7 +944,16 @@ class AppController extends StateNotifier<AppState> {
       clearError: true,
     );
     try {
-      final res = await run(adapter, current);
+      var res = await run(adapter, current);
+      if (res.isErr && _shouldAttemptSilentRelogin(res.failureOrNull, adapter)) {
+        final renewed = await _silentReloginOnce();
+        if (renewed.isOk) {
+          adapter = renewed.dataOrNull!;
+          res = await run(adapter, current);
+        } else {
+          res = PortalErr(renewed.failureOrNull!);
+        }
+      }
       if (res.isErr) {
         state = state.copyWith(
           isSyncing: false,
@@ -797,11 +1027,21 @@ class AppController extends StateNotifier<AppState> {
   /// Fetches a live rotating mess meal barcode strictly in memory (never cached/logged).
   Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() async {
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
-    final adapter =
+    var adapter =
         _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
-    return adapter.fetchMessBarcode();
+    var res = await adapter.fetchMessBarcode();
+    if (res.isErr && _shouldAttemptSilentRelogin(res.failureOrNull, adapter)) {
+      final renewed = await _silentReloginOnce();
+      if (renewed.isOk) {
+        adapter = renewed.dataOrNull!;
+        res = await adapter.fetchMessBarcode();
+      } else {
+        return PortalErr(renewed.failureOrNull!);
+      }
+    }
+    return res;
   }
 
   /// Debug-only dataset collector for Sprint 3 offline OCR.
@@ -1107,3 +1347,23 @@ class AppController extends StateNotifier<AppState> {
 final appControllerProvider = StateNotifierProvider<AppController, AppState>(
   (ref) => AppController(),
 );
+
+/// Headless pure-Dart offline OCR solver used exclusively for one-shot silent
+/// session renewal (max 2 attempts, confidence >= 0.72). Returns `null` if OCR
+/// cannot meet the threshold so the user is prompted cleanly with zero UI freeze.
+class _SilentOcrCaptchaSolver implements CaptchaSolver {
+  const _SilentOcrCaptchaSolver();
+
+  static const double _autoSubmitThreshold =
+      CuimsCaptchaOcr.defaultAutoSubmitThreshold;
+  static const int _maxSilentAttempts = 2;
+
+  @override
+  Future<String?> solve(CaptchaChallenge challenge) async {
+    if (challenge.attempt > _maxSilentAttempts) return null;
+    final result = CuimsCaptchaOcr.solve(challenge.imageBytes);
+    if (result.isEmpty || result.text.length < 4) return null;
+    if (result.confidence < _autoSubmitThreshold) return null;
+    return result.text;
+  }
+}

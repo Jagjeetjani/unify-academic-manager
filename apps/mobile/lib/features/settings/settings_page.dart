@@ -293,34 +293,91 @@ class SettingsPage extends ConsumerWidget {
                     value: state.debugCaptureEnabled,
                     onChanged: ctrl.setDebugCaptureEnabled,
                   ),
-                  if (!state.isDemoMode && state.hasSession) ...[
-                    const Divider(height: 1),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.troubleshoot_outlined),
-                      title: const Text('Run Slow-Pace All-Tabs Probe'),
-                      subtitle: const Text('DEBUG ONLY • single-IP + 4.2s pacing capture'),
-                      onTap: state.isSyncing
-                          ? null
-                          : () async {
-                              final res = await ctrl.refreshFullAllTabs(
-                                bypassCooldown: true,
-                                resetDebugProbe: true,
-                              );
-                              if (!context.mounted) return;
-                              final warns = res.dataOrNull?.syncWarnings.length ?? 0;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    res.isOk
-                                        ? 'Probe finished ($warns warning(s)). Run pull script.'
-                                        : (res.failureOrNull?.message ?? 'Probe failed.'),
+                  const Divider(height: 1),
+                  Column(
+                    children: [
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.troubleshoot_outlined),
+                        title: const Text('Run All-Tabs Verification Probe'),
+                        subtitle: Text(
+                          state.isProbeRunning
+                              ? (state.syncStage.isNotEmpty
+                                  ? state.syncStage
+                                  : 'Running verification probe...')
+                              : 'DEBUG ONLY • 12-tab sliding-window capture',
+                        ),
+                        trailing: state.isProbeRunning
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2.2),
+                              )
+                            : const Icon(Icons.play_arrow_rounded),
+                        onTap: state.isProbeRunning
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                if (state.isDemoMode || !state.hasSession) {
+                                  messenger.showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Sign in to CUIMS first to run the All-Tabs Verification Probe.',
+                                      ),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                if (state.isSyncing) {
+                                  messenger.showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Another sync is active — wait a moment and tap again.',
+                                      ),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                messenger.showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Starting All-Tabs Verification Probe...'),
                                   ),
-                                ),
-                              );
-                            },
-                    ),
-                  ],
+                                );
+                                final res = await ctrl.runAllTabsProbe();
+                                if (!context.mounted) return;
+                                messenger.hideCurrentSnackBar();
+                                if (res.isOk) {
+                                  final data = res.dataOrNull!;
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Probe finished: ${data.capturedCount}/${data.totalCount} sections captured — ready to pull',
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  messenger.showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        res.failureOrNull?.message ?? 'Probe failed.',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                      ),
+                      if (state.isProbeRunning)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: LinearProgressIndicator(
+                            minHeight: 3,
+                            value: state.syncProgress > 0 && state.syncProgress < 1
+                                ? state.syncProgress
+                                : null,
+                          ),
+                        ),
+                    ],
+                  ),
                 ],
                 const Divider(height: 1),
                 ListTile(
