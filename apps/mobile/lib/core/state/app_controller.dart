@@ -203,6 +203,32 @@ class AppController extends StateNotifier<AppState> {
     return sessionDead || poisoned;
   }
 
+  /// Renews an existing [CuimsMohaliAdapter] session in place via Keystore creds
+  /// and silent offline OCR (`max 2 attempts`, `>= 0.72` confidence). Used for
+  /// one-shot mid-sync / mid-probe recovery when CUIMS poisons a session.
+  Future<bool> _renewAdapterInPlace(CuimsMohaliAdapter adapter) async {
+    if (_reloginInProgress) return false;
+    final ocrAllowed = state.preferences.autoSolveCaptcha &&
+        (state.bundle?.ocrEnabled ?? true);
+    if (!ocrAllowed) return false;
+    final saved = await _creds.readCuimsCredentials();
+    if (saved == null) return false;
+
+    _reloginInProgress = true;
+    try {
+      await adapter.logout();
+      await _creds.clearSessionCookies();
+      final loginRes = await adapter.login(
+        PortalCredentials(uid: saved.$1, password: saved.$2),
+        captchaSolver: const _SilentOcrCaptchaSolver(),
+      );
+      if (loginRes.isErr) return false;
+      await _persistCookiesIfLive(adapter);
+      return true;
+    } finally {
+      _reloginInProgress = false;
+    }
+  }
   /// Performs at most one silent re-login using Keystore-saved credentials and
   /// our pure-Dart Offline Hybrid OCR (`max 2 attempts`, confidence `>= 0.72`).
   /// Clears stale cookies first and fails cleanly if credentials/OCR fail.
@@ -576,15 +602,26 @@ class AppController extends StateNotifier<AppState> {
       syncWarnings: const [],
     );
     try {
-      final res = await adapter.fetchFullSnapshot(
-        previousSnapshot: state.snapshot,
-        onProgress: (stage, completed, total) {
-          state = state.copyWith(
-            syncStage: stage,
-            syncProgress: total > 0 ? completed / total : 0,
-          );
-        },
-      );
+      final res = adapter is CuimsMohaliAdapter
+          ? await adapter.fetchFullSnapshot(
+              previousSnapshot: state.snapshot,
+              onSessionPoisoned: () => _renewAdapterInPlace(adapter),
+              onProgress: (stage, completed, total) {
+                state = state.copyWith(
+                  syncStage: stage,
+                  syncProgress: total > 0 ? completed / total : 0,
+                );
+              },
+            )
+          : await adapter.fetchFullSnapshot(
+              previousSnapshot: state.snapshot,
+              onProgress: (stage, completed, total) {
+                state = state.copyWith(
+                  syncStage: stage,
+                  syncProgress: total > 0 ? completed / total : 0,
+                );
+              },
+            );
       if (res.isErr) {
         state = state.copyWith(
           isSyncing: false,
@@ -691,6 +728,7 @@ class AppController extends StateNotifier<AppState> {
 
       final res = await adapter.runAllTabsProbe(
         previousSnapshot: state.snapshot,
+        onSessionPoisoned: () => _renewAdapterInPlace(adapter),
         onProgress: (stage, completed, total) {
           state = state.copyWith(
             syncStage: stage,

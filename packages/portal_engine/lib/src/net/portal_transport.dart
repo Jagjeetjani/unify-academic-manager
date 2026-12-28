@@ -411,7 +411,7 @@ class PortalTransport {
             AspxPageRateLimiter(
               minGapMs: bundle.pacing.pageMinDelayMs,
               jitterMs: bundle.pacing.pageJitterMs,
-              windowMs: bundle.pacing.pageMinDelayMs > 0 ? 8500 : 0,
+              windowMs: bundle.pacing.pageMinDelayMs > 0 ? 9500 : 0,
               maxPerWindow: 2,
             ),
         _dio = dio ??
@@ -785,6 +785,9 @@ class PortalTransport {
           }
         }
         final r = await _followGet(uri, headers: headers);
+        if (isPageNavigation && usePacing) {
+          _pageLimiter.recordPageLoad();
+        }
         if (r.isErr) throw r.failureOrNull!;
         return r.dataOrNull!;
       });
@@ -795,6 +798,7 @@ class PortalTransport {
     String pathOrUrl,
     Map<String, String> fields, {
     Map<String, String>? headers,
+    bool isPageNavigation = false,
   }) {
     return queue.run(() async {
       final uri = _resolve(pathOrUrl);
@@ -807,7 +811,11 @@ class PortalTransport {
         );
       }
       return _executeWithRetry(() async {
-        await _pacer.pace();
+        if (isPageNavigation) {
+          await _pageLimiter.pace();
+        } else {
+          await _pacer.pace();
+        }
         final isDeltaAjax = headers != null &&
             _hasHeaderCaseInsensitive(headers, 'X-MicrosoftAjax');
         final postHeaders = isDeltaAjax
@@ -837,6 +845,9 @@ class PortalTransport {
             responseType: ResponseType.plain,
           ),
         );
+        if (isPageNavigation) {
+          _pageLimiter.recordPageLoad();
+        }
         final status = res.statusCode ?? 0;
         final setCookies =
             LenientCookieJar.inspectSetCookieHeaders(res.headers['set-cookie']);

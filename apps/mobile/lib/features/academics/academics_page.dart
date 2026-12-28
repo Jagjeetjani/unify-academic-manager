@@ -92,6 +92,9 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
         ),
       );
     }
+    final activeSession = marks
+        .map((m) => m.semester.trim())
+        .firstWhere((s) => s.isNotEmpty, orElse: () => '');
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
@@ -100,9 +103,20 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(left: 6, bottom: 12),
-                child: Text('Subject Performance (%)', style: TextStyle(fontWeight: FontWeight.w700)),
+              Padding(
+                padding: const EdgeInsets.only(left: 6, bottom: 12),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Subject Performance (%)',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    if (activeSession.isNotEmpty)
+                      StatusPill(label: activeSession, color: CuPalette.brand),
+                  ],
+                ),
               ),
               SizedBox(
                 height: 190,

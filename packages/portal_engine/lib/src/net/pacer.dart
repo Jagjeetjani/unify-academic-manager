@@ -37,14 +37,15 @@ class Pacer {
 /// CUIMS (`UIMS.Master`) strips `Session["Menu"]` (`menuLinkCount: 110 -> 0`)
 /// and poisons the `ASP.NET_SessionId` whenever 3 full `.aspx` pages hit the
 /// server inside ~4–5 seconds. Enforcing BOTH:
-///  - minimum inter-page gap (`minGapMs` + jitter, default `3,800–4,200 ms`), AND
-///  - rolling window cap (`maxPerWindow` = 2 inside `windowMs` = `8,500 ms`)
-/// keeps every 3-page sequence safely outside the server-side burst tripwire.
+///  - minimum inter-page gap (`minGapMs` + jitter, default `4,200–4,600 ms`), AND
+///  - rolling window cap (`maxPerWindow` = 2 inside `windowMs` = `9,500 ms`)
+/// keeps every 3-page sequence (including UpdatePanel postbacks) safely outside
+/// the server-side burst tripwire.
 class AspxPageRateLimiter {
   AspxPageRateLimiter({
-    this.minGapMs = 3800,
+    this.minGapMs = 4200,
     this.jitterMs = 400,
-    this.windowMs = 8500,
+    this.windowMs = 9500,
     this.maxPerWindow = 2,
     Random? random,
     DateTime Function()? clock,

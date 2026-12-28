@@ -34,7 +34,7 @@ class PacingConfig {
   const PacingConfig({
     this.minDelayMs = 350,
     this.jitterMs = 100,
-    this.pageMinDelayMs = 3800,
+    this.pageMinDelayMs = 4200,
     this.pageJitterMs = 400,
     this.timeoutSeconds = 25,
     this.maxRetries = 2,
@@ -43,7 +43,7 @@ class PacingConfig {
   /// Delay between lightweight JSON `[WebMethod]` / asset requests.
   final int minDelayMs;
   final int jitterMs;
-  /// Delay between full `.aspx` HTML page navigations (sliding-window guarded).
+  /// Delay between full `.aspx` HTML page navigations & UpdatePanel postbacks.
   final int pageMinDelayMs;
   final int pageJitterMs;
   final int timeoutSeconds;
@@ -55,7 +55,7 @@ class PacingConfig {
       minDelayMs: minMs,
       jitterMs: (j['jitterMs'] as num?)?.toInt() ?? 100,
       pageMinDelayMs:
-          (j['pageMinDelayMs'] as num?)?.toInt() ?? (minMs == 0 ? 0 : 3800),
+          (j['pageMinDelayMs'] as num?)?.toInt() ?? (minMs == 0 ? 0 : 4200),
       pageJitterMs:
           (j['pageJitterMs'] as num?)?.toInt() ?? (minMs == 0 ? 0 : 400),
       timeoutSeconds: (j['timeoutSeconds'] as num?)?.toInt() ?? 25,
@@ -174,7 +174,7 @@ class PortalBundle {
 
   /// Safe built-in fallback bundle for CU Mohali.
   factory PortalBundle.cuimsDefault() => const PortalBundle(
-        bundleVersion: 7,
+        bundleVersion: 8,
         portalId: 'cuims_mohali',
         baseUrl: 'https://students.cuchd.in',
         ocrEnabled: true,

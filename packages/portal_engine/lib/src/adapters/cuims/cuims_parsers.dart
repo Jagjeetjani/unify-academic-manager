@@ -692,8 +692,18 @@ class CuimsParsers {
 
   /// Parses `#accordion` from `frmStudentMarksView.aspx` (pair of `<h3>` + `<div><table>`).
   /// Supports fallback flat table layout if `#accordion` is absent.
+  /// Extracts the active marks session label (e.g., `"Session 26271"`) and skips
+  /// non-numeric summary rows such as `"- Grade"` (`Max. Marks: "-"`).
   List<SubjectMarks> parseMarks(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
+    final selOpt = doc.querySelector(
+      '${bundle.selector('marksSessionDropdown', '#ContentPlaceHolder1_wucStudentMarksView_ddlCAndPSession')} option[selected]',
+    );
+    final selVal = selOpt?.attributes['value']?.trim() ?? '';
+    final sessionLabel = selVal.isNotEmpty
+        ? 'Session $selVal'
+        : WebFormsHelper.cleanText(selOpt?.text ?? '');
+
     final accordion = doc.querySelector(
       bundle.selector('marksAccordion', '#accordion'),
     );
@@ -719,14 +729,22 @@ class CuimsParsers {
         for (final r in WebFormsHelper.extractTableRows(table)) {
           if (r.length < 3) continue;
           final label = r[0];
+          final labelLow = label.toLowerCase();
           if (label.isEmpty ||
-              label.toLowerCase().contains('exam description') ||
-              label.toLowerCase().contains('no record')) {
+              labelLow.contains('exam description') ||
+              labelLow.contains('no record') ||
+              labelLow == '- grade' ||
+              labelLow == 'grade') {
+            continue;
+          }
+          final maxVal = _parseDouble(r[1]);
+          final maxIsNumeric = RegExp(r'^\d+(\.\d+)?$').hasMatch(r[1].trim());
+          if (!maxIsNumeric || maxVal <= 0) {
             continue;
           }
           comps.add(MarkComponent(
             title: label,
-            maxMarks: _parseDouble(r[1]),
+            maxMarks: maxVal,
             obtained: _parseDouble(r[2]),
           ));
         }
@@ -734,6 +752,7 @@ class CuimsParsers {
           results.add(SubjectMarks(
             subjectCode: code.isEmpty ? name : code,
             subjectName: name,
+            semester: sessionLabel,
             components: comps,
           ));
         }
@@ -764,6 +783,7 @@ class CuimsParsers {
         .map((e) => SubjectMarks(
               subjectCode: e.key,
               subjectName: names[e.key] ?? e.key,
+              semester: sessionLabel,
               components: e.value,
             ))
         .toList();

@@ -901,19 +901,19 @@ void main() {
       expect(transport.pinnedIpFor('127.0.0.1'), isNull);
 
       expect(CuimsCaptchaOcr.defaultAutoSubmitThreshold, 0.72);
-      expect(PortalBundle.cuimsDefault().bundleVersion, 7);
-      expect(PortalBundle.cuimsDefault().pacing.pageMinDelayMs, 3800);
+      expect(PortalBundle.cuimsDefault().bundleVersion, 8);
+      expect(PortalBundle.cuimsDefault().pacing.pageMinDelayMs, 4200);
       expect(PortalBundle.cuimsDefault().pacing.pageJitterMs, 400);
       expect(PortalBundle.cuimsDefault().pacing.minDelayMs, 350);
     });
 
-    test('AspxPageRateLimiter enforces >= 3.8s gap and max 2 pages per 8.5s rolling window', () async {
+    test('AspxPageRateLimiter enforces >= 4.2s gap and max 2 pages per 9.5s rolling window', () async {
       var now = DateTime.utc(2026, 12, 28, 8, 0, 0);
       final timestamps = <DateTime>[];
       final limiter = AspxPageRateLimiter(
-        minGapMs: 3800,
+        minGapMs: 4200,
         jitterMs: 0,
-        windowMs: 8500,
+        windowMs: 9500,
         maxPerWindow: 2,
         clock: () => now,
         sleeper: (d) async => now = now.add(d),
@@ -929,20 +929,99 @@ void main() {
         timestamps.add(now);
       }
 
-      // Every adjacent pair must be >= 3,800 ms apart.
+      // Every adjacent pair must be >= 4,200 ms apart.
       for (var i = 1; i < timestamps.length; i++) {
         expect(
           timestamps[i].difference(timestamps[i - 1]).inMilliseconds,
-          greaterThanOrEqualTo(3800),
+          greaterThanOrEqualTo(4200),
         );
       }
-      // Every 3-page span (i-2 -> i) must be >= 8,500 ms apart.
+      // Every 3-page span (i-2 -> i) must be >= 9,500 ms apart.
       for (var i = 2; i < timestamps.length; i++) {
         expect(
           timestamps[i].difference(timestamps[i - 2]).inMilliseconds,
-          greaterThanOrEqualTo(8500),
+          greaterThanOrEqualTo(9500),
         );
       }
+    });
+
+    test('fetchMarks dropdown postback + fetchDateSheet respect >= 4.2s / 9.5s rate window', () async {
+      var now = DateTime.utc(2026, 12, 28, 8, 30, 0);
+      final hitTimes = <DateTime>[];
+      final fake = _FakeBrowserTransport(
+        onPageOrPostback: () => hitTimes.add(now),
+      );
+      final limiter = AspxPageRateLimiter(
+        minGapMs: 4200,
+        jitterMs: 0,
+        windowMs: 9500,
+        maxPerWindow: 2,
+        clock: () => now,
+        sleeper: (d) async => now = now.add(d),
+      );
+      final adapter = CuimsMohaliAdapter(
+        browserTransport: fake,
+        pageRateLimiter: limiter,
+      );
+
+      final marksRes = await adapter.fetchMarks();
+      expect(marksRes.isOk, isTrue);
+      expect(marksRes.dataOrNull!.first.semester, 'Session 26271');
+      final dsRes = await adapter.fetchDateSheet();
+      expect(dsRes.isOk, isTrue);
+
+      // Exactly 3 .aspx lifecycle hits: marks GET -> dropdown postback -> datesheet GET.
+      expect(hitTimes, hasLength(3));
+      expect(hitTimes[1].difference(hitTimes[0]).inMilliseconds, greaterThanOrEqualTo(4200));
+      expect(hitTimes[2].difference(hitTimes[1]).inMilliseconds, greaterThanOrEqualTo(4200));
+      expect(hitTimes[2].difference(hitTimes[0]).inMilliseconds, greaterThanOrEqualTo(9500));
+    });
+
+    test('parseMarks skips non-numeric - Grade summary rows and captures active session', () {
+      final parsed = parsers.parseMarks('''
+        <html><body>
+          <select id="ContentPlaceHolder1_wucStudentMarksView_ddlCAndPSession">
+            <option selected="selected" value="26271">PreviousSession-26271</option>
+          </select>
+          <div id="accordion">
+            <h3>Operating Systems (23CSH-312)</h3>
+            <div><table>
+              <tr><th>Exam Description</th><th>Max. Marks</th><th>Marks Obtd.</th></tr>
+              <tr><td>MST-1 Hybrid</td><td>20</td><td>16.5</td></tr>
+              <tr><td>- Grade</td><td>-</td><td>B+</td></tr>
+            </table></div>
+          </div>
+        </body></html>
+      ''');
+      expect(parsed, hasLength(1));
+      expect(parsed.first.semester, 'Session 26271');
+      expect(parsed.first.components, hasLength(1));
+      expect(parsed.first.components.first.title, 'MST-1 Hybrid');
+      expect(parsed.first.components.first.obtained, 16.5);
+    });
+
+    test('runAllTabsProbe triggers one-shot mid-run recovery when a tab hits error.html', () async {
+      final fake = _FakeBrowserTransport(failDateSheetOnce: true);
+      final zeroLimiter = AspxPageRateLimiter(
+        minGapMs: 0,
+        jitterMs: 0,
+        windowMs: 0,
+        maxPerWindow: 99,
+      );
+      final adapter = CuimsMohaliAdapter(
+        browserTransport: fake,
+        pageRateLimiter: zeroLimiter,
+      );
+      var recoveryCalls = 0;
+      final res = await adapter.runAllTabsProbe(
+        onSessionPoisoned: () async {
+          recoveryCalls++;
+          return true;
+        },
+      );
+      expect(res.isOk, isTrue);
+      expect(recoveryCalls, 1);
+      expect(res.dataOrNull!.capturedCount, 12);
     });
 
     test('CuimsMohaliAdapter runAllTabsProbe walks all 12 steps and flags poisoned session', () async {
@@ -1021,6 +1100,13 @@ class _FnCaptchaSolver implements CaptchaSolver {
 }
 
 class _FakeBrowserTransport implements CuimsBrowserTransport {
+  _FakeBrowserTransport({
+    this.onPageOrPostback,
+    this.failDateSheetOnce = false,
+  });
+
+  final void Function()? onPageOrPostback;
+  bool failDateSheetOnce;
   final List<String> step2Submits = [];
   final List<String> selectedDropdownValues = [];
   final List<String> webMethodPaths = [];
@@ -1066,6 +1152,15 @@ class _FakeBrowserTransport implements CuimsBrowserTransport {
     String? waitForSelector,
     int extraWaitMs = 0,
   }) async {
+    onPageOrPostback?.call();
+    if (failDateSheetOnce && path.contains('Datesheet')) {
+      failDateSheetOnce = false;
+      return const BrowserPageResult(
+        ok: true,
+        finalUrl: 'https://students.cuchd.in/error.html',
+        html: '<html><head><title>UIMS Error</title></head><body>Whoops, Something broke!</body></html>',
+      );
+    }
     if (nextPageError) {
       nextPageError = false;
       return const BrowserPageResult(
@@ -1136,6 +1231,7 @@ class _FakeBrowserTransport implements CuimsBrowserTransport {
     required String optionValue,
     int waitMs = 2500,
   }) async {
+    onPageOrPostback?.call();
     selectedDropdownValues.add(optionValue);
     return const BrowserPageResult(
       ok: true,

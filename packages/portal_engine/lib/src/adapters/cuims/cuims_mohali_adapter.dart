@@ -30,7 +30,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
               minGapMs: (bundle ?? PortalBundle.cuimsDefault()).pacing.pageMinDelayMs,
               jitterMs: (bundle ?? PortalBundle.cuimsDefault()).pacing.pageJitterMs,
               windowMs: (bundle ?? PortalBundle.cuimsDefault()).pacing.pageMinDelayMs > 0
-                  ? 8500
+                  ? 9500
                   : 0,
               maxPerWindow: 2,
             ),
@@ -1172,6 +1172,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
         waitForSelector: waitForSelector,
         extraWaitMs: extraWaitMs,
       );
+      // Record completion time too so a slow server response never shortens
+      // the cool-off gap before the next .aspx request.
+      _effectivePageLimiter.recordPageLoad();
       final finalUri = Uri.parse(bundle.baseUrl).resolve(
         pageRes.finalUrl.isNotEmpty ? pageRes.finalUrl : endpointPath,
       );
@@ -1592,11 +1595,15 @@ class CuimsMohaliAdapter implements PortalAdapter {
 
     for (final sessionId in targetSessions.take(2)) {
       if (browserTransport != null) {
+        // ASP.NET UpdatePanel postbacks execute the full page lifecycle inside
+        // UIMS.Master and count toward CUIMS's 3-in-5s burst tripwire!
+        final gapMs = await _effectivePageLimiter.pace();
         final switched = await browserTransport!.selectDropdownAndWait(
           selectCss: ddlSel,
           optionValue: sessionId,
           waitMs: 2500,
         );
+        _effectivePageLimiter.recordPageLoad();
         if (!switched.ok) continue;
         final swUri = Uri.parse(
           switched.finalUrl.isNotEmpty
@@ -1612,6 +1619,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
           );
         }
         if (WebFormsHelper.isErrorPage(switched.html, finalUri: swUri)) {
+          _lastMenuLinkCount = 0;
           return const PortalErr(
             PortalFailure(
               code: PortalErrorCode.portalDown,
@@ -1619,6 +1627,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
             ),
           );
         }
+        final swMenuCount = _countMenuLinks(switched.html);
+        _lastMenuLinkCount = swMenuCount;
         final sampleFile = captureDropdownSample
             ? 'marks_after_dropdown.html'
             : 'marks_switched_$sessionId.html';
@@ -1629,15 +1639,26 @@ class CuimsMohaliAdapter implements PortalAdapter {
           html: switched.html,
           httpTrace: {
             'transport': 'android_webview',
-            'menuLinkCount': _countMenuLinks(switched.html),
+            'menuLinkCount': swMenuCount,
+            if (gapMs != null) 'elapsedMsSincePrevAspx': gapMs,
           },
         );
         final parsed = _parsers.parseMarks(switched.html);
         if (parsed.isNotEmpty) {
+          final tagged = parsed
+              .map((m) => m.semester.isEmpty
+                  ? SubjectMarks(
+                      subjectCode: m.subjectCode,
+                      subjectName: m.subjectName,
+                      semester: 'Session $sessionId',
+                      components: m.components,
+                    )
+                  : m)
+              .toList();
           await debugCapture?.updateMeta(sampleFile, {
-            'parsedCount': parsed.length,
+            'parsedCount': tagged.length,
           });
-          return PortalOk(parsed);
+          return PortalOk(tagged);
         }
         if (captureDropdownSample) {
           await debugCapture?.updateMeta(sampleFile, {'parsedCount': 0});
@@ -1667,6 +1688,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
           'X-MicrosoftAjax': 'Delta=true',
           'X-Requested-With': 'XMLHttpRequest',
         },
+        isPageNavigation: true,
       );
       if (deltaRes.isErr) continue;
       final deltaBody = deltaRes.dataOrNull!.body;
@@ -2128,8 +2150,10 @@ class CuimsMohaliAdapter implements PortalAdapter {
   Future<PortalResult<AcademicSnapshot>> fetchFullSnapshot({
     AcademicSnapshot? previousSnapshot,
     SyncProgressCallback? onProgress,
+    Future<bool> Function()? onSessionPoisoned,
   }) async {
     _recoveryAttemptedThisSync = false;
+    var midRunRenewalUsed = false;
     const total = 11;
     final warnings = <String>[];
 
@@ -2140,7 +2164,19 @@ class CuimsMohaliAdapter implements PortalAdapter {
     ) async {
       onProgress?.call('Syncing $label ($step/$total)...', step - 1, total);
       try {
-        return await loader();
+        var r = await loader();
+        final hitPoison =
+            (r.failureOrNull?.code == PortalErrorCode.portalDown && lastSessionPoisoned) ||
+                r.failureOrNull?.code == PortalErrorCode.sessionExpired;
+        if (hitPoison && !midRunRenewalUsed && onSessionPoisoned != null) {
+          midRunRenewalUsed = true;
+          onProgress?.call('Renewing CUIMS session ($step/$total)...', step - 1, total);
+          final renewed = await onSessionPoisoned();
+          if (renewed) {
+            r = await loader();
+          }
+        }
+        return r;
       } catch (e) {
         return PortalErr(
           PortalFailure(
@@ -2384,8 +2420,10 @@ class CuimsMohaliAdapter implements PortalAdapter {
           })>> runAllTabsProbe({
     AcademicSnapshot? previousSnapshot,
     SyncProgressCallback? onProgress,
+    Future<bool> Function()? onSessionPoisoned,
   }) async {
     _recoveryAttemptedThisSync = false;
+    var midRunRenewalUsed = false;
     const total = 12;
     var captured = 0;
     final warnings = <String>[];
@@ -2397,7 +2435,18 @@ class CuimsMohaliAdapter implements PortalAdapter {
     ) async {
       onProgress?.call('Syncing $label ($index/$total)...', index - 1, total);
       try {
-        final r = await fn();
+        var r = await fn();
+        final hitPoison =
+            (r.failureOrNull?.code == PortalErrorCode.portalDown && lastSessionPoisoned) ||
+                r.failureOrNull?.code == PortalErrorCode.sessionExpired;
+        if (hitPoison && !midRunRenewalUsed && onSessionPoisoned != null) {
+          midRunRenewalUsed = true;
+          onProgress?.call('Renewing session for $label ($index/$total)...', index - 1, total);
+          final renewed = await onSessionPoisoned();
+          if (renewed) {
+            r = await fn();
+          }
+        }
         if (r.isOk) {
           captured++;
         } else {
