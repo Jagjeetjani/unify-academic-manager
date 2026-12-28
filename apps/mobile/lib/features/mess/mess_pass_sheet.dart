@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../app/theme.dart';
 import '../../core/services/screen_brightness_bridge.dart';
 import '../../core/state/app_controller.dart';
+import '../../core/widgets/unify_motion.dart';
 import 'mess_menu_models.dart';
 import 'mess_pass_helpers.dart';
 import 'weekly_mess_menu_sheet.dart';
@@ -450,30 +451,37 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Center(
-                          child: (_token != null &&
-                                  _token!.code.trim().isEmpty &&
-                                  _token!.imageBytes.isNotEmpty)
-                              ? Image.memory(
-                                  _token!.imageBytes,
-                                  height: 208,
-                                  width: 208,
-                                  fit: BoxFit.contain,
-                                  gaplessPlayback: true,
-                                )
-                              : QrImageView(
-                                  data: payload,
-                                  size: 212,
-                                  padding: EdgeInsets.zero,
-                                  backgroundColor: Colors.white,
-                                  eyeStyle: const QrEyeStyle(
-                                    eyeShape: QrEyeShape.square,
-                                    color: Colors.black,
+                          child: AnimatedSwitcher(
+                            duration: isReducedMotion(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 180),
+                            child: (_token != null &&
+                                    _token!.code.trim().isEmpty &&
+                                    _token!.imageBytes.isNotEmpty)
+                                ? Image.memory(
+                                    _token!.imageBytes,
+                                    key: ValueKey(_token!.imageBytes.length),
+                                    height: 208,
+                                    width: 208,
+                                    fit: BoxFit.contain,
+                                    gaplessPlayback: true,
+                                  )
+                                : QrImageView(
+                                    key: ValueKey(payload),
+                                    data: payload,
+                                    size: 212,
+                                    padding: EdgeInsets.zero,
+                                    backgroundColor: Colors.white,
+                                    eyeStyle: const QrEyeStyle(
+                                      eyeShape: QrEyeShape.square,
+                                      color: Colors.black,
+                                    ),
+                                    dataModuleStyle: const QrDataModuleStyle(
+                                      dataModuleShape: QrDataModuleShape.square,
+                                      color: Colors.black,
+                                    ),
                                   ),
-                                  dataModuleStyle: const QrDataModuleStyle(
-                                    dataModuleShape: QrDataModuleShape.square,
-                                    color: Colors.black,
-                                  ),
-                                ),
+                          ),
                         ),
                         const SizedBox(height: 16),
                         GestureDetector(
@@ -499,24 +507,27 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                           mainAxisSize: MainAxisSize.min,
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: tokenDotColor,
-                                shape: BoxShape.circle,
-                              ),
+                            CuPulsingDot(
+                              color: tokenDotColor,
+                              size: 6,
+                              active: _token != null && _token!.isDemo != true,
                             ),
-                            const SizedBox(width: 6),
+                            const SizedBox(width: 4),
                             Flexible(
-                              child: Text(
-                                tokenStatusText,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: Colors.black54,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
+                              child: AnimatedSwitcher(
+                                duration: isReducedMotion(context)
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 180),
+                                child: Text(
+                                  tokenStatusText,
+                                  key: ValueKey(tokenStatusText),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.black54,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ),

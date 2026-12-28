@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
+import '../../core/widgets/unify_motion.dart';
 import '../mess/mess_pass_sheet.dart';
 import '../onboarding/biometric_lock_overlay.dart';
 
@@ -25,6 +26,8 @@ class _MainShellState extends ConsumerState<MainShell>
     with WidgetsBindingObserver {
   static const Duration _lockGraceWindow = Duration(seconds: 15);
   DateTime? _pausedAt;
+  double _tabFadeKey = 0;
+  int _lastIndex = 0;
 
   @override
   void initState() {
@@ -63,6 +66,12 @@ class _MainShellState extends ConsumerState<MainShell>
     final badges = state.unreadAlertsCount + state.unreadNoticesCount;
     final ctrl = ref.read(appControllerProvider.notifier);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final currentIndex = widget.navigationShell.currentIndex;
+    if (_lastIndex != currentIndex) {
+      _lastIndex = currentIndex;
+      _tabFadeKey += 1;
+    }
+    final reduced = isReducedMotion(context);
 
     return Scaffold(
       body: Column(
@@ -195,7 +204,17 @@ class _MainShellState extends ConsumerState<MainShell>
           Expanded(
             child: Stack(
               children: [
-                widget.navigationShell,
+                reduced
+                    ? widget.navigationShell
+                    : TweenAnimationBuilder<double>(
+                        key: ValueKey(_tabFadeKey),
+                        tween: Tween<double>(begin: 0.72, end: 1.0),
+                        duration: const Duration(milliseconds: 150),
+                        curve: Curves.easeOutCubic,
+                        builder: (_, opacity, child) =>
+                            Opacity(opacity: opacity, child: child),
+                        child: widget.navigationShell,
+                      ),
                 // Authentic iOS 26 Floating Liquid Glass Dock + Detached Mess QR button
                 Positioned(
                   left: 16,
@@ -292,21 +311,45 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
               borderRadius: BorderRadius.circular(32),
               border: Border.all(color: border, width: 0.8),
             ),
-            child: Row(
+            child: Stack(
               children: [
-                for (var i = 0; i < _items.length; i++)
-                  Expanded(
-                    child: _GlassTabItem(
-                      icon: i == selectedIndex ? _items[i].$2 : _items[i].$1,
-                      label: _items[i].$3,
-                      selected: i == selectedIndex,
-                      activeColor: activeColor,
-                      inactiveColor: inactiveColor,
-                      activePillColor: activePill,
-                      badgeCount: i == 4 ? unreadMoreCount : 0,
-                      onTap: () => onSelect(i),
+                // Sliding frosted active pill gliding smoothly across all 5 tabs
+                AnimatedAlign(
+                  alignment: Alignment(
+                    -1.0 + (2.0 * selectedIndex.clamp(0, _items.length - 1) / (_items.length - 1)),
+                    0,
+                  ),
+                  duration: isReducedMotion(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  child: FractionallySizedBox(
+                    widthFactor: 1 / _items.length,
+                    heightFactor: 1,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: activePill,
+                        borderRadius: BorderRadius.circular(26),
+                      ),
                     ),
                   ),
+                ),
+                Row(
+                  children: [
+                    for (var i = 0; i < _items.length; i++)
+                      Expanded(
+                        child: _GlassTabItem(
+                          icon: i == selectedIndex ? _items[i].$2 : _items[i].$1,
+                          label: _items[i].$3,
+                          selected: i == selectedIndex,
+                          activeColor: activeColor,
+                          inactiveColor: inactiveColor,
+                          badgeCount: i == 4 ? unreadMoreCount : 0,
+                          onTap: () => onSelect(i),
+                        ),
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -323,7 +366,6 @@ class _GlassTabItem extends StatelessWidget {
     required this.selected,
     required this.activeColor,
     required this.inactiveColor,
-    required this.activePillColor,
     required this.badgeCount,
     required this.onTap,
   });
@@ -333,60 +375,65 @@ class _GlassTabItem extends StatelessWidget {
   final bool selected;
   final Color activeColor;
   final Color inactiveColor;
-  final Color activePillColor;
   final int badgeCount;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final fg = selected ? activeColor : inactiveColor;
+    final reduced = isReducedMotion(context);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: selected ? activePillColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(26),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(icon, size: 21, color: fg),
-                if (badgeCount > 0)
-                  Positioned(
-                    right: -5,
-                    top: -3,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: CuPalette.red(context),
-                        shape: BoxShape.circle,
-                      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              (selected && !reduced)
+                  ? TweenAnimationBuilder<double>(
+                      key: ValueKey('tab-icon-$label-active'),
+                      tween: Tween<double>(begin: 0.90, end: 1.0),
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutBack,
+                      builder: (_, s, child) =>
+                          Transform.scale(scale: s, child: child),
+                      child: Icon(icon, size: 21, color: fg),
+                    )
+                  : Icon(icon, size: 21, color: fg),
+              if (badgeCount > 0)
+                Positioned(
+                  right: -5,
+                  top: -3,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: CuPalette.red(context),
+                      shape: BoxShape.circle,
                     ),
                   ),
-              ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          AnimatedDefaultTextStyle(
+            duration: reduced ? Duration.zero : const Duration(milliseconds: 180),
+            style: TextStyle(
+              fontSize: 9.8,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: fg,
+              letterSpacing: -0.1,
             ),
-            const SizedBox(height: 2),
-            Text(
+            child: Text(
               label,
               maxLines: 1,
               overflow: TextOverflow.fade,
               softWrap: false,
-              style: TextStyle(
-                fontSize: 9.8,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: fg,
-                letterSpacing: -0.1,
-              ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -406,36 +453,36 @@ class _LiquidGlassQrButton extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.14)
         : Colors.white.withValues(alpha: 0.65);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: ClipOval(
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Material(
-            color: fill,
-            shape: CircleBorder(
-              side: BorderSide(color: border, width: 0.8),
+    return CuPressable(
+      scaleDown: 0.92,
+      enableHaptic: true,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.45 : 0.10),
+              blurRadius: 22,
+              offset: const Offset(0, 8),
             ),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: SizedBox(
-                width: 54,
-                height: 54,
-                child: Icon(
-                  Icons.qr_code_2_rounded,
-                  size: 25,
-                  color: CuPalette.label(context),
-                ),
+          ],
+        ),
+        child: ClipOval(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: fill,
+                shape: BoxShape.circle,
+                border: Border.all(color: border, width: 0.8),
+              ),
+              child: Icon(
+                Icons.qr_code_2_rounded,
+                size: 25,
+                color: CuPalette.label(context),
               ),
             ),
           ),

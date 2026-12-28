@@ -8,6 +8,7 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/code128_barcode.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import 'campus_shared.dart';
 
 /// Pushed Apple Wallet-style 3D flip Student Digital ID & Faculty Mentor pass.
@@ -40,6 +41,10 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
   void _toggleFlip() {
     HapticFeedback.lightImpact();
     setState(() => _showBack = !_showBack);
+    if (isReducedMotion(context)) {
+      _flipCtrl.value = _showBack ? 1.0 : 0.0;
+      return;
+    }
     if (_showBack) {
       _flipCtrl.forward();
     } else {
@@ -104,51 +109,93 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
           : ListView(
               padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
               children: [
-                // 3D Flip Apple Wallet Pass
-                GestureDetector(
-                  onTap: _toggleFlip,
-                  child: AnimatedBuilder(
-                    animation: _flipAnim,
-                    builder: (_, __) {
-                      final angle = _flipAnim.value * math.pi;
-                      final showingBack = angle >= math.pi / 2;
-                      return Transform(
-                        alignment: Alignment.center,
-                        transform: Matrix4.identity()
-                          ..setEntry(3, 2, 0.0012)
-                          ..rotateY(angle),
-                        child: showingBack
-                            ? Transform(
-                                alignment: Alignment.center,
-                                transform: Matrix4.rotationY(math.pi),
-                                child: _MentorBackPass(
+                // 3D Flip Apple Wallet Pass with Hero morph & flip light-sheen
+                Hero(
+                  tag: 'unify-digital-id-card',
+                  flightShuttleBuilder: (ctx, anim, dir, fromCtx, toCtx) =>
+                      Material(
+                    color: Colors.transparent,
+                    child: toCtx.widget,
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: GestureDetector(
+                      onTap: _toggleFlip,
+                      child: AnimatedBuilder(
+                        animation: _flipAnim,
+                        builder: (_, __) {
+                          final v = _flipAnim.value;
+                          final angle = v * math.pi;
+                          final showingBack = angle >= math.pi / 2;
+                          final sheenAlpha = math.sin(v * math.pi) * 0.22;
+                          final sheenOffset = -1.4 + (v * 2.8);
+                          final face = showingBack
+                              ? Transform(
+                                  alignment: Alignment.center,
+                                  transform: Matrix4.rotationY(math.pi),
+                                  child: _MentorBackPass(
+                                    profile: p,
+                                    onCall: () => openCampusExternal(
+                                      context,
+                                      'tel:${p.mentorPhone}',
+                                    ),
+                                    onEmail: () => openCampusExternal(
+                                      context,
+                                      'mailto:${p.mentorEmail}',
+                                    ),
+                                    onCopyEmail: () =>
+                                        _copy('Mentor email', p.mentorEmail),
+                                    onCopyUid: () => _copy('UID', p.uid),
+                                    onRefresh: () => ref
+                                        .read(appControllerProvider.notifier)
+                                        .refreshSectionNow('profile'),
+                                  ),
+                                )
+                              : _StudentFrontPass(
                                   profile: p,
-                                  onCall: () => openCampusExternal(
-                                    context,
-                                    'tel:${p.mentorPhone}',
-                                  ),
-                                  onEmail: () => openCampusExternal(
-                                    context,
-                                    'mailto:${p.mentorEmail}',
-                                  ),
-                                  onCopyEmail: () => _copy('Mentor email', p.mentorEmail),
-                                  onCopyUid: () => _copy('UID', p.uid),
-                                  onRefresh: () => ref
-                                      .read(appControllerProvider.notifier)
-                                      .refreshSectionNow('profile'),
-                                ),
-                              )
-                            : _StudentFrontPass(
-                                profile: p,
-                                masked: hideValues && !_revealUid,
-                                onToggleReveal: () {
-                                  if (!hideValues) return;
-                                  HapticFeedback.selectionClick();
-                                  setState(() => _revealUid = !_revealUid);
-                                },
+                                  masked: hideValues && !_revealUid,
+                                  onToggleReveal: () {
+                                    if (!hideValues) return;
+                                    HapticFeedback.selectionClick();
+                                    setState(() => _revealUid = !_revealUid);
+                                  },
+                                );
+
+                          return Transform(
+                            alignment: Alignment.center,
+                            transform: Matrix4.identity()
+                              ..setEntry(3, 2, 0.0012)
+                              ..rotateY(angle),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(22),
+                              child: Stack(
+                                children: [
+                                  face,
+                                  if (sheenAlpha > 0.005)
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            gradient: LinearGradient(
+                                              begin: Alignment(sheenOffset - 0.5, -1),
+                                              end: Alignment(sheenOffset + 0.5, 1),
+                                              colors: [
+                                                Colors.white.withValues(alpha: 0),
+                                                Colors.white.withValues(alpha: sheenAlpha),
+                                                Colors.white.withValues(alpha: 0),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
-                      );
-                    },
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),

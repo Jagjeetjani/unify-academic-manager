@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import '../timetable/timetable_helpers.dart';
 import 'mess_menu_models.dart';
 import 'mess_pass_helpers.dart';
@@ -192,6 +193,7 @@ class WeeklyMessMenuSheet extends ConsumerStatefulWidget {
 class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
   static const _shortDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   late int _selectedIndex;
+  int _dayDirection = 1;
   bool _refreshing = false;
 
   @override
@@ -345,26 +347,58 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
                 ),
                 const SizedBox(height: 14),
 
-                // 7-day pill strip (Mon–Sun, fits cleanly at 360dp)
-                Row(
-                  children: [
-                    for (var i = 0; i < _shortDays.length; i++) ...[
-                      Expanded(
-                        child: _MenuDayPill(
-                          label: _shortDays[i],
-                          selected: i == _selectedIndex,
-                          isToday: i == todayIdx,
-                          onTap: () {
-                            if (_selectedIndex != i) {
-                              HapticFeedback.selectionClick();
-                              setState(() => _selectedIndex = i);
-                            }
-                          },
+                // 7-day pill strip (Mon–Sun) with sliding active thumb
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: CuPalette.secondaryFill(context),
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Stack(
+                    children: [
+                      AnimatedAlign(
+                        alignment: Alignment(
+                          -1.0 + (2.0 * _selectedIndex / (_shortDays.length - 1)),
+                          0,
+                        ),
+                        duration: isReducedMotion(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        child: FractionallySizedBox(
+                          widthFactor: 1 / _shortDays.length,
+                          child: Container(
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: CuPalette.blue(context),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
                         ),
                       ),
-                      if (i < _shortDays.length - 1) const SizedBox(width: 4),
+                      Row(
+                        children: [
+                          for (var i = 0; i < _shortDays.length; i++)
+                            Expanded(
+                              child: _MenuDayPill(
+                                label: _shortDays[i],
+                                selected: i == _selectedIndex,
+                                isToday: i == todayIdx,
+                                onTap: () {
+                                  if (_selectedIndex != i) {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _dayDirection = i > _selectedIndex ? 1 : -1;
+                                      _selectedIndex = i;
+                                    });
+                                  }
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
                     ],
-                  ],
+                  ),
                 ),
                 const SizedBox(height: 14),
               ],
@@ -374,36 +408,42 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
           Flexible(
             child: SingleChildScrollView(
               padding: EdgeInsets.fromLTRB(18, 0, 18, 22 + bottomInset),
-              child: dayMenu == null
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 32),
-                      child: Center(
-                        child: Text(
-                          menu == null
-                              ? 'Menu loading — tap refresh to try again.'
-                              : 'No menu listed for this day.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: CuPalette.secondaryLabel(context),
+              child: CuDirectionalSwitch(
+                direction: _dayDirection,
+                child: KeyedSubtree(
+                  key: ValueKey('menu-day-$dayKey'),
+                  child: dayMenu == null
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 32),
+                          child: Center(
+                            child: Text(
+                              menu == null
+                                  ? 'Menu loading — tap refresh to try again.'
+                                  : 'No menu listed for this day.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: CuPalette.secondaryLabel(context),
+                              ),
+                            ),
                           ),
+                        )
+                      : CuInsetGroupedList(
+                          dividerIndent: 52,
+                          children: [
+                            for (final meta in _mealMetas)
+                              _MealMenuRow(
+                                meta: meta,
+                                timing: _timingLabel(meta, use24Hour: use24),
+                                item: dayMenu.mealByKey(meta.key),
+                                isActive: _selectedIndex == todayIdx &&
+                                    mealWindow.isActive &&
+                                    mealWindow.mealName.toLowerCase() == meta.key,
+                              ),
+                          ],
                         ),
-                      ),
-                    )
-                  : CuInsetGroupedList(
-                      dividerIndent: 52,
-                      children: [
-                        for (final meta in _mealMetas)
-                          _MealMenuRow(
-                            meta: meta,
-                            timing: _timingLabel(meta, use24Hour: use24),
-                            item: dayMenu.mealByKey(meta.key),
-                            isActive: _selectedIndex == todayIdx &&
-                                mealWindow.isActive &&
-                                mealWindow.mealName.toLowerCase() == meta.key,
-                          ),
-                      ],
-                    ),
+                ),
+              ),
             ),
           ),
         ],
@@ -427,57 +467,43 @@ class _MenuDayPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = CuPalette.isDark(context);
     final blue = CuPalette.blue(context);
-    final bg = selected ? blue : CuPalette.cardBg(context);
-    final border = selected
-        ? Colors.transparent
-        : (isDark
-            ? CuPalette.cardBorder(context)
-            : Colors.black.withValues(alpha: 0.06));
     final fg = selected ? Colors.white : CuPalette.label(context);
 
-    return Material(
-      color: bg,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(11),
-        side: border == Colors.transparent
-            ? BorderSide.none
-            : BorderSide(color: border, width: 0.6),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    color: fg,
-                  ),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        height: 40,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: AnimatedDefaultTextStyle(
+                duration: isReducedMotion(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                  color: fg,
                 ),
+                child: Text(label, maxLines: 1),
               ),
-              const SizedBox(height: 3),
-              Container(
-                width: 4,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: isToday
-                      ? (selected ? Colors.white : blue)
-                      : Colors.transparent,
-                  shape: BoxShape.circle,
-                ),
+            ),
+            const SizedBox(height: 3),
+            Container(
+              width: 4,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isToday
+                    ? (selected ? Colors.white : blue)
+                    : Colors.transparent,
+                shape: BoxShape.circle,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -73,20 +74,95 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/attendance/:code',
-        builder: (_, st) => SubjectDetailPage(subjectCode: st.pathParameters['code'] ?? ''),
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: SubjectDetailPage(subjectCode: st.pathParameters['code'] ?? ''),
+        ),
       ),
-      GoRoute(path: '/predictor', builder: (_, __) => const PredictorPage()),
-      GoRoute(path: '/datesheet', builder: (_, __) => const DateSheetPage()),
-      GoRoute(path: '/courses', builder: (_, __) => const CoursesPage()),
-      GoRoute(path: '/fees', builder: (_, __) => const FeesPage()),
-      GoRoute(path: '/hostel', builder: (_, __) => const HostelMessPage()),
-      GoRoute(path: '/mess-barcode', builder: (_, __) => const MessBarcodePage()),
-      GoRoute(path: '/profile', builder: (_, __) => const ProfileIdCardPage()),
-      GoRoute(path: '/notices', builder: (_, __) => const NoticesPage()),
-      GoRoute(path: '/leaves', builder: (_, __) => const LeavesPage()),
-      GoRoute(path: '/moocs', builder: (_, __) => const MoocsSwcPage()),
-      GoRoute(path: '/planner', builder: (_, __) => const PlannerPage()),
-      GoRoute(path: '/settings', builder: (_, __) => const SettingsPage()),
+      GoRoute(
+        path: '/predictor',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const PredictorPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/datesheet',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const DateSheetPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/courses',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const CoursesPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/fees',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const FeesPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/hostel',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const HostelMessPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/mess-barcode',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const MessBarcodePage(),
+        ),
+      ),
+      GoRoute(
+        path: '/profile',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const ProfileIdCardPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/notices',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const NoticesPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/leaves',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const LeavesPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/moocs',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const MoocsSwcPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/planner',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const PlannerPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/settings',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const SettingsPage(),
+        ),
+      ),
     ],
     errorBuilder: (_, st) => Scaffold(
       body: Center(child: Text('Route not found: ${st.uri}')),
