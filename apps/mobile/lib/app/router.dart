@@ -56,7 +56,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             GoRoute(path: '/timetable', builder: (_, __) => const TimetablePage()),
           ]),
           StatefulShellBranch(routes: [
-            GoRoute(path: '/academics', builder: (_, __) => const AcademicsPage()),
+            GoRoute(
+              path: '/academics',
+              builder: (_, st) => AcademicsPage(
+                initialTab: st.uri.queryParameters['tab'],
+                tabRequestId: st.uri.queryParameters['t'],
+              ),
+            ),
           ]),
           StatefulShellBranch(routes: [
             GoRoute(path: '/more', builder: (_, __) => const MoreHubPage()),

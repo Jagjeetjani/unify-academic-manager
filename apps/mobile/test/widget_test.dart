@@ -96,10 +96,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Home'), findsWidgets);
-    expect(find.text('Digital ID'), findsOneWidget);
-    expect(find.text('Datesheet'), findsOneWidget);
-    expect(find.text('Notices'), findsOneWidget);
-    expect(find.text('Leaves'), findsOneWidget);
+    for (final label in [
+      'Digital ID',
+      'Datesheet',
+      'Notices',
+      'Leaves',
+      'Marks',
+      'Results',
+      'Fees',
+      'Settings',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
     expect(find.text('SUBJECT RISK WATCH'), findsOneWidget);
     expect(find.text('WHAT CHANGED'), findsOneWidget);
     expect(find.text('81.1%'), findsNothing);
@@ -107,6 +115,12 @@ void main() {
     expect(find.text('Attendance'), findsWidgets);
     expect(find.text('Timetable'), findsWidgets);
     expect(find.text('Academics'), findsWidgets);
+
+    // Tapping Row-2 tile "Results" opens Academics directly on Results & GPA
+    await tester.tap(find.text('Results'));
+    await tester.pumpAndSettle();
+    expect(find.text('Results & GPA'), findsOneWidget);
+    expect(find.text('SEMESTER 5'), findsOneWidget);
   });
 
   testWidgets('Academics Marks tab renders PolarPetalChart, View pill and inset accordions', (tester) async {
@@ -494,6 +508,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Home'), findsWidgets);
+    for (final label in [
+      'Digital ID',
+      'Datesheet',
+      'Notices',
+      'Leaves',
+      'Marks',
+      'Results',
+      'Fees',
+      'Settings',
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
     expect(find.text('SUBJECT RISK WATCH'), findsOneWidget);
     expect(find.text('WHAT CHANGED'), findsOneWidget);
     expect(find.text('Mess QR'), findsNothing);
@@ -501,6 +527,11 @@ void main() {
     expect(find.byType(CuGoalTickProgressBar), findsNothing);
     expect(find.text('CGPA'), findsNothing);
     expect(find.textContaining('SGPA'), findsNothing);
+
+    // Tapping Row-2 tile "Settings" navigates cleanly to SettingsPage
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
   });
 
   testWidgets('Campus (More) tab renders non-overlapping ID Pass and Mess QR Pass cards at 360dp', (tester) async {

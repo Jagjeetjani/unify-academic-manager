@@ -391,7 +391,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               ],
               const SizedBox(height: 14),
 
-              // ZONE 2 — 4-Tile Quick Access Row (NO header, NO Mess QR duplicate)
+              // ZONE 2 — Balanced 2×4 Quick Access Grid (NO header, NO Mess QR duplicate)
               Row(
                 children: [
                   Expanded(
@@ -402,7 +402,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       onTap: () => context.push('/profile'),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: _QuickTile(
                       icon: Icons.event_available_rounded,
@@ -411,7 +411,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       onTap: () => context.push('/datesheet'),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: _QuickTile(
                       icon: Icons.notifications_rounded,
@@ -421,13 +421,57 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       onTap: () => context.push('/notices'),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: _QuickTile(
                       icon: Icons.event_note_rounded,
                       color: CuPalette.teal(context),
                       label: 'Leaves',
                       onTap: () => context.push('/leaves'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.bar_chart_rounded,
+                      color: CuPalette.indigoColor(context),
+                      label: 'Marks',
+                      onTap: () => context.go(
+                        '/academics?tab=marks&t=${DateTime.now().microsecondsSinceEpoch}',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.workspace_premium_rounded,
+                      color: CuPalette.green(context),
+                      label: 'Results',
+                      onTap: () => context.go(
+                        '/academics?tab=results&t=${DateTime.now().microsecondsSinceEpoch}',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.receipt_long_rounded,
+                      color: CuPalette.orange(context),
+                      label: 'Fees',
+                      onTap: () => context.push('/fees'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _QuickTile(
+                      icon: Icons.settings_rounded,
+                      color: const Color(0xFF8E8E93),
+                      label: 'Settings',
+                      onTap: () => context.push('/settings'),
                     ),
                   ),
                 ],
@@ -893,55 +937,56 @@ class _QuickTile extends StatelessWidget {
   final bool showDot;
 
   @override
-  Widget build(BuildContext context) => CuGroupedCard(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
-        radius: 14,
-        onTap: onTap,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                CuAppIconBadge(
-                  icon: icon,
-                  color: color,
-                  size: 32,
-                  iconSize: 18,
-                ),
-                if (showDot)
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: CuPalette.red(context),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: CuPalette.cardBg(context),
-                          width: 1.4,
+  Widget build(BuildContext context) => SizedBox(
+        height: 76,
+        child: CuGroupedCard(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          radius: 14,
+          onTap: onTap,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  CuAppIconBadge(
+                    icon: icon,
+                    color: color,
+                    size: 34,
+                    iconSize: 19,
+                  ),
+                  if (showDot)
+                    Positioned(
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: CuPalette.red(context),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: CuPalette.cardBg(context),
+                            width: 1.4,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
                 label,
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   color: CuPalette.label(context),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
 }

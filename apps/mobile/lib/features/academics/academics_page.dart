@@ -14,7 +14,14 @@ import 'widgets/semester_credit_ledger.dart';
 enum _AcademicsTab { marks, results }
 
 class AcademicsPage extends ConsumerStatefulWidget {
-  const AcademicsPage({super.key});
+  const AcademicsPage({
+    super.key,
+    this.initialTab,
+    this.tabRequestId,
+  });
+
+  final String? initialTab;
+  final String? tabRequestId;
 
   @override
   ConsumerState<AcademicsPage> createState() => _AcademicsPageState();
@@ -26,7 +33,20 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage> {
   final Map<String, GlobalKey> _subjectCardKeys = {};
   String? _highlightedSubjectCode;
   int? _selectedSemesterIndex;
-  _AcademicsTab _tab = _AcademicsTab.marks;
+  late _AcademicsTab _tab = _parseInitialTab(widget.initialTab);
+
+  static _AcademicsTab _parseInitialTab(String? raw) =>
+      raw == 'results' ? _AcademicsTab.results : _AcademicsTab.marks;
+
+  @override
+  void didUpdateWidget(covariant AcademicsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != null &&
+        (widget.initialTab != oldWidget.initialTab ||
+            widget.tabRequestId != oldWidget.tabRequestId)) {
+      _tab = _parseInitialTab(widget.initialTab);
+    }
+  }
 
   GlobalKey _keyForSubject(String code) =>
       _subjectCardKeys.putIfAbsent(code, () => GlobalKey());
