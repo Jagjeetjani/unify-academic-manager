@@ -416,11 +416,33 @@ void main() {
     expect(tile.value, isFalse);
   });
 
-  testWidgets('Attendance unified list & 3-tab Subject Detail Hub sync custom goals', (tester) async {
+  testWidgets('Attendance urgency groups at 360dp & 3-tab Subject Detail Hub', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
     final demoRes = await tester.runAsync(
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
     final baseSnap = demoRes!.dataOrNull!;
+    // Build deterministic timetable slots across Mon-Sat for 23CST-910 so Predictor has upcoming cards
+    final upcomingSlots = [
+      for (final d in ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
+        TimetableSlot(
+          dayOfWeek: d,
+          startTime: '10:00',
+          endTime: '10:50',
+          subjectCode: '23CST-910',
+          subjectName: 'Cloud Computing',
+          room: 'Room Block-B1-202',
+          teacherName: 'Faculty Sample',
+          group: 'G1',
+          sessionType: 'L',
+        ),
+    ];
     final snap = baseSnap.copyWith(
       attendance: const [
         SubjectAttendance(
@@ -438,6 +460,7 @@ void main() {
           type: 'P',
         ),
       ],
+      timetable: upcomingSlots,
       lectures: const [
         LectureEntry(
           subjectCode: '23CST-910',
@@ -475,44 +498,53 @@ void main() {
     expect(find.text('All (2)'), findsOneWidget);
     expect(find.text('Short (1)'), findsOneWidget);
     expect(find.text('Safe (0)'), findsOneWidget);
+    expect(find.text('NEEDS ATTENTION · 1'), findsOneWidget);
+    expect(find.text('NOT STARTED · 1'), findsOneWidget);
     expect(find.text('No classes'), findsOneWidget);
     expect(find.byType(CuGoalTickProgressBar), findsNWidgets(2));
-    // Zero per-row eye icons
+    // Search collapsed by default, zero per-row eye icons
+    expect(find.text('Search subjects'), findsNothing);
     expect(find.byIcon(Icons.visibility_off_outlined), findsNothing);
     expect(find.byIcon(Icons.visibility_outlined), findsNothing);
+
+    // Toggle expandable search
+    await tester.tap(find.byTooltip('Search subjects'));
+    await tester.pumpAndSettle();
+    expect(find.text('Search subjects'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close search'));
+    await tester.pumpAndSettle();
 
     // Open Subject Detail Hub for Cloud Computing
     await tester.tap(find.text('Cloud Computing'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Simulator'), findsOneWidget);
+    expect(find.text('Predictor'), findsOneWidget);
     expect(find.text('History'), findsOneWidget);
-    expect(find.text('Plan'), findsOneWidget);
-    expect(find.text('ATTEND & SKIP SIMULATOR'), findsOneWidget);
-    expect(find.text('70.0%'), findsOneWidget);
+    expect(find.text('Course Plan'), findsOneWidget);
+    expect(find.text('UPCOMING LECTURES'), findsOneWidget);
 
-    // Step + on Attend next classes -> 15 / 21 = 71.4%
-    await tester.tap(find.byIcon(Icons.add_rounded).first);
+    // Toggle first upcoming lecture Present -> Absent and verify counter updates
+    await tester.drag(
+      find.descendant(
+        of: find.byType(SubjectDetailPage),
+        matching: find.byType(ListView),
+      ),
+      const Offset(0, -280),
+    );
     await tester.pumpAndSettle();
-    expect(find.text('+1'), findsOneWidget);
-    expect(find.textContaining('71.4%'), findsWidgets);
+    await tester.tap(find.text('Present').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Absent'), findsOneWidget);
 
-    // Override goal via header pill -> 80%
-    await tester.tap(find.text('Goal 75%'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('80%').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('80%').last);
-    await tester.pumpAndSettle();
-    expect(find.text('Goal 80%'), findsOneWidget);
-
-    // Switch to History tab
-    await tester.tap(find.text('History'));
-    await tester.pumpAndSettle();
+    // Scroll back up to History tab
     final detailList = find.descendant(
       of: find.byType(SubjectDetailPage),
       matching: find.byType(ListView),
     );
+    await tester.drag(detailList, const Offset(0, 320));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
     await tester.drag(detailList, const Offset(0, -320));
     await tester.pumpAndSettle();
     expect(find.textContaining('Present (1)'), findsOneWidget);
@@ -520,20 +552,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('1:40 PM – 2:30 PM'), findsOneWidget);
 
-    // Scroll back up to switch to Plan tab
+    // Scroll back up and switch to Course Plan tab
     await tester.drag(detailList, const Offset(0, 560));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Plan'));
+    await tester.tap(find.text('Course Plan'));
     await tester.pumpAndSettle();
-    expect(find.text('COURSE PROGRESS'), findsOneWidget);
-    await tester.drag(detailList, const Offset(0, -220));
+    expect(find.text('Open Full Screen Viewer'), findsOneWidget);
+    await tester.drag(detailList, const Offset(0, -240));
     await tester.pumpAndSettle();
-    expect(find.text('80% (Custom)'), findsOneWidget);
+    expect(find.text('SUBJECT SETTINGS'), findsOneWidget);
+    expect(find.text('Attendance Goal'), findsOneWidget);
     expect(find.text('Mute from Overall %'), findsOneWidget);
-
-    // Navigate back and confirm custom goal reflects on Attendance list row
-    await tester.tap(find.text('Attendance').first);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Goal 80%'), findsOneWidget);
   });
 }
