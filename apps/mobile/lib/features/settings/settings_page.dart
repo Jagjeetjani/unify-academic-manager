@@ -193,6 +193,16 @@ class SettingsPage extends ConsumerWidget {
                 const Divider(height: 1),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.schedule_rounded),
+                  title: const Text('24-Hour Time'),
+                  subtitle: const Text('Use 13:40 instead of 1:40 PM'),
+                  value: prefs.use24HourTime,
+                  onChanged: (v) =>
+                      ctrl.updatePreferences(prefs.copyWith(use24HourTime: v)),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
                   secondary: const Icon(Icons.visibility_off_outlined),
                   title: const Text('Hide CGPA'),
                   value: prefs.hideCgpa,

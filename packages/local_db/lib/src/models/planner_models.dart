@@ -95,6 +95,8 @@ class AppPreferences {
     this.remoteBundleUrl = '',
     this.portalId = 'cuims_demo',
     this.autoSolveCaptcha = true,
+    this.use24HourTime = false,
+    this.classNotes = const {},
   });
 
   final double targetAttendance;
@@ -109,6 +111,8 @@ class AppPreferences {
   final String remoteBundleUrl;
   final String portalId;
   final bool autoSolveCaptcha;
+  final bool use24HourTime;
+  final Map<String, String> classNotes;
 
   AppPreferences copyWith({
     double? targetAttendance,
@@ -123,6 +127,8 @@ class AppPreferences {
     String? remoteBundleUrl,
     String? portalId,
     bool? autoSolveCaptcha,
+    bool? use24HourTime,
+    Map<String, String>? classNotes,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -138,6 +144,8 @@ class AppPreferences {
         remoteBundleUrl: remoteBundleUrl ?? this.remoteBundleUrl,
         portalId: portalId ?? this.portalId,
         autoSolveCaptcha: autoSolveCaptcha ?? this.autoSolveCaptcha,
+        use24HourTime: use24HourTime ?? this.use24HourTime,
+        classNotes: classNotes ?? this.classNotes,
       );
 
   Map<String, dynamic> toJson() => {
@@ -153,6 +161,8 @@ class AppPreferences {
         'remoteBundleUrl': remoteBundleUrl,
         'portalId': portalId,
         'autoSolveCaptcha': autoSolveCaptcha,
+        'use24HourTime': use24HourTime,
+        'classNotes': classNotes,
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -173,5 +183,9 @@ class AppPreferences {
         remoteBundleUrl: j['remoteBundleUrl'] as String? ?? '',
         portalId: j['portalId'] as String? ?? 'cuims_demo',
         autoSolveCaptcha: j['autoSolveCaptcha'] as bool? ?? true,
+        use24HourTime: j['use24HourTime'] as bool? ?? false,
+        classNotes: (j['classNotes'] as Map<dynamic, dynamic>? ?? const {}).map(
+          (k, v) => MapEntry(k.toString(), v.toString()),
+        ),
       );
 }
