@@ -32,10 +32,10 @@ class ExamWindow {
 
 class PacingConfig {
   const PacingConfig({
-    this.minDelayMs = 450,
-    this.jitterMs = 200,
-    this.pageMinDelayMs = 4200,
-    this.pageJitterMs = 800,
+    this.minDelayMs = 350,
+    this.jitterMs = 100,
+    this.pageMinDelayMs = 3800,
+    this.pageJitterMs = 400,
     this.timeoutSeconds = 25,
     this.maxRetries = 2,
   });
@@ -43,21 +43,21 @@ class PacingConfig {
   /// Delay between lightweight JSON `[WebMethod]` / asset requests.
   final int minDelayMs;
   final int jitterMs;
-  /// Delay between full `.aspx` HTML page navigations during bulk/all-tab sync.
+  /// Delay between full `.aspx` HTML page navigations (sliding-window guarded).
   final int pageMinDelayMs;
   final int pageJitterMs;
   final int timeoutSeconds;
   final int maxRetries;
 
   factory PacingConfig.fromJson(Map<String, dynamic> j) {
-    final minMs = (j['minDelayMs'] as num?)?.toInt() ?? 450;
+    final minMs = (j['minDelayMs'] as num?)?.toInt() ?? 350;
     return PacingConfig(
       minDelayMs: minMs,
-      jitterMs: (j['jitterMs'] as num?)?.toInt() ?? 200,
+      jitterMs: (j['jitterMs'] as num?)?.toInt() ?? 100,
       pageMinDelayMs:
-          (j['pageMinDelayMs'] as num?)?.toInt() ?? (minMs == 0 ? 0 : 4200),
+          (j['pageMinDelayMs'] as num?)?.toInt() ?? (minMs == 0 ? 0 : 3800),
       pageJitterMs:
-          (j['pageJitterMs'] as num?)?.toInt() ?? (minMs == 0 ? 0 : 800),
+          (j['pageJitterMs'] as num?)?.toInt() ?? (minMs == 0 ? 0 : 400),
       timeoutSeconds: (j['timeoutSeconds'] as num?)?.toInt() ?? 25,
       maxRetries: (j['maxRetries'] as num?)?.toInt() ?? 2,
     );
@@ -174,7 +174,7 @@ class PortalBundle {
 
   /// Safe built-in fallback bundle for CU Mohali.
   factory PortalBundle.cuimsDefault() => const PortalBundle(
-        bundleVersion: 6,
+        bundleVersion: 7,
         portalId: 'cuims_mohali',
         baseUrl: 'https://students.cuchd.in',
         ocrEnabled: true,

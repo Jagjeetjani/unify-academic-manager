@@ -92,11 +92,13 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '${totalPct.toStringAsFixed(1)}%',
+                    totalDel <= 0 ? '—' : '${totalPct.toStringAsFixed(1)}%',
                     style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.w900,
-                      color: CuPalette.attendanceColor(totalPct, target),
+                      color: totalDel <= 0
+                          ? Theme.of(context).colorScheme.onSurfaceVariant
+                          : CuPalette.attendanceColor(totalPct, target),
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
@@ -123,7 +125,10 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
             ),
             const SizedBox(height: 12),
             ...items.map((s) {
-              final c = CuPalette.attendanceColor(s.percentage, target);
+              final hasClasses = s.delivered > 0;
+              final c = hasClasses
+                  ? CuPalette.attendanceColor(s.percentage, target)
+                  : Theme.of(context).colorScheme.onSurfaceVariant;
               final skip = AttendancePredictor.safeToSkip(
                 effectiveAttended: s.effectiveAttended,
                 delivered: s.delivered,
@@ -142,11 +147,13 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                   child: Row(
                     children: [
                       MetricRing(
-                        valuePercent: s.percentage,
+                        valuePercent: hasClasses ? s.percentage : 0,
                         color: c,
                         size: 52,
                         strokeWidth: 5,
-                        centerLabel: '${s.percentage.toStringAsFixed(0)}%',
+                        centerLabel: hasClasses
+                            ? '${s.percentage.toStringAsFixed(0)}%'
+                            : '—',
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -178,7 +185,9 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                         ),
                       ),
                       StatusPill(
-                        label: s.percentage >= target ? 'Skip $skip' : 'Need $need',
+                        label: !hasClasses
+                            ? 'No classes'
+                            : (s.percentage >= target ? 'Skip $skip' : 'Need $need'),
                         color: c,
                       ),
                       IconButton(

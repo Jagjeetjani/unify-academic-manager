@@ -349,14 +349,21 @@ class CuimsParsers {
       final title = (raw['Title'] ?? '').toString().trim();
       if (code.isEmpty && title.isEmpty) continue;
 
-      final delivered =
-          _parseIntAny(raw['EligibilityDelivered'] ?? raw['Total_Delv']);
+      final totalDelv = _parseIntAny(raw['Total_Delv']);
+      final eligDelv = _parseIntAny(raw['EligibilityDelivered']);
+      final delivered = eligDelv > 0 ? eligDelv : totalDelv;
       final attended = _parseIntAny(raw['Total_Attd']);
-      final dl = _parseIntAny(raw['DutyLeave']) +
+      final eligAttd = _parseIntAny(raw['EligibilityAttended']);
+      final rawDl = _parseIntAny(raw['DutyLeave']) +
           _parseIntAny(raw['DutyLeave_N_P']) +
           _parseIntAny(raw['DutyLeave_ADL']) +
           _parseIntAny(raw['DutyLeave_Others']);
       final ml = _parseIntAny(raw['MedicalLeave']);
+      // Reconcile DL with CUIMS's official EligibilityAttended so overlapping
+      // DutyLeave / DutyLeave_ADL sub-buckets are never double-counted.
+      final dl = (eligAttd > 0 && eligAttd >= attended + ml)
+          ? (eligAttd - attended - ml)
+          : rawDl;
       final pracDelv = _parseIntAny(raw['Prac_Delv']);
       final trlDelv = _parseIntAny(raw['Trl_Delv']);
       final lecDelv = _parseIntAny(raw['Lec_Delv']);
@@ -367,7 +374,7 @@ class CuimsParsers {
       result.add(SubjectAttendance(
         subjectCode: code,
         subjectName: title.isEmpty ? code : title,
-        delivered: delivered > 0 ? delivered : _parseIntAny(raw['Total_Delv']),
+        delivered: delivered,
         attended: attended,
         dutyLeave: dl,
         medicalLeave: ml,

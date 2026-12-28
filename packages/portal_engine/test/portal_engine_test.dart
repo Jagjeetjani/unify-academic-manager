@@ -445,18 +445,28 @@ void main() {
       expect(results[1].subjects.any((s) => s.grade == 'Qualified'), isTrue);
     });
 
-    test('attendance_getreport.json parses WebMethod JSON and preserves EncryptCode', () {
+    test('attendance_getreport.json parses WebMethod JSON, reconciles overlapping DL/ML & handles pre-semester 0/0', () {
       final list = parsers.parseAttendanceJson(fixture('attendance_getreport.json'));
-      expect(list, hasLength(2));
+      expect(list, hasLength(3));
+      // Overlapping DutyLeave=2 + DutyLeave_ADL=1 must reconcile to EligibilityAttended=23 (not 24).
       expect(list[0].subjectCode, '23CSH-312');
       expect(list[0].delivered, 28);
       expect(list[0].attended, 20);
       expect(list[0].dutyLeave, 2);
       expect(list[0].medicalLeave, 1);
       expect(list[0].effectiveAttended, 23);
+      expect(list[0].percentage, closeTo(82.14, 0.02));
       expect(list[0].encryptCode, 'ENC_OS_01');
+      // Active practical row
       expect(list[1].type, 'P');
+      expect(list[1].delivered, 12);
+      expect(list[1].attended, 10);
       expect(list[1].encryptCode, 'ENC_OSL_01');
+      // Pre-semester 0/0 row (matches Dec 28 live CUIMS payload)
+      expect(list[2].subjectCode, '23CST-314');
+      expect(list[2].delivered, 0);
+      expect(list[2].attended, 0);
+      expect(list[2].encryptCode, 'ENC_PRE_01');
     });
 
     test('attendance_getfullreport.json unwraps C# Task<string> Result envelope', () {
@@ -891,13 +901,84 @@ void main() {
       expect(transport.pinnedIpFor('127.0.0.1'), isNull);
 
       expect(CuimsCaptchaOcr.defaultAutoSubmitThreshold, 0.72);
-      expect(PortalBundle.cuimsDefault().pacing.pageMinDelayMs, 4200);
-      expect(PortalBundle.cuimsDefault().pacing.minDelayMs, 450);
+      expect(PortalBundle.cuimsDefault().bundleVersion, 7);
+      expect(PortalBundle.cuimsDefault().pacing.pageMinDelayMs, 3800);
+      expect(PortalBundle.cuimsDefault().pacing.pageJitterMs, 400);
+      expect(PortalBundle.cuimsDefault().pacing.minDelayMs, 350);
+    });
+
+    test('AspxPageRateLimiter enforces >= 3.8s gap and max 2 pages per 8.5s rolling window', () async {
+      var now = DateTime.utc(2026, 12, 28, 8, 0, 0);
+      final timestamps = <DateTime>[];
+      final limiter = AspxPageRateLimiter(
+        minGapMs: 3800,
+        jitterMs: 0,
+        windowMs: 8500,
+        maxPerWindow: 2,
+        clock: () => now,
+        sleeper: (d) async => now = now.add(d),
+      );
+
+      // Record Step 4 StudentHome.aspx landing
+      limiter.recordPageLoad(now);
+      timestamps.add(now);
+
+      // Run 4 consecutive .aspx navigations
+      for (var i = 0; i < 4; i++) {
+        await limiter.pace();
+        timestamps.add(now);
+      }
+
+      // Every adjacent pair must be >= 3,800 ms apart.
+      for (var i = 1; i < timestamps.length; i++) {
+        expect(
+          timestamps[i].difference(timestamps[i - 1]).inMilliseconds,
+          greaterThanOrEqualTo(3800),
+        );
+      }
+      // Every 3-page span (i-2 -> i) must be >= 8,500 ms apart.
+      for (var i = 2; i < timestamps.length; i++) {
+        expect(
+          timestamps[i].difference(timestamps[i - 2]).inMilliseconds,
+          greaterThanOrEqualTo(8500),
+        );
+      }
+    });
+
+    test('CuimsMohaliAdapter runAllTabsProbe walks all 12 steps and flags poisoned session', () async {
+      final fake = _FakeBrowserTransport();
+      final zeroLimiter = AspxPageRateLimiter(
+        minGapMs: 0,
+        jitterMs: 0,
+        windowMs: 0,
+        maxPerWindow: 99,
+      );
+      final adapter = CuimsMohaliAdapter(
+        browserTransport: fake,
+        pageRateLimiter: zeroLimiter,
+      );
+      final probeRes = await adapter.runAllTabsProbe();
+      expect(probeRes.isOk, isTrue);
+      final data = probeRes.dataOrNull!;
+      expect(data.totalCount, 12);
+      expect(data.capturedCount, 12);
+      expect(fake.webMethodPaths.any((p) => p.contains('GetFullReport')), isTrue);
+      expect(fake.selectedDropdownValues, contains('26271'));
+      expect(adapter.lastSessionPoisoned, isTrue);
     });
 
     test('CuimsMohaliAdapter routes login, OCR retry, Attendance GetReport, Marks dropdown & error guard via CuimsBrowserTransport', () async {
       final fake = _FakeBrowserTransport();
-      final adapter = CuimsMohaliAdapter(browserTransport: fake);
+      final zeroLimiter = AspxPageRateLimiter(
+        minGapMs: 0,
+        jitterMs: 0,
+        windowMs: 0,
+        maxPerWindow: 99,
+      );
+      final adapter = CuimsMohaliAdapter(
+        browserTransport: fake,
+        pageRateLimiter: zeroLimiter,
+      );
 
       var solverCalls = 0;
       final loginRes = await adapter.login(
@@ -915,7 +996,7 @@ void main() {
 
       final attRes = await adapter.fetchAttendance();
       expect(attRes.isOk, isTrue);
-      expect(attRes.dataOrNull, hasLength(2));
+      expect(attRes.dataOrNull, hasLength(3));
       expect(attRes.dataOrNull!.first.encryptCode, 'ENC_OS_01');
 
       final marksRes = await adapter.fetchMarks();
@@ -942,6 +1023,7 @@ class _FnCaptchaSolver implements CaptchaSolver {
 class _FakeBrowserTransport implements CuimsBrowserTransport {
   final List<String> step2Submits = [];
   final List<String> selectedDropdownValues = [];
+  final List<String> webMethodPaths = [];
   bool nextPageError = false;
   final Uint8List _dummyPng = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 0]);
 
@@ -1023,6 +1105,15 @@ class _FakeBrowserTransport implements CuimsBrowserTransport {
 
   @override
   Future<BrowserWebMethodResult> postWebMethod(String path, String jsonBody) async {
+    webMethodPaths.add(path);
+    if (path.contains('GetFullReport')) {
+      return BrowserWebMethodResult(
+        ok: true,
+        statusCode: 200,
+        body: File('test/fixtures/attendance_getfullreport.json').readAsStringSync(),
+        finalUrl: 'https://students.cuchd.in$path',
+      );
+    }
     if (path.contains('GetReport')) {
       return BrowserWebMethodResult(
         ok: true,

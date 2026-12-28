@@ -1,8 +1,8 @@
 {
-  "bundleVersion": 6,
+  "bundleVersion": 7,
   "portalId": "cuims_mohali",
   "baseUrl": "https://students.cuchd.in",
-  "updatedAt": "2026-12-27T18:25:00Z",
+  "updatedAt": "2026-12-28T08:25:00Z",
   "minSupportedAppVersion": "1.0.0",
   "maintenanceMessage": null,
   "ocrEnabled": true,
@@ -15,10 +15,10 @@
     "sec-ch-ua-platform": "\"Android\""
   },
   "pacing": {
-    "minDelayMs": 450,
-    "jitterMs": 200,
-    "pageMinDelayMs": 4200,
-    "pageJitterMs": 800,
+    "minDelayMs": 350,
+    "jitterMs": 100,
+    "pageMinDelayMs": 3800,
+    "pageJitterMs": 400,
     "timeoutSeconds": 25,
     "maxRetries": 2
   },

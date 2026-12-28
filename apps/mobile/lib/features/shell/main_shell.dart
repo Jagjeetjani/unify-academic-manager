@@ -101,6 +101,18 @@ class _MainShellState extends ConsumerState<MainShell> with WidgetsBindingObserv
                         style: const TextStyle(fontSize: 12, color: CuPalette.danger, fontWeight: FontWeight.w600),
                       ),
                     ),
+                    if (state.errorMessage!.toLowerCase().contains('session expired'))
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: CuPalette.danger,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () {
+                          ctrl.dismissError();
+                          context.push('/login');
+                        },
+                        child: const Text('Sign in'),
+                      ),
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       onPressed: ctrl.dismissError,

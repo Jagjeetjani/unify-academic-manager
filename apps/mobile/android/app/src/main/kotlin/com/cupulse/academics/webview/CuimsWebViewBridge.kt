@@ -45,13 +45,29 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val queue = ArrayDeque<(() -> Unit) -> Unit>()
+    private val queue = ArrayDeque<Pair<Long, (() -> Unit) -> Unit>>()
     private var busy = false
 
     private var webView: WebView? = null
     private val pageGen = AtomicInteger(0)
     private var onNextPageFinished: ((String) -> Unit)? = null
     private val asyncCounter = AtomicInteger(1)
+    private var lastLoadedUrl: String = "$BASE_URL/StudentHome.aspx"
+
+    /** Ensures every MethodChannel result is answered at most once (zero double-reply crashes). */
+    private class SafeResult(private val delegate: MethodChannel.Result) {
+        private val answered = AtomicBoolean(false)
+        fun success(value: Any?) {
+            if (answered.compareAndSet(false, true)) {
+                delegate.success(value)
+            }
+        }
+        fun notImplemented() {
+            if (answered.compareAndSet(false, true)) {
+                delegate.notImplemented()
+            }
+        }
+    }
 
     private fun empty204(): WebResourceResponse = WebResourceResponse(
         "text/plain",
@@ -141,6 +157,9 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 pageGen.incrementAndGet()
+                if (url != null && url.startsWith("https://$ALLOWED_HOST/") && !url.lowercase().contains("error.html")) {
+                    lastLoadedUrl = url
+                }
                 val cb = onNextPageFinished
                 if (cb != null && url != null && url != "about:blank") {
                     onNextPageFinished = null
@@ -152,69 +171,97 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         return wv
     }
 
-    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        enqueue { done ->
+    override fun onMethodCall(call: MethodCall, rawResult: MethodChannel.Result) {
+        val safeResult = SafeResult(rawResult)
+        val timeoutMs = when (call.method) {
+            "startLoginStep1", "submitLoginStep2" -> 65_000L
+            "getCookies", "hydrateCookies", "clearSession" -> 10_000L
+            else -> 40_000L
+        }
+        enqueue(timeoutMs, safeResult) { done ->
             when (call.method) {
                 "startLoginStep1" -> {
                     val uid = call.argument<String>("uid") ?: ""
-                    handleStartLoginStep1(uid, result, done)
+                    handleStartLoginStep1(uid, safeResult, done)
                 }
-                "reloadCaptcha" -> handleReloadCaptcha(result, done)
+                "reloadCaptcha" -> handleReloadCaptcha(safeResult, done)
                 "submitLoginStep2" -> {
                     val password = call.argument<String>("password") ?: ""
                     val captchaText = call.argument<String>("captchaText") ?: ""
-                    handleSubmitLoginStep2(password, captchaText, result, done)
+                    handleSubmitLoginStep2(password, captchaText, safeResult, done)
                 }
                 "fetchPage" -> {
                     val path = call.argument<String>("path") ?: ""
                     val waitForSelector = call.argument<String>("waitForSelector")
                     val extraWaitMs = call.argument<Int>("extraWaitMs") ?: 0
-                    handleFetchPage(path, waitForSelector, extraWaitMs, result, done)
+                    handleFetchPage(path, waitForSelector, extraWaitMs, safeResult, done)
                 }
                 "postWebMethod" -> {
                     val path = call.argument<String>("path") ?: ""
                     val jsonBody = call.argument<String>("jsonBody") ?: "{}"
-                    handlePostWebMethod(path, jsonBody, result, done)
+                    handlePostWebMethod(path, jsonBody, safeResult, done)
                 }
                 "selectDropdownAndWait" -> {
                     val selectCss = call.argument<String>("selectCss") ?: ""
                     val optionValue = call.argument<String>("optionValue") ?: ""
                     val waitMs = call.argument<Int>("waitMs") ?: 2500
-                    handleSelectDropdownAndWait(selectCss, optionValue, waitMs, result, done)
+                    handleSelectDropdownAndWait(selectCss, optionValue, waitMs, safeResult, done)
                 }
                 "fetchBinary" -> {
                     val path = call.argument<String>("path") ?: ""
-                    handleFetchBinary(path, result, done)
+                    handleFetchBinary(path, safeResult, done)
                 }
                 "hydrateCookies" -> {
                     val cookieHeader = call.argument<String>("cookieHeader") ?: ""
-                    handleHydrateCookies(cookieHeader, result, done)
+                    handleHydrateCookies(cookieHeader, safeResult, done)
                 }
                 "getCookies" -> {
                     val cookies = CookieManager.getInstance().getCookie(BASE_URL) ?: ""
-                    result.success(cookies)
+                    safeResult.success(cookies)
                     done()
                 }
                 "clearSession" -> {
+                    lastLoadedUrl = "$BASE_URL/StudentHome.aspx"
                     val cm = CookieManager.getInstance()
                     cm.removeAllCookies {
                         cm.flush()
                         webView?.loadUrl("about:blank")
-                        result.success(true)
+                        safeResult.success(true)
                         done()
                     }
                 }
                 else -> {
-                    result.notImplemented()
+                    safeResult.notImplemented()
                     done()
                 }
             }
         }
     }
 
-    private fun enqueue(task: (done: () -> Unit) -> Unit) {
+    private fun enqueue(
+        timeoutMs: Long,
+        safeResult: SafeResult,
+        task: (done: () -> Unit) -> Unit,
+    ) {
         mainHandler.post {
-            queue.addLast(task)
+            queue.addLast(Pair(timeoutMs) { done ->
+                val watchdog = Runnable {
+                    onNextPageFinished = null
+                    safeResult.success(
+                        mapOf(
+                            "ok" to false,
+                            "errorCode" to "timeout",
+                            "message" to "WebView command timed out.",
+                        ),
+                    )
+                    done()
+                }
+                mainHandler.postDelayed(watchdog, timeoutMs)
+                task {
+                    mainHandler.removeCallbacks(watchdog)
+                    done()
+                }
+            })
             drain()
         }
     }
@@ -224,7 +271,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         val next = queue.pollFirst() ?: return
         busy = true
         val released = AtomicBoolean(false)
-        next {
+        next.second {
             if (released.compareAndSet(false, true)) {
                 mainHandler.post {
                     busy = false
@@ -278,6 +325,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         wv: WebView,
         url: String,
         timeoutMs: Long,
+        headers: Map<String, String> = emptyMap(),
         onLoaded: (Boolean, String) -> Unit,
     ) {
         val replied = AtomicBoolean(false)
@@ -294,7 +342,11 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
             }
         }
         mainHandler.postDelayed(timeout, timeoutMs)
-        wv.loadUrl(url)
+        if (headers.isNotEmpty()) {
+            wv.loadUrl(url, headers)
+        } else {
+            wv.loadUrl(url)
+        }
     }
 
     private fun extractCaptchaPngBase64(wv: WebView, timeoutMs: Long = 10_000L, cb: (String) -> Unit) {
@@ -359,7 +411,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
 
     private fun handleStartLoginStep1(
         uid: String,
-        result: MethodChannel.Result,
+        result: SafeResult,
         done: () -> Unit,
     ) {
         val replied = AtomicBoolean(false)
@@ -496,7 +548,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         }
     }
 
-    private fun handleReloadCaptcha(result: MethodChannel.Result, done: () -> Unit) {
+    private fun handleReloadCaptcha(result: SafeResult, done: () -> Unit) {
         val replied = AtomicBoolean(false)
         fun finish(payload: Map<String, Any?>) {
             if (replied.compareAndSet(false, true)) {
@@ -550,7 +602,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
     private fun handleSubmitLoginStep2(
         password: String,
         captchaText: String,
-        result: MethodChannel.Result,
+        result: SafeResult,
         done: () -> Unit,
     ) {
         val replied = AtomicBoolean(false)
@@ -733,7 +785,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         path: String,
         waitForSelector: String?,
         extraWaitMs: Int,
-        result: MethodChannel.Result,
+        result: SafeResult,
         done: () -> Unit,
     ) {
         val url = resolvePinnedUrl(path)
@@ -758,7 +810,8 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         }
 
         val wv = ensureWebView()
-        loadAndWait(wv, url, 25_000L) { loaded, finishedUrl ->
+        val headers = mapOf("Referer" to lastLoadedUrl.ifEmpty { "$BASE_URL/StudentHome.aspx" })
+        loadAndWait(wv, url, 25_000L, headers = headers) { loaded, finishedUrl ->
             fun capture() {
                 CookieManager.getInstance().flush()
                 readDomState(wv) { finalUrl, html ->
@@ -800,7 +853,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
     private fun handlePostWebMethod(
         path: String,
         jsonBody: String,
-        result: MethodChannel.Result,
+        result: SafeResult,
         done: () -> Unit,
     ) {
         val url = resolvePinnedUrl(path)
@@ -897,7 +950,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         selectCss: String,
         optionValue: String,
         waitMs: Int,
-        result: MethodChannel.Result,
+        result: SafeResult,
         done: () -> Unit,
     ) {
         val replied = AtomicBoolean(false)
@@ -958,7 +1011,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
 
     private fun handleFetchBinary(
         path: String,
-        result: MethodChannel.Result,
+        result: SafeResult,
         done: () -> Unit,
     ) {
         val url = resolvePinnedUrl(path)
@@ -1041,7 +1094,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
 
     private fun handleHydrateCookies(
         cookieHeader: String,
-        result: MethodChannel.Result,
+        result: SafeResult,
         done: () -> Unit,
     ) {
         val cm = CookieManager.getInstance()
@@ -1061,6 +1114,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
             onNextPageFinished = null
             queue.clear()
             busy = false
+            mainHandler.removeCallbacksAndMessages(null)
             webView?.let {
                 it.stopLoading()
                 it.destroy()

@@ -398,6 +398,7 @@ class PortalTransport {
     LenientCookieJar? cookieJar,
     Dio? dio,
     Set<String>? allowedHosts,
+    AspxPageRateLimiter? pageRateLimiter,
     bool allowInsecureLocalhostForTests = false,
   })  : _cookieJar = cookieJar ?? LenientCookieJar(),
         _allowedHosts = allowedHosts?.map((h) => h.toLowerCase()).toSet(),
@@ -406,10 +407,13 @@ class PortalTransport {
           minDelayMs: bundle.pacing.minDelayMs,
           jitterMs: bundle.pacing.jitterMs,
         ),
-        _pagePacer = Pacer(
-          minDelayMs: bundle.pacing.pageMinDelayMs,
-          jitterMs: bundle.pacing.pageJitterMs,
-        ),
+        _pageLimiter = pageRateLimiter ??
+            AspxPageRateLimiter(
+              minGapMs: bundle.pacing.pageMinDelayMs,
+              jitterMs: bundle.pacing.pageJitterMs,
+              windowMs: bundle.pacing.pageMinDelayMs > 0 ? 8500 : 0,
+              maxPerWindow: 2,
+            ),
         _dio = dio ??
             Dio(
               BaseOptions(
@@ -433,12 +437,14 @@ class PortalTransport {
   final LenientCookieJar _cookieJar;
   final Dio _dio;
   final Pacer _pacer;
-  final Pacer _pagePacer;
+  final AspxPageRateLimiter _pageLimiter;
   final Set<String>? _allowedHosts;
   final OperationQueue queue = OperationQueue();
   final bool _allowInsecureLocalhostForTests;
   final Map<String, InternetAddress> _pinnedIps = {};
   String? _lastRemoteIp;
+
+  AspxPageRateLimiter get pageLimiter => _pageLimiter;
 
   /// Returns the currently pinned server A-record IP for [host], if resolved.
   String? pinnedIpFor(String host) => _pinnedIps[host.toLowerCase()]?.address;
@@ -773,7 +779,7 @@ class PortalTransport {
       return _executeWithRetry(() async {
         if (usePacing) {
           if (isPageNavigation) {
-            await _pagePacer.pace();
+            await _pageLimiter.pace();
           } else {
             await _pacer.pace();
           }
@@ -1017,6 +1023,7 @@ class PortalTransport {
     _cookieJar.clear();
     _pinnedIps.clear();
     _lastRemoteIp = null;
+    _pageLimiter.reset();
   }
 
   Future<PortalResult<PortalHttpResponse>> _executeWithRetry(

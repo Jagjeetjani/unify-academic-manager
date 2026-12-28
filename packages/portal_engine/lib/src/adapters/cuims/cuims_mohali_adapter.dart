@@ -6,6 +6,7 @@ import '../../core/portal_bundle.dart';
 import '../../core/portal_capabilities.dart';
 import '../../core/portal_result.dart';
 import '../../models/academic_models.dart';
+import '../../net/pacer.dart';
 import '../../net/portal_transport.dart';
 import '../../webforms/webforms_helper.dart';
 import 'cuims_parsers.dart';
@@ -21,24 +22,43 @@ class CuimsMohaliAdapter implements PortalAdapter {
     PortalTransport? transport,
     this.browserTransport,
     this.debugCapture,
+    AspxPageRateLimiter? pageRateLimiter,
   })  : bundle = bundle ?? PortalBundle.cuimsDefault(),
+        _pageLimiter = pageRateLimiter ??
+            transport?.pageLimiter ??
+            AspxPageRateLimiter(
+              minGapMs: (bundle ?? PortalBundle.cuimsDefault()).pacing.pageMinDelayMs,
+              jitterMs: (bundle ?? PortalBundle.cuimsDefault()).pacing.pageJitterMs,
+              windowMs: (bundle ?? PortalBundle.cuimsDefault()).pacing.pageMinDelayMs > 0
+                  ? 8500
+                  : 0,
+              maxPerWindow: 2,
+            ),
         _transport = transport ??
             PortalTransport(
               bundle: bundle ?? PortalBundle.cuimsDefault(),
               allowedHosts: pinnedHosts,
+              pageRateLimiter: pageRateLimiter,
             ) {
     _parsers = CuimsParsers(this.bundle);
+    // Keep pure-Dart transport aligned with the same limiter when created internally.
+    if (transport == null && pageRateLimiter == null) {
+      _sharedTransportLimiter = _transport.pageLimiter;
+    }
   }
 
   @override
   final PortalBundle bundle;
   final PortalTransport _transport;
+  final AspxPageRateLimiter _pageLimiter;
+  AspxPageRateLimiter? _sharedTransportLimiter;
+  AspxPageRateLimiter get _effectivePageLimiter =>
+      _sharedTransportLimiter ?? _pageLimiter;
+
   /// Optional native headless Chromium transport (Android WebView via MethodChannel).
   /// When null, uses the pure-Dart [PortalTransport] stack (unit tests / background isolate).
   final CuimsBrowserTransport? browserTransport;
   final CuimsDebugCaptureSink? debugCapture;
-  late final CuimsParsers _parsers;
-  DateTime? _lastBrowserPageAt;
 
   String _lastUid = '';
   String _attendanceEncryptedUid = '';
@@ -48,12 +68,19 @@ class CuimsMohaliAdapter implements PortalAdapter {
   bool _recoveryAttemptedThisSync = false;
   String _cachedHomeHtml = '';
   String _lastPageUrl = '';
+  int? _lastMenuLinkCount;
   final Map<String, String> _dynamicMenuHrefs = {};
+
+  /// True when the last authenticated `.aspx` page lost `Session["Menu"]` (`0` nav links).
+  bool get lastSessionPoisoned => _lastMenuLinkCount == 0;
+  int? get lastMenuLinkCount => _lastMenuLinkCount;
 
   static int _countMenuLinks(String html) =>
       RegExp(r'''class\s*=\s*['"][^'"]*a-uims-nav[^'"]*['"]''', caseSensitive: false)
           .allMatches(html)
           .length;
+
+  late final CuimsParsers _parsers;
 
   Map<String, dynamic>? _traceWithMenuCount(
     PortalHttpTrace? trace,
@@ -61,7 +88,11 @@ class CuimsMohaliAdapter implements PortalAdapter {
   ) {
     final json = trace?.toJson();
     if (json == null) return null;
-    json['menuLinkCount'] = _countMenuLinks(html);
+    final count = _countMenuLinks(html);
+    _lastMenuLinkCount = count;
+    json['menuLinkCount'] = count;
+    final gap = _effectivePageLimiter.lastGapMs;
+    if (gap != null) json['elapsedMsSincePrevAspx'] = gap;
     return json;
   }
 
@@ -151,18 +182,6 @@ class CuimsMohaliAdapter implements PortalAdapter {
         }
       }
     }
-  }
-
-  Future<void> _paceBrowserNav() async {
-    final last = _lastBrowserPageAt;
-    if (last != null) {
-      final elapsed = DateTime.now().difference(last);
-      const minGap = Duration(milliseconds: 1200);
-      if (elapsed < minGap) {
-        await Future<void>.delayed(minGap - elapsed);
-      }
-    }
-    _lastBrowserPageAt = DateTime.now();
   }
 
   PortalErrorCode _mapBrowserErrorCode(String? raw) => switch (raw) {
@@ -335,6 +354,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
       _cachedHomeHtml = homeRes.html;
       _lastPageUrl = finalUri.toString();
       _extractDynamicMenu(homeRes.html);
+      final menuCount = _countMenuLinks(homeRes.html);
+      _lastMenuLinkCount = menuCount;
+      _effectivePageLimiter.recordPageLoad();
       await debugCapture?.saveHtml(
         'step4_student_home.html',
         statusCode: 200,
@@ -342,7 +364,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
         html: homeRes.html,
         httpTrace: {
           'transport': 'android_webview',
-          'menuLinkCount': _countMenuLinks(homeRes.html),
+          'menuLinkCount': menuCount,
         },
       );
       return const PortalOk(null);
@@ -374,6 +396,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
     _cachedHomeHtml = data.body;
     _lastPageUrl = data.finalUri.toString();
     _extractDynamicMenu(data.body);
+    _lastMenuLinkCount = _countMenuLinks(data.body);
+    _effectivePageLimiter.recordPageLoad();
     return const PortalOk(null);
   }
 
@@ -561,6 +585,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
           _cachedHomeHtml = d.body;
           _lastPageUrl = d.finalUri.toString();
           _extractDynamicMenu(d.body);
+          _effectivePageLimiter.recordPageLoad();
           return;
         }
       }
@@ -585,6 +610,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
         _cachedHomeHtml = d.body;
         _lastPageUrl = d.finalUri.toString();
         _extractDynamicMenu(d.body);
+        _effectivePageLimiter.recordPageLoad();
       }
     }
   }
@@ -671,10 +697,12 @@ class CuimsMohaliAdapter implements PortalAdapter {
       _homeVisited = false;
       _cachedHomeHtml = '';
       _lastPageUrl = '';
+      _lastMenuLinkCount = null;
       _inferredSemester = '';
       _dynamicMenuHrefs.clear();
       _attendanceEncryptedUid = '';
       _attendanceSession = '';
+      _effectivePageLimiter.reset();
 
       final bt = browserTransport;
       if (bt != null) {
@@ -998,6 +1026,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
           _cachedHomeHtml = step2.html;
           _lastPageUrl = homeUri.toString();
           _extractDynamicMenu(step2.html);
+          final menuCount = _countMenuLinks(step2.html);
+          _lastMenuLinkCount = menuCount;
+          _effectivePageLimiter.recordPageLoad();
           await debugCapture?.saveHtml(
             'step4_student_home.html',
             statusCode: 200,
@@ -1005,7 +1036,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
             html: step2.html,
             httpTrace: {
               'transport': 'android_webview',
-              'menuLinkCount': _countMenuLinks(step2.html),
+              'menuLinkCount': menuCount,
             },
           );
         }
@@ -1114,10 +1145,12 @@ class CuimsMohaliAdapter implements PortalAdapter {
     _homeVisited = false;
     _cachedHomeHtml = '';
     _lastPageUrl = '';
+    _lastMenuLinkCount = null;
     _inferredSemester = '';
     _dynamicMenuHrefs.clear();
     _attendanceEncryptedUid = '';
     _attendanceSession = '';
+    _effectivePageLimiter.reset();
     await browserTransport?.clearSession();
     await _transport.clearCookies();
   }
@@ -1133,7 +1166,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     final bt = browserTransport;
     if (bt != null) {
       final endpointPath = _endpointFor(endpointKey, fallback);
-      await _paceBrowserNav();
+      final gapMs = await _effectivePageLimiter.pace();
       final pageRes = await bt.fetchPage(
         endpointPath,
         waitForSelector: waitForSelector,
@@ -1154,6 +1187,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
             httpTrace: {
               'transport': 'android_webview',
               'requestedPath': PortalTransport.scrubUriForTrace(finalUri),
+              if (gapMs != null) 'elapsedMsSincePrevAspx': gapMs,
             },
           );
         }
@@ -1168,6 +1202,12 @@ class CuimsMohaliAdapter implements PortalAdapter {
       final expired = WebFormsHelper.isLoginPage(pageRes.html, finalUri: finalUri);
       final errored = WebFormsHelper.isErrorPage(pageRes.html, finalUri: finalUri);
       final menuCount = _countMenuLinks(pageRes.html);
+      if (!expired && !errored) {
+        _lastMenuLinkCount = menuCount;
+        _lastPageUrl = finalUri.toString();
+      } else if (errored) {
+        _lastMenuLinkCount = 0;
+      }
       if (captureFile != null) {
         await debugCapture?.saveHtml(
           captureFile,
@@ -1185,6 +1225,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
                     Uri.parse(bundle.baseUrl).resolve(endpointPath),
                   ),
             'menuLinkCount': menuCount,
+            if (gapMs != null) 'elapsedMsSincePrevAspx': gapMs,
           },
         );
       }
@@ -1279,6 +1320,8 @@ class CuimsMohaliAdapter implements PortalAdapter {
 
     if (!expired && !errored && data.statusCode < 400) {
       _lastPageUrl = data.finalUri.toString();
+    } else if (errored) {
+      _lastMenuLinkCount = 0;
     }
     if (captureFile != null) {
       final traceJson = _traceWithMenuCount(data.trace, data.body);
@@ -1445,8 +1488,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
   /// `POST /frmStudentCourseWiseAttendanceSummary.aspx/GetFullReport`.
   @override
   Future<PortalResult<List<LectureEntry>>> fetchSubjectLectures(
-    SubjectAttendance subject,
-  ) async {
+    SubjectAttendance subject, {
+    String captureFile = 'attendance_getfullreport.json',
+  }) async {
     if (subject.encryptCode.isEmpty) {
       return const PortalErr(
         PortalFailure(
@@ -1485,11 +1529,11 @@ class CuimsMohaliAdapter implements PortalAdapter {
         'Session': _attendanceSession,
       },
       referer: referer,
-      captureFile: 'attendance_getfullreport.json',
+      captureFile: captureFile,
     );
     if (wmRes.isErr) return PortalErr(wmRes.failureOrNull!);
     return _parseWithCapture(
-      'attendance_getfullreport.json',
+      captureFile,
       () => _parsers.parseFullAttendanceReportJson(
         wmRes.dataOrNull!,
         subjectCode: subject.subjectCode,
@@ -1514,7 +1558,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
   }
 
   @override
-  Future<PortalResult<List<SubjectMarks>>> fetchMarks() async {
+  Future<PortalResult<List<SubjectMarks>>> fetchMarks({
+    bool captureDropdownSample = false,
+  }) async {
     final htmlRes = await _fetchAuthenticatedHtml(
       'marks',
       '/frmStudentMarksView.aspx',
@@ -1573,8 +1619,11 @@ class CuimsMohaliAdapter implements PortalAdapter {
             ),
           );
         }
+        final sampleFile = captureDropdownSample
+            ? 'marks_after_dropdown.html'
+            : 'marks_switched_$sessionId.html';
         await debugCapture?.saveHtml(
-          'marks_switched_$sessionId.html',
+          sampleFile,
           statusCode: 200,
           finalUri: swUri,
           html: switched.html,
@@ -1585,10 +1634,14 @@ class CuimsMohaliAdapter implements PortalAdapter {
         );
         final parsed = _parsers.parseMarks(switched.html);
         if (parsed.isNotEmpty) {
-          await debugCapture?.updateMeta('marks_switched_$sessionId.html', {
+          await debugCapture?.updateMeta(sampleFile, {
             'parsedCount': parsed.length,
           });
           return PortalOk(parsed);
+        }
+        if (captureDropdownSample) {
+          await debugCapture?.updateMeta(sampleFile, {'parsedCount': 0});
+          break;
         }
         continue;
       }
@@ -2317,5 +2370,148 @@ class CuimsMohaliAdapter implements PortalAdapter {
         syncWarnings: warnings,
       ),
     );
+  }
+
+  /// Debug-only 12-step verification probe walking every CUIMS module under the
+  /// sliding-window `AspxPageRateLimiter`, plus sampling `GetFullReport` on the
+  /// first subject and capturing `marks_after_dropdown.html` if initial marks are empty.
+  Future<
+      PortalResult<
+          ({
+            AcademicSnapshot snapshot,
+            int capturedCount,
+            int totalCount,
+          })>> runAllTabsProbe({
+    AcademicSnapshot? previousSnapshot,
+    SyncProgressCallback? onProgress,
+  }) async {
+    _recoveryAttemptedThisSync = false;
+    const total = 12;
+    var captured = 0;
+    final warnings = <String>[];
+
+    Future<PortalResult<T>> step<T>(
+      String label,
+      int index,
+      Future<PortalResult<T>> Function() fn,
+    ) async {
+      onProgress?.call('Syncing $label ($index/$total)...', index - 1, total);
+      try {
+        final r = await fn();
+        if (r.isOk) {
+          captured++;
+        } else {
+          warnings.add('$label: ${r.failureOrNull?.message ?? "failed"}');
+        }
+        return r;
+      } catch (e) {
+        warnings.add('$label: $e');
+        return PortalErr(
+          PortalFailure(code: PortalErrorCode.parseError, message: '$e'),
+        );
+      }
+    }
+
+    // 1. Attendance + GetReport + GetFullReport sample on 1st subject
+    final attRes = await step('attendance', 1, () async {
+      final r = await fetchAttendance();
+      if (r.isOk && r.dataOrNull!.isNotEmpty) {
+        final first = r.dataOrNull!.first;
+        if (first.encryptCode.isNotEmpty) {
+          await fetchSubjectLectures(
+            first,
+            captureFile: 'attendance_fullreport_sample.json',
+          );
+        }
+      }
+      return r;
+    });
+    final attendance = attRes.dataOrNull ?? previousSnapshot?.attendance ?? const [];
+
+    // 2. Timetable
+    final ttRes = await step('timetable', 2, fetchTimetable);
+    final timetable = ttRes.dataOrNull ?? previousSnapshot?.timetable ?? const [];
+
+    // 3. Profile
+    final profRes = await step('profile', 3, fetchProfile);
+    var profile =
+        profRes.dataOrNull ?? previousSnapshot?.profile ?? StudentProfile(uid: _lastUid, name: _lastUid);
+
+    // 4. Results
+    final resRes = await step('results', 4, fetchResults);
+    final results = resRes.dataOrNull ?? previousSnapshot?.results ?? const [];
+
+    final semNum = int.tryParse(profile.semester.replaceAll(RegExp(r'[^\d]'), '')) ?? 0;
+    if (semNum <= 0) {
+      if (_inferredSemester.isNotEmpty) {
+        profile = profile.copyWith(semester: _inferredSemester);
+      } else if (results.isNotEmpty) {
+        final maxSem = results
+            .map((r) => int.tryParse(r.semester.replaceAll(RegExp(r'[^\d]'), '')) ?? 0)
+            .fold<int>(0, (a, b) => a > b ? a : b);
+        if (maxSem > 0) profile = profile.copyWith(semester: '${maxSem + 1}');
+      }
+    }
+
+    // 5. Marks (+ dropdown switch sample if empty)
+    final marksRes = await step(
+      'marks',
+      5,
+      () => fetchMarks(captureDropdownSample: true),
+    );
+    final marks = marksRes.dataOrNull ?? previousSnapshot?.marks ?? const [];
+
+    // 6. Date Sheet
+    final dsRes = await step('date sheet', 6, fetchDateSheet);
+    final dateSheet = dsRes.dataOrNull ?? previousSnapshot?.dateSheet ?? const [];
+
+    // 7. Courses
+    final coursesRes = await step('courses', 7, fetchCourses);
+    final courses = coursesRes.dataOrNull ?? previousSnapshot?.courses ?? const [];
+
+    // 8. Fees (details + receipts)
+    final feesRes = await step('fees', 8, fetchFeeStatements);
+    final fees = feesRes.dataOrNull ?? previousSnapshot?.feeSummary;
+
+    // 9. Hostel Details
+    final hostelRes = await step('hostel', 9, fetchHostelDetails);
+    final hostel = hostelRes.dataOrNull ?? previousSnapshot?.hostel;
+
+    // 10. Hostel Leave
+    final leaveRes = await step('hostel leave', 10, fetchLeaves);
+    final leaves = leaveRes.dataOrNull ?? previousSnapshot?.leaves ?? const [];
+
+    // 11. MOOCs
+    final moocRes = await step('MOOCs', 11, fetchMoocCoordinators);
+    final moocs = moocRes.dataOrNull ?? previousSnapshot?.moocCoordinators ?? const [];
+
+    // 12. Notices (announcements + messages WebMethods)
+    final noticesRes = await step('notices', 12, fetchNotices);
+    final notices = noticesRes.dataOrNull ?? previousSnapshot?.notices ?? const [];
+
+    await debugCapture?.flushSummary();
+    onProgress?.call('Done ($captured/$total)', total, total);
+    return PortalOk((
+      snapshot: AcademicSnapshot(
+        portalId: portalId,
+        fetchedAt: DateTime.now(),
+        profile: profile,
+        attendance: attendance,
+        lectures: previousSnapshot?.lectures ?? const [],
+        timetable: timetable,
+        marks: marks,
+        results: results,
+        dateSheet: dateSheet,
+        courses: courses,
+        feeSummary: fees,
+        leaves: leaves,
+        hostel: hostel,
+        notices: notices,
+        moocCoordinators: moocs,
+        syncWarnings: warnings,
+      ),
+      capturedCount: captured,
+      totalCount: total,
+    ));
   }
 }
