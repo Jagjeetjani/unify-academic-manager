@@ -5,6 +5,7 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
@@ -100,7 +101,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
     private fun ensureWebView(): WebView {
         webView?.let { return it }
         val wv = WebView(appContext)
-        wv.layout(0, 0, 1080, 1920)
+        wv.layout(0, 0, 480, 800)
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -285,16 +286,39 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         }
     }
 
-    private fun evalDecoded(wv: WebView, js: String, cb: (Any?) -> Unit) {
-        wv.evaluateJavascript(js) { raw ->
-            if (raw == null || raw == "null") {
+    private fun evalDecoded(
+        wv: WebView,
+        js: String,
+        timeoutMs: Long = 3_500L,
+        cb: (Any?) -> Unit,
+    ) {
+        val fired = AtomicBoolean(false)
+        val fallback = Runnable {
+            if (fired.compareAndSet(false, true)) {
+                Log.w("CuimsWebView", "evalDecoded fallback fired after ${timeoutMs}ms")
                 cb(null)
-            } else {
-                try {
-                    cb(JSONTokener(raw).nextValue())
-                } catch (_: Throwable) {
-                    cb(raw)
+            }
+        }
+        mainHandler.postDelayed(fallback, timeoutMs)
+        try {
+            wv.evaluateJavascript(js) { raw ->
+                mainHandler.removeCallbacks(fallback)
+                if (!fired.compareAndSet(false, true)) return@evaluateJavascript
+                if (raw == null || raw == "null") {
+                    cb(null)
+                } else {
+                    try {
+                        cb(JSONTokener(raw).nextValue())
+                    } catch (_: Throwable) {
+                        cb(raw)
+                    }
                 }
+            }
+        } catch (t: Throwable) {
+            mainHandler.removeCallbacks(fallback)
+            Log.w("CuimsWebView", "evalDecoded threw: ${t.javaClass.simpleName}")
+            if (fired.compareAndSet(false, true)) {
+                cb(null)
             }
         }
     }
@@ -399,7 +423,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                 });
             })()
         """.trimIndent()
-        evalDecoded(wv, js) { value ->
+        evalDecoded(wv, js, timeoutMs = 6_000L) { value ->
             try {
                 val obj = when (value) {
                     is JSONObject -> value
@@ -459,12 +483,14 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         wv.stopLoading()
         onNextPageFinished = null
         clearCookiesWithTimeout {
-            loadAndWait(wv, "$BASE_URL/Login.aspx", 25_000L) { _, _ ->
+            loadAndWait(wv, "$BASE_URL/Login.aspx", 25_000L) { loaded, _ ->
+                Log.d("CuimsWebView", "step1: loaded=$loaded")
                 pollCondition(
                     wv,
                     "!!document.querySelector('#txtUserId, input[name=\"txtUserId\"]')",
                     12_000L,
                 ) { found ->
+                    Log.d("CuimsWebView", "step1: uidInput=$found")
                     if (found != true) {
                         readDomState(wv) { url, html ->
                             finish(
@@ -480,6 +506,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                         return@pollCondition
                     }
                     val quotedUid = JSONObject.quote(uid.trim())
+                    // Defer click via setTimeout so evaluateJavascript replies before navigation tears down JS context.
                     val submitStep1Js = """
                         (function() {
                             var inp = document.querySelector('#txtUserId, input[name="txtUserId"]');
@@ -489,13 +516,20 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                             inp.dispatchEvent(new Event('input', { bubbles: true }));
                             inp.dispatchEvent(new Event('change', { bubbles: true }));
                             var btn = document.querySelector('#btnNext, input[name="btnNext"]');
-                            if (btn) { btn.click(); return 'clicked'; }
-                            if (inp.form) { inp.form.submit(); return 'submitted'; }
+                            if (btn) {
+                                setTimeout(function() { btn.click(); }, 0);
+                                return 'clicked';
+                            }
+                            if (inp.form) {
+                                setTimeout(function() { inp.form.submit(); }, 0);
+                                return 'submitted';
+                            }
                             return 'nobtn';
                         })()
                     """.trimIndent()
                     val startGen = pageGen.get()
                     evalDecoded(wv, submitStep1Js) { action ->
+                        Log.d("CuimsWebView", "step1: submit=$action")
                         if (action != "clicked" && action != "submitted") {
                             finish(
                                 mapOf(
@@ -531,8 +565,11 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                             evalDecoded(wv, jsCheck) { status ->
                                 when (status) {
                                     "step2" -> {
+                                        Log.d("CuimsWebView", "step2: detected")
                                         extractCaptchaPngBase64(wv, 10_000L) { b64 ->
+                                            Log.d("CuimsWebView", "step2: captchaLen=${b64.length}")
                                             readDomState(wv) { url, html ->
+                                                Log.d("CuimsWebView", "step2: domLen=${html.length}")
                                                 finish(
                                                     mapOf(
                                                         "ok" to true,
@@ -600,8 +637,8 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
             val triggerJs = """
                 (function() {
                     var lnk = document.querySelector('#lnkupCaptcha');
-                    if (lnk) { lnk.click(); return 'clicked'; }
-                    if (typeof __doPostBack === 'function') { __doPostBack('lnkupCaptcha', ''); return 'postback'; }
+                    if (lnk) { setTimeout(function() { lnk.click(); }, 0); return 'clicked'; }
+                    if (typeof __doPostBack === 'function') { setTimeout(function() { __doPostBack('lnkupCaptcha', ''); }, 0); return 'postback'; }
                     return 'missing';
                 })()
             """.trimIndent()
@@ -669,12 +706,13 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                     c.dispatchEvent(new Event('input', { bubbles: true }));
                     c.dispatchEvent(new Event('change', { bubbles: true }));
                 }
-                b.click();
+                setTimeout(function() { b.click(); }, 0);
                 return 'clicked';
             })()
         """.trimIndent()
 
         evalDecoded(wv, submitJs) { action ->
+            Log.d("CuimsWebView", "step2: submit=$action")
             if (action != "clicked") {
                 finish(
                     mapOf(
