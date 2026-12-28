@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_db/local_db.dart';
@@ -70,14 +69,17 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         .firstOrNull;
   }
 
-  void _cycleLecture(UpcomingLecture lec) {
-    final current = _lectureOverrides[lec.id] ?? lec.status;
-    final next = switch (current) {
-      UpcomingLectureStatus.present => UpcomingLectureStatus.absent,
-      UpcomingLectureStatus.absent => UpcomingLectureStatus.leave,
-      UpcomingLectureStatus.leave => UpcomingLectureStatus.present,
-    };
-    setState(() => _lectureOverrides[lec.id] = next);
+  void _setLectureState(
+    UpcomingLecture lec,
+    UpcomingLectureStatus next,
+  ) {
+    setState(() {
+      if (next == UpcomingLectureStatus.present) {
+        _lectureOverrides.remove(lec.id);
+      } else {
+        _lectureOverrides[lec.id] = next;
+      }
+    });
   }
 
   @override
@@ -156,6 +158,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       typeLabel,
       if (credits > 0)
         '${credits == credits.roundToDouble() ? credits.toInt() : credits.toStringAsFixed(1)} cr',
+      if (isCustomGoal) 'Goal $effectiveGoal%',
     ].where((p) => p.isNotEmpty).join(' · ');
 
     void openGoalSliderSheet() => showSubjectGoalSliderSheet(
@@ -237,7 +240,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           28 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          // Shared Compact Header Card with Mini Circular Ring
+          // Shared Compact Apple HIG Header Card (zero mini ring)
           CuGroupedCard(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -252,7 +255,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 18.5,
+                          fontSize: 18,
                           fontWeight: FontWeight.w700,
                           letterSpacing: -0.3,
                           height: 1.2,
@@ -262,66 +265,47 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                       const SizedBox(height: 4),
                       Text(
                         subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12.5,
                           color: CuPalette.secondaryLabel(context),
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      StatusPill(
-                        label: hideValues ? 'Hidden' : statusLabel,
-                        color: hideValues
-                            ? CuPalette.secondaryLabel(context)
-                            : statusColor,
-                      ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(
-                      width: 56,
-                      height: 56,
-                      child: CustomPaint(
-                        painter: _MiniRingPainter(
-                          progress: (!hideValues && hasClasses)
-                              ? (subject.percentage / 100.0).clamp(0.0, 1.0)
-                              : 0.0,
-                          color: (!hideValues && hasClasses)
-                              ? statusColor
-                              : CuPalette.secondaryFill(context),
-                          trackColor: CuPalette.secondaryFill(context),
-                        ),
-                        child: Center(
-                          child: Text(
-                            hideValues
-                                ? '••%'
-                                : (hasClasses
-                                    ? '${subject.percentage.round()}%'
-                                    : '—'),
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: CuPalette.label(context),
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
                     Text(
                       hideValues
-                          ? '•/•'
-                          : '${subject.effectiveAttended}/${subject.delivered}',
+                          ? '•••%'
+                          : (hasClasses
+                              ? '${subject.percentage.toStringAsFixed(1)}%'
+                              : '—'),
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                        height: 1.05,
+                        color: hideValues
+                            ? CuPalette.secondaryLabel(context)
+                            : statusColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      hideValues
+                          ? 'Hidden'
+                          : '${subject.effectiveAttended} / ${subject.delivered} · $statusLabel',
                       style: TextStyle(
                         fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         color: CuPalette.secondaryLabel(context),
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -358,7 +342,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               use24Hour: prefs.use24HourTime,
               hideValues: hideValues,
               onHorizonChanged: (d) => setState(() => _horizonDays = d),
-              onToggleLecture: _cycleLecture,
+              onSetLectureState: _setLectureState,
               onResetLectures: () => setState(_lectureOverrides.clear),
               onExtraAttendChanged: (v) => setState(() => _extraAttend = v),
               onExtraSkipChanged: (v) => setState(() => _extraSkip = v),
@@ -385,50 +369,4 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       ),
     );
   }
-}
-
-class _MiniRingPainter extends CustomPainter {
-  _MiniRingPainter({
-    required this.progress,
-    required this.color,
-    required this.trackColor,
-  });
-
-  final double progress;
-  final Color color;
-  final Color trackColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const strokeW = 5.5;
-    final center = Offset(size.width / 2, size.height / 2);
-    final radius = (math.min(size.width, size.height) - strokeW) / 2;
-    final rect = Rect.fromCircle(center: center, radius: radius);
-
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..color = trackColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeW,
-    );
-    if (progress > 0.005) {
-      canvas.drawArc(
-        rect,
-        -math.pi / 2,
-        math.pi * 2 * progress,
-        false,
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeW
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _MiniRingPainter old) =>
-      old.progress != progress || old.color != color;
 }

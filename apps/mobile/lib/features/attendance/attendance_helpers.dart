@@ -197,3 +197,138 @@ PredictorProjection computePredictorProjection({
     ),
   );
 }
+
+class TrajectoryPoint {
+  const TrajectoryPoint({
+    required this.occurrence,
+    required this.status,
+    required this.runningPercent,
+    required this.runningAttended,
+    required this.runningDelivered,
+  });
+
+  final UpcomingLecture occurrence;
+  final UpcomingLectureStatus status;
+  final double runningPercent;
+  final int runningAttended;
+  final int runningDelivered;
+}
+
+class TrajectorySeries {
+  const TrajectorySeries({
+    required this.startPercent,
+    required this.endPercent,
+    required this.deltaPercent,
+    required this.points,
+    required this.presentSlots,
+    required this.absentSlots,
+    required this.leaveSlots,
+    required this.firstHitGoalPoint,
+    required this.firstDropBelowGoalPoint,
+    required this.projectedNeedToRecover,
+    required this.projectedSafeSkip,
+    required this.finalAttended,
+    required this.finalDelivered,
+  });
+
+  final double startPercent;
+  final double endPercent;
+  final double deltaPercent;
+  final List<TrajectoryPoint> points;
+  final int presentSlots;
+  final int absentSlots;
+  final int leaveSlots;
+  final TrajectoryPoint? firstHitGoalPoint;
+  final TrajectoryPoint? firstDropBelowGoalPoint;
+  final int projectedNeedToRecover;
+  final int projectedSafeSkip;
+  final int finalAttended;
+  final int finalDelivered;
+}
+
+/// Computes the chronological running attendance trajectory across [occurrences],
+/// weighting each step by `occurrence.slotCount` and using CUIMS's DL/ML rule
+/// (`present` and `leave` add `+slotCount` to both attended & delivered;
+/// `absent` adds `+slotCount` to delivered only).
+TrajectorySeries computeTrajectorySeries({
+  required SubjectAttendance subject,
+  required List<UpcomingLecture> occurrences,
+  required Map<String, UpcomingLectureStatus> states,
+  required int goalPercent,
+}) {
+  final startEff = subject.effectiveAttended;
+  final startDel = subject.delivered;
+  final startPct = startDel <= 0 ? 0.0 : (startEff / startDel) * 100.0;
+  final goal = goalPercent.toDouble();
+
+  var curEff = startEff;
+  var curDel = startDel;
+  var presentSlots = 0;
+  var absentSlots = 0;
+  var leaveSlots = 0;
+
+  final points = <TrajectoryPoint>[];
+  TrajectoryPoint? firstHit;
+  TrajectoryPoint? firstDrop;
+
+  for (final occ in occurrences) {
+    final st = states[occ.id] ?? occ.status;
+    switch (st) {
+      case UpcomingLectureStatus.present:
+        curEff += occ.slotCount;
+        curDel += occ.slotCount;
+        presentSlots += occ.slotCount;
+      case UpcomingLectureStatus.leave:
+        curEff += occ.slotCount;
+        curDel += occ.slotCount;
+        leaveSlots += occ.slotCount;
+      case UpcomingLectureStatus.absent:
+        curDel += occ.slotCount;
+        absentSlots += occ.slotCount;
+    }
+    final pct = curDel <= 0 ? 0.0 : (curEff / curDel) * 100.0;
+    final pt = TrajectoryPoint(
+      occurrence: occ,
+      status: st,
+      runningPercent: pct,
+      runningAttended: curEff,
+      runningDelivered: curDel,
+    );
+    points.add(pt);
+    if (firstHit == null && startDel > 0 && startPct < goal && pct >= goal) {
+      firstHit = pt;
+    }
+    if (firstDrop == null && startDel > 0 && startPct >= goal && pct < goal) {
+      firstDrop = pt;
+    }
+  }
+
+  final endPct = points.isEmpty ? startPct : points.last.runningPercent;
+  final deltaPct = (startDel <= 0 && points.isNotEmpty)
+      ? 0.0
+      : (endPct - startPct);
+
+  return TrajectorySeries(
+    startPercent: startPct,
+    endPercent: endPct,
+    deltaPercent: deltaPct,
+    points: points,
+    presentSlots: presentSlots,
+    absentSlots: absentSlots,
+    leaveSlots: leaveSlots,
+    firstHitGoalPoint: firstHit,
+    firstDropBelowGoalPoint: firstDrop,
+    projectedNeedToRecover: AttendancePredictor.mustAttend(
+      effectiveAttended: curEff,
+      delivered: curDel,
+      targetPercent: goal,
+    ),
+    projectedSafeSkip: AttendancePredictor.safeToSkip(
+      effectiveAttended: curEff,
+      delivered: curDel,
+      targetPercent: goal,
+    ),
+    finalAttended: curEff,
+    finalDelivered: curDel,
+  );
+}

@@ -4,6 +4,7 @@ import 'package:cu_pulse/core/widgets/shared_widgets.dart';
 import 'package:cu_pulse/features/academics/widgets/internal_standing_card.dart';
 import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
 import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
+import 'package:cu_pulse/features/attendance/widgets/horizon_ruler_scrubber.dart';
 import 'package:cu_pulse/features/settings/settings_page.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
@@ -521,28 +522,40 @@ void main() {
     expect(find.text('Predictor'), findsOneWidget);
     expect(find.text('History'), findsOneWidget);
     expect(find.text('Course Plan'), findsOneWidget);
-    expect(find.text('UPCOMING LECTURES'), findsOneWidget);
+    // Clean header card without mini ring
+    expect(find.text('70.0%'), findsOneWidget);
+    expect(find.textContaining('14 / 20 · Need'), findsOneWidget);
+    // Trajectory card, Tick-Ruler scrubber & Scheduled Classes inset list
+    expect(find.text('ATTENDANCE TRAJECTORY'), findsOneWidget);
+    expect(find.byType(HorizonRulerScrubber), findsOneWidget);
+    expect(find.text('14 days'), findsOneWidget);
+    expect(find.text('0 Absent'), findsOneWidget);
 
-    // Toggle first upcoming lecture Present -> Absent and verify counter updates
-    await tester.drag(
-      find.descendant(
-        of: find.byType(SubjectDetailPage),
-        matching: find.byType(ListView),
-      ),
-      const Offset(0, -280),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Present').first);
-    await tester.pumpAndSettle();
-    expect(find.text('Absent'), findsOneWidget);
-
-    // Scroll back up to History tab
     final detailList = find.descendant(
       of: find.byType(SubjectDetailPage),
       matching: find.byType(ListView),
     );
+    await tester.drag(detailList, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.text('SCHEDULED CLASSES'), findsOneWidget);
+
+    // Direct P | A | L tap: tap 'A' on first scheduled class -> 1 Absent
+    await tester.tap(find.text('A').first);
+    await tester.pumpAndSettle();
     await tester.drag(detailList, const Offset(0, 320));
     await tester.pumpAndSettle();
+    expect(find.text('1 Absent'), findsOneWidget);
+
+    // Tap Reset -> restores all classes to Present (0 Absent)
+    await tester.drag(detailList, const Offset(0, -240));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset'));
+    await tester.pumpAndSettle();
+    await tester.drag(detailList, const Offset(0, 240));
+    await tester.pumpAndSettle();
+    expect(find.text('0 Absent'), findsOneWidget);
+
+    // Switch to History tab
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
     await tester.drag(detailList, const Offset(0, -320));

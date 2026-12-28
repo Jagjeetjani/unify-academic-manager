@@ -131,4 +131,91 @@ void main() {
       expect(toggled.projectedPercentage, closeTo(71.43, 0.05));
     });
   });
+
+  group('computeTrajectorySeries', () {
+    test('detects firstHitGoalPoint, firstDropBelowGoalPoint & slotCount=2 weighting', () {
+      const labTimetable = [
+        TimetableSlot(
+          dayOfWeek: 'Mon',
+          startTime: '13:30',
+          endTime: '14:20',
+          subjectCode: '23CSP-301',
+          subjectName: 'Lab Course',
+          room: 'C3-101',
+          teacherName: 'Faculty Sample',
+          group: 'G1',
+          sessionType: 'P',
+        ),
+        TimetableSlot(
+          dayOfWeek: 'Mon',
+          startTime: '14:20',
+          endTime: '15:10',
+          subjectCode: '23CSP-301',
+          subjectName: 'Lab Course',
+          room: 'C3-101',
+          teacherName: 'Faculty Sample',
+          group: 'G1',
+          sessionType: 'P',
+        ),
+      ];
+      final start = DateTime(2026, 12, 27); // Sun -> next Mondays are Dec 28 & Jan 4
+
+      // Start short: 14 / 20 = 70.0% -> +2 Present = 16/22 (72.7%) -> +2 Present = 18/24 (75.0%!)
+      const shortSubj = SubjectAttendance(
+        subjectCode: '23CSP-301',
+        subjectName: 'Lab Course',
+        delivered: 20,
+        attended: 14,
+        type: 'P',
+      );
+      final occs = generateUpcomingLectures(
+        subject: shortSubj,
+        timetable: labTimetable,
+        startDate: start,
+        horizonDays: 14,
+      );
+      expect(occs.length, 2);
+      expect(occs.first.slotCount, 2);
+
+      final hitSeries = computeTrajectorySeries(
+        subject: shortSubj,
+        occurrences: occs,
+        states: const {},
+        goalPercent: 75,
+      );
+      expect(hitSeries.startPercent, closeTo(70.0, 0.01));
+      expect(hitSeries.points[0].runningPercent, closeTo(72.73, 0.05));
+      expect(hitSeries.points[1].runningPercent, closeTo(75.0, 0.01));
+      expect(hitSeries.firstHitGoalPoint, isNotNull);
+      expect(hitSeries.firstHitGoalPoint!.occurrence.id, occs[1].id);
+      expect(hitSeries.firstDropBelowGoalPoint, isNull);
+      expect(hitSeries.presentSlots, 4);
+      expect(hitSeries.absentSlots, 0);
+      expect(hitSeries.leaveSlots, 0);
+
+      // Start safe: 15 / 20 = 75.0% -> Absent(2) = 15/22 (68.2%) -> Leave(2) = 17/24 (70.8%)
+      const goalSubj = SubjectAttendance(
+        subjectCode: '23CSP-301',
+        subjectName: 'Lab Course',
+        delivered: 20,
+        attended: 15,
+        type: 'P',
+      );
+      final dropSeries = computeTrajectorySeries(
+        subject: goalSubj,
+        occurrences: occs,
+        states: {
+          occs[0].id: UpcomingLectureStatus.absent,
+          occs[1].id: UpcomingLectureStatus.leave,
+        },
+        goalPercent: 75,
+      );
+      expect(dropSeries.firstDropBelowGoalPoint, isNotNull);
+      expect(dropSeries.firstDropBelowGoalPoint!.occurrence.id, occs[0].id);
+      expect(dropSeries.presentSlots, 0);
+      expect(dropSeries.absentSlots, 2);
+      expect(dropSeries.leaveSlots, 2);
+      expect(dropSeries.endPercent, closeTo(70.83, 0.05));
+    });
+  });
 }
