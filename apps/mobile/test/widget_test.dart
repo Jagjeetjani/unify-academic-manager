@@ -476,7 +476,7 @@ void main() {
     expect(find.text('Short (1)'), findsOneWidget);
     expect(find.text('Safe (0)'), findsOneWidget);
     expect(find.text('No classes'), findsOneWidget);
-    expect(find.byType(CuGoalTickProgressBar), findsNWidgets(3));
+    expect(find.byType(CuGoalTickProgressBar), findsNWidgets(2));
     // Zero per-row eye icons
     expect(find.byIcon(Icons.visibility_off_outlined), findsNothing);
     expect(find.byIcon(Icons.visibility_outlined), findsNothing);

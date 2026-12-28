@@ -5,27 +5,17 @@ import 'package:flutter/services.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
+import '../../features/attendance/attendance_helpers.dart';
 
-/// Normalized key for storing/looking up per-subject attendance goal overrides.
-String normalizeSubjectGoalKey(String subjectCode) =>
-    subjectCode.trim().toUpperCase();
+export '../../features/attendance/attendance_helpers.dart'
+    show
+        effectiveGoalForSubject,
+        effectiveGoalPercentForSubject,
+        normalizeSubjectGoalKey;
+export '../../features/attendance/widgets/goal_tick_progress_bar.dart';
 
-/// Returns `true` when [subjectCode] has a custom per-subject goal override.
 bool hasCustomSubjectGoal(AppPreferences prefs, String subjectCode) =>
-    prefs.subjectGoals.containsKey(normalizeSubjectGoalKey(subjectCode));
-
-/// Effective attendance goal (60–95%) for [subjectCode], falling back to global target.
-int effectiveGoalForSubject(AppPreferences prefs, String subjectCode) {
-  final override = prefs.subjectGoals[normalizeSubjectGoalKey(subjectCode)];
-  if (override != null) return override.clamp(60, 95);
-  return prefs.targetAttendance.round().clamp(60, 95);
-}
-
-double effectiveGoalPercentForSubject(
-  AppPreferences prefs,
-  String subjectCode,
-) =>
-    effectiveGoalForSubject(prefs, subjectCode).toDouble();
+    hasCustomGoal(prefs, subjectCode);
 
 /// Shared single-source-of-truth overall attendance metrics used by both
 /// Summary (`DashboardPage`) and `AttendancePage`.
@@ -271,107 +261,6 @@ class CuSlimProgressBar extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Slim horizontal progress bar with a crisp vertical target notch tick at [goalPercent].
-class CuGoalTickProgressBar extends StatelessWidget {
-  const CuGoalTickProgressBar({
-    super.key,
-    required this.progress,
-    required this.goalPercent,
-    required this.color,
-    this.height = 6.0,
-    this.comparisonProgress,
-    this.comparisonColor,
-  });
-
-  final double progress;
-  final double goalPercent;
-  final Color color;
-  final double height;
-  final double? comparisonProgress;
-  final Color? comparisonColor;
-
-  /// Pure math helper for computing tick left offset inside [maxWidth].
-  static double computeTickLeft({
-    required double maxWidth,
-    required double goalPercent,
-    double tickWidth = 2.0,
-  }) {
-    final frac = (goalPercent / 100.0).clamp(0.0, 1.0);
-    return (maxWidth * frac - tickWidth / 2).clamp(0.0, math.max(0.0, maxWidth - tickWidth));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = CuPalette.isDark(context);
-    final track = CuPalette.secondaryFill(context);
-    final clamped = progress.clamp(0.0, 1.0);
-    final tickColor = isDark
-        ? Colors.white.withValues(alpha: 0.78)
-        : Colors.black.withValues(alpha: 0.55);
-
-    return LayoutBuilder(
-      builder: (_, constraints) {
-        final maxW = constraints.maxWidth;
-        final totalH = height + 4.0;
-        final tickLeft = computeTickLeft(
-          maxWidth: maxW,
-          goalPercent: goalPercent,
-        );
-        return SizedBox(
-          height: totalH,
-          width: double.infinity,
-          child: Stack(
-            alignment: Alignment.centerLeft,
-            children: [
-              Container(
-                height: height,
-                width: maxW,
-                decoration: BoxDecoration(
-                  color: track,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              if (comparisonProgress != null)
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  height: height,
-                  width: maxW * comparisonProgress!.clamp(0.0, 1.0),
-                  decoration: BoxDecoration(
-                    color: (comparisonColor ?? color).withValues(alpha: 0.36),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                ),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-                height: height,
-                width: maxW * clamped,
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              Positioned(
-                left: tickLeft,
-                top: 0,
-                bottom: 0,
-                child: Container(
-                  width: 2.0,
-                  decoration: BoxDecoration(
-                    color: tickColor,
-                    borderRadius: BorderRadius.circular(1.0),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }

@@ -8,6 +8,7 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../shell/main_shell.dart';
+import 'attendance_helpers.dart';
 import 'widgets/goal_picker_sheet.dart';
 
 enum _AttendanceFilter { all, short, safe, muted }
@@ -20,8 +21,16 @@ class AttendancePage extends ConsumerStatefulWidget {
 }
 
 class _AttendancePageState extends ConsumerState<AttendancePage> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  bool _searchOpen = false;
   String _query = '';
   _AttendanceFilter _filter = _AttendanceFilter.all;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   void _setSubjectGoal(AppPreferences prefs, String subjectCode, int? goal) {
     final next = Map<String, int>.from(prefs.subjectGoals);
@@ -77,11 +86,11 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                 children: [
                   ListTile(
                     leading: CuAppIconBadge(
-                      icon: Icons.calculate_outlined,
+                      icon: Icons.auto_graph_rounded,
                       color: CuPalette.blue(ctx),
                     ),
                     title: Text(
-                      'Open Simulator',
+                      'Open Predictor',
                       style: CuType.rowTitle.copyWith(fontSize: 15),
                     ),
                     onTap: () {
@@ -112,7 +121,8 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                         subjectName: s.subjectName,
                         globalGoal: globalGoal,
                         currentOverride: override,
-                        onSelected: (g) => _setSubjectGoal(prefs, s.subjectCode, g),
+                        onSelected: (g) =>
+                            _setSubjectGoal(prefs, s.subjectCode, g),
                       );
                     },
                   ),
@@ -152,6 +162,43 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
         _ => 'Lowest % ↑',
       };
 
+  List<SubjectAttendance> _sortSubjects(
+    List<SubjectAttendance> list,
+    AppPreferences prefs,
+  ) {
+    final copy = [...list];
+    switch (prefs.attendanceSort) {
+      case 'highest':
+        copy.sort((a, b) => b.percentage.compareTo(a.percentage));
+      case 'short':
+        copy.sort((a, b) {
+          final needA = a.delivered <= 0
+              ? -1
+              : AttendancePredictor.mustAttend(
+                  effectiveAttended: a.effectiveAttended,
+                  delivered: a.delivered,
+                  targetPercent:
+                      effectiveGoalPercentForSubject(prefs, a.subjectCode),
+                );
+          final needB = b.delivered <= 0
+              ? -1
+              : AttendancePredictor.mustAttend(
+                  effectiveAttended: b.effectiveAttended,
+                  delivered: b.delivered,
+                  targetPercent:
+                      effectiveGoalPercentForSubject(prefs, b.subjectCode),
+                );
+          final cmp = needB.compareTo(needA);
+          return cmp != 0 ? cmp : a.percentage.compareTo(b.percentage);
+        });
+      case 'alpha':
+        copy.sort((a, b) => a.subjectName.compareTo(b.subjectName));
+      default:
+        copy.sort((a, b) => a.percentage.compareTo(b.percentage));
+    }
+    return copy;
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
@@ -174,10 +221,10 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
     final activeSubjects =
         snap.attendance.where((s) => !hidden.contains(s.subjectCode)).toList();
 
-    final effectiveFilter = (_filter == _AttendanceFilter.muted &&
-            mutedSubjects.isEmpty)
-        ? _AttendanceFilter.all
-        : _filter;
+    final effectiveFilter =
+        (_filter == _AttendanceFilter.muted && mutedSubjects.isEmpty)
+            ? _AttendanceFilter.all
+            : _filter;
 
     final stats = computeOverallAttendance(
       subjects: snap.attendance,
@@ -193,28 +240,41 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
             dark: isDark,
           );
 
-    final shortCount = activeSubjects.where((s) {
-      final g = effectiveGoalPercentForSubject(prefs, s.subjectCode);
-      return s.delivered > 0 && s.percentage < g;
-    }).length;
-    final safeCount = activeSubjects.where((s) {
-      final g = effectiveGoalPercentForSubject(prefs, s.subjectCode);
-      return s.delivered > 0 && s.percentage >= g;
-    }).length;
+    // Proportional band counts across active (non-muted) subjects
+    var shortBandCount = 0;
+    var atGoalBandCount = 0;
+    var safeBandCount = 0;
+    var pendingBandCount = 0;
+    for (final s in activeSubjects) {
+      final g = effectiveGoalForSubject(prefs, s.subjectCode);
+      switch (classifyAttendanceBand(s, g)) {
+        case AttendanceBand.short:
+          shortBandCount++;
+        case AttendanceBand.atGoal:
+          atGoalBandCount++;
+        case AttendanceBand.safe:
+          safeBandCount++;
+        case AttendanceBand.notStarted:
+          pendingBandCount++;
+      }
+    }
+    final safeFilterCount = atGoalBandCount + safeBandCount;
 
-    final items = snap.attendance.where((s) {
+    final filtered = snap.attendance.where((s) {
       final isMuted = hidden.contains(s.subjectCode);
-      final g = effectiveGoalPercentForSubject(prefs, s.subjectCode);
+      final band =
+          classifyAttendanceBand(s, effectiveGoalForSubject(prefs, s.subjectCode));
       if (effectiveFilter == _AttendanceFilter.muted) {
         if (!isMuted) return false;
       } else {
         if (isMuted) return false;
         if (effectiveFilter == _AttendanceFilter.short &&
-            !(s.delivered > 0 && s.percentage < g)) {
+            band != AttendanceBand.short) {
           return false;
         }
         if (effectiveFilter == _AttendanceFilter.safe &&
-            !(s.delivered > 0 && s.percentage >= g)) {
+            band != AttendanceBand.atGoal &&
+            band != AttendanceBand.safe) {
           return false;
         }
       }
@@ -226,39 +286,98 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
       return true;
     }).toList();
 
-    switch (prefs.attendanceSort) {
-      case 'highest':
-        items.sort((a, b) => b.percentage.compareTo(a.percentage));
-      case 'short':
-        items.sort((a, b) {
-          final needA = a.delivered <= 0
-              ? -1
-              : AttendancePredictor.mustAttend(
-                  effectiveAttended: a.effectiveAttended,
-                  delivered: a.delivered,
-                  targetPercent:
-                      effectiveGoalPercentForSubject(prefs, a.subjectCode),
-                );
-          final needB = b.delivered <= 0
-              ? -1
-              : AttendancePredictor.mustAttend(
-                  effectiveAttended: b.effectiveAttended,
-                  delivered: b.delivered,
-                  targetPercent:
-                      effectiveGoalPercentForSubject(prefs, b.subjectCode),
-                );
-          final needCmp = needB.compareTo(needA);
-          if (needCmp != 0) return needCmp;
-          return a.percentage.compareTo(b.percentage);
-        });
-      case 'alpha':
-        items.sort((a, b) => a.subjectName.compareTo(b.subjectName));
-      default:
-        items.sort((a, b) => a.percentage.compareTo(b.percentage));
+    final sortedFiltered = _sortSubjects(filtered, prefs);
+    final shouldGroup = effectiveFilter == _AttendanceFilter.all &&
+        _query.isEmpty &&
+        prefs.attendanceSort != 'alpha';
+
+    final shortGroup = <SubjectAttendance>[];
+    final onTrackGroup = <SubjectAttendance>[];
+    final notStartedGroup = <SubjectAttendance>[];
+    if (shouldGroup) {
+      for (final s in sortedFiltered) {
+        final band = classifyAttendanceBand(
+          s,
+          effectiveGoalForSubject(prefs, s.subjectCode),
+        );
+        switch (band) {
+          case AttendanceBand.short:
+            shortGroup.add(s);
+          case AttendanceBand.atGoal:
+          case AttendanceBand.safe:
+            onTrackGroup.add(s);
+          case AttendanceBand.notStarted:
+            notStartedGroup.add(s);
+        }
+      }
     }
+
+    Widget buildSortButton() => PopupMenuButton<String>(
+          onSelected: (v) {
+            HapticFeedback.selectionClick();
+            ref.read(appControllerProvider.notifier).updatePreferences(
+                  prefs.copyWith(attendanceSort: v),
+                );
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'lowest', child: Text('Lowest % ↑')),
+            PopupMenuItem(value: 'highest', child: Text('Highest % ↓')),
+            PopupMenuItem(value: 'short', child: Text('Most Short')),
+            PopupMenuItem(value: 'alpha', child: Text('A–Z')),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _sortLabel(prefs.attendanceSort),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: CuPalette.secondaryLabel(context),
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  Icons.unfold_more_rounded,
+                  size: 14,
+                  color: CuPalette.secondaryLabel(context),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    Widget buildGroupList(List<SubjectAttendance> subjects) =>
+        CuInsetGroupedList(
+          dividerIndent: 16,
+          children: [
+            for (final s in subjects)
+              _SubjectRow(
+                subject: s,
+                goal: effectiveGoalForSubject(prefs, s.subjectCode),
+                hasCustomGoal: hasCustomGoal(prefs, s.subjectCode),
+                isMuted: hidden.contains(s.subjectCode),
+                hideValues: hideValues,
+                onTap: () => context.push(
+                  '/attendance/${Uri.encodeComponent(s.subjectCode)}',
+                ),
+                onLongPress: () => _showSubjectActions(
+                  context,
+                  s,
+                  prefs,
+                  hidden.contains(s.subjectCode),
+                ),
+              ),
+          ],
+        );
 
     final bottomPad =
         kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
+    final hasMutedTab = mutedSubjects.isNotEmpty;
 
     return Scaffold(
       body: SafeArea(
@@ -269,6 +388,7 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
           child: ListView(
             padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
             children: [
+              // Top Bar: Title + Search + Predictor + Sort sliders
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -281,6 +401,27 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                     ),
                   ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: _searchOpen ? 'Close search' : 'Search subjects',
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      setState(() {
+                        _searchOpen = !_searchOpen;
+                        if (!_searchOpen) {
+                          _searchCtrl.clear();
+                          _query = '';
+                        }
+                      });
+                    },
+                    icon: Icon(
+                      _searchOpen
+                          ? Icons.close_rounded
+                          : Icons.search_rounded,
+                      color: CuPalette.blue(context),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
                     tooltip: 'Bunk Predictor',
                     onPressed: () => context.push('/predictor'),
                     icon: Icon(
@@ -291,13 +432,13 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                   PopupMenuButton<String>(
                     tooltip: 'Sort subjects',
                     icon: Icon(
-                      Icons.sort_rounded,
+                      Icons.tune_rounded,
                       color: CuPalette.blue(context),
                     ),
                     onSelected: (v) {
-                      ref.read(appControllerProvider.notifier).updatePreferences(
-                            prefs.copyWith(attendanceSort: v),
-                          );
+                      ref
+                          .read(appControllerProvider.notifier)
+                          .updatePreferences(prefs.copyWith(attendanceSort: v));
                     },
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'lowest', child: Text('Lowest % ↑')),
@@ -311,9 +452,44 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
 
-              // Overall Summary Card with Goal-Tick Progress Bar
+              // Expandable Search Field (collapsed by default)
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: !_searchOpen
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 8, bottom: 2),
+                        child: TextField(
+                          controller: _searchCtrl,
+                          autofocus: true,
+                          onChanged: (v) => setState(() => _query = v),
+                          decoration: InputDecoration(
+                            hintText: 'Search subjects',
+                            prefixIcon:
+                                const Icon(Icons.search_rounded, size: 19),
+                            suffixIcon: _query.isEmpty
+                                ? null
+                                : IconButton(
+                                    icon: const Icon(
+                                      Icons.clear_rounded,
+                                      size: 18,
+                                    ),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() => _query = '');
+                                    },
+                                  ),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 10),
+
+              // Overall Summary Card with Proportional Segmented Status Bar
               CuGroupedCard(
                 padding: const EdgeInsets.all(15),
                 child: Column(
@@ -343,11 +519,11 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                                   ],
                                 ),
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 3),
                               Text(
                                 hideValues
-                                    ? 'Overall · classes hidden'
-                                    : 'Overall · ${stats.totalEffectiveAttended} / ${stats.totalDelivered} classes',
+                                    ? 'Classes hidden'
+                                    : '${stats.totalEffectiveAttended} / ${stats.totalDelivered} classes',
                                 style: CuType.rowSubtitle.copyWith(
                                   color: CuPalette.secondaryLabel(context),
                                   fontFeatures: const [
@@ -358,156 +534,269 @@ class _AttendancePageState extends ConsumerState<AttendancePage> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            StatusPill(
-                              label: !stats.hasClasses
-                                  ? 'No classes'
-                                  : (stats.isOnTrack
-                                      ? 'All safe'
-                                      : '${stats.shortSubjects.length} short'),
-                              color: !stats.hasClasses
-                                  ? CuPalette.secondaryLabel(context)
-                                  : (stats.isOnTrack
-                                      ? CuPalette.green(context)
-                                      : CuPalette.orange(context)),
-                            ),
-                            const SizedBox(height: 5),
-                            StatusPill(
-                              label: 'Goal ${globalTarget.round()}%',
-                              color: CuPalette.secondaryLabel(context),
-                            ),
-                          ],
+                        StatusPill(
+                          label: 'Goal ${globalTarget.round()}%',
+                          color: CuPalette.secondaryLabel(context),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 11),
-                    CuGoalTickProgressBar(
-                      progress: hideValues
-                          ? 0.0
-                          : (stats.overallPercentage ?? 0) / 100.0,
-                      goalPercent: globalTarget,
-                      color: hideValues
-                          ? CuPalette.secondaryFill(context)
-                          : overallColor,
-                      height: 6,
+                    const SizedBox(height: 12),
+                    _ProportionalStatusBar(
+                      key: ValueKey(
+                        '$shortBandCount-$atGoalBandCount-$safeBandCount-$pendingBandCount-$hideValues',
+                      ),
+                      shortCount: shortBandCount,
+                      atGoalCount: atGoalBandCount,
+                      safeCount: safeBandCount,
+                      pendingCount: pendingBandCount,
+                      hideValues: hideValues,
+                    ),
+                    const SizedBox(height: 9),
+                    _StatusBandLegend(
+                      shortCount: shortBandCount,
+                      atGoalCount: atGoalBandCount,
+                      safeCount: safeBandCount,
+                      pendingCount: pendingBandCount,
+                      hideValues: hideValues,
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
 
-              // Search
-              TextField(
-                onChanged: (v) => setState(() => _query = v),
-                decoration: const InputDecoration(
-                  hintText: 'Search subjects',
-                  prefixIcon: Icon(Icons.search_rounded, size: 19),
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 10),
-
-              // Segmented filter (Muted only when >= 1 subject is muted)
-              CuSegmentedControl<_AttendanceFilter>(
-                segments: [
-                  (_AttendanceFilter.all, 'All (${activeSubjects.length})'),
-                  (_AttendanceFilter.short, 'Short ($shortCount)'),
-                  (_AttendanceFilter.safe, 'Safe ($safeCount)'),
-                  if (mutedSubjects.isNotEmpty)
-                    (_AttendanceFilter.muted, 'Muted (${mutedSubjects.length})'),
-                ],
-                selected: effectiveFilter,
-                onChanged: (v) => setState(() => _filter = v),
-              ),
-              const SizedBox(height: 6),
-
-              // Quiet right-aligned sort selector
-              Align(
-                alignment: Alignment.centerRight,
-                child: PopupMenuButton<String>(
-                  onSelected: (v) {
-                    HapticFeedback.selectionClick();
-                    ref.read(appControllerProvider.notifier).updatePreferences(
-                          prefs.copyWith(attendanceSort: v),
-                        );
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'lowest', child: Text('Lowest % ↑')),
-                    PopupMenuItem(value: 'highest', child: Text('Highest % ↓')),
-                    PopupMenuItem(value: 'short', child: Text('Most Short')),
-                    PopupMenuItem(value: 'alpha', child: Text('A–Z')),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 5,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _sortLabel(prefs.attendanceSort),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: CuPalette.secondaryLabel(context),
+              // Segmented Filter + Quiet Sort Control (zero overflow at 360dp)
+              if (!hasMutedTab)
+                Row(
+                  children: [
+                    Expanded(
+                      child: CuSegmentedControl<_AttendanceFilter>(
+                        segments: [
+                          (
+                            _AttendanceFilter.all,
+                            'All (${activeSubjects.length})',
                           ),
-                        ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          Icons.unfold_more_rounded,
-                          size: 14,
-                          color: CuPalette.secondaryLabel(context),
-                        ),
-                      ],
+                          (_AttendanceFilter.short, 'Short ($shortBandCount)'),
+                          (_AttendanceFilter.safe, 'Safe ($safeFilterCount)'),
+                        ],
+                        selected: effectiveFilter,
+                        onChanged: (v) => setState(() => _filter = v),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 6),
+                    buildSortButton(),
+                  ],
+                )
+              else ...[
+                CuSegmentedControl<_AttendanceFilter>(
+                  segments: [
+                    (_AttendanceFilter.all, 'All (${activeSubjects.length})'),
+                    (_AttendanceFilter.short, 'Short ($shortBandCount)'),
+                    (_AttendanceFilter.safe, 'Safe ($safeFilterCount)'),
+                    (
+                      _AttendanceFilter.muted,
+                      'Muted (${mutedSubjects.length})',
+                    ),
+                  ],
+                  selected: effectiveFilter,
+                  onChanged: (v) => setState(() => _filter = v),
                 ),
-              ),
-              const SizedBox(height: 4),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: buildSortButton(),
+                ),
+              ],
+              const SizedBox(height: 8),
 
-              // Unified Inset Grouped Subject List (zero per-row eye icons)
-              if (items.isEmpty)
+              // Urgency-Grouped Inset Lists (or single card when filtered/searched)
+              if (sortedFiltered.isEmpty)
                 const CuGroupedCard(
                   padding: EdgeInsets.all(24),
                   child: Center(
                     child: Text('No subjects match this filter.'),
                   ),
                 )
-              else
-                CuInsetGroupedList(
-                  dividerIndent: 16,
-                  children: [
-                    for (final s in items)
-                      _SubjectRow(
-                        subject: s,
-                        goal: effectiveGoalPercentForSubject(
-                          prefs,
-                          s.subjectCode,
-                        ),
-                        hasCustomGoal:
-                            hasCustomSubjectGoal(prefs, s.subjectCode),
-                        isMuted: hidden.contains(s.subjectCode),
-                        hideValues: hideValues,
-                        onTap: () => context.push(
-                          '/attendance/${Uri.encodeComponent(s.subjectCode)}',
-                        ),
-                        onLongPress: () => _showSubjectActions(
-                          context,
-                          s,
-                          prefs,
-                          hidden.contains(s.subjectCode),
-                        ),
-                      ),
-                  ],
-                ),
+              else if (shouldGroup) ...[
+                if (shortGroup.isNotEmpty) ...[
+                  CuSectionHeader(
+                    title: 'Needs Attention · ${shortGroup.length}',
+                    padding: const EdgeInsets.fromLTRB(4, 6, 4, 7),
+                  ),
+                  buildGroupList(shortGroup),
+                ],
+                if (onTrackGroup.isNotEmpty) ...[
+                  CuSectionHeader(
+                    title: 'On Track · ${onTrackGroup.length}',
+                    padding: EdgeInsets.fromLTRB(
+                      4,
+                      shortGroup.isEmpty ? 6 : 16,
+                      4,
+                      7,
+                    ),
+                  ),
+                  buildGroupList(onTrackGroup),
+                ],
+                if (notStartedGroup.isNotEmpty) ...[
+                  CuSectionHeader(
+                    title: 'Not Started · ${notStartedGroup.length}',
+                    padding: EdgeInsets.fromLTRB(
+                      4,
+                      (shortGroup.isEmpty && onTrackGroup.isEmpty) ? 6 : 16,
+                      4,
+                      7,
+                    ),
+                  ),
+                  buildGroupList(notStartedGroup),
+                ],
+              ] else
+                buildGroupList(sortedFiltered),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ProportionalStatusBar extends StatelessWidget {
+  const _ProportionalStatusBar({
+    super.key,
+    required this.shortCount,
+    required this.atGoalCount,
+    required this.safeCount,
+    required this.pendingCount,
+    required this.hideValues,
+  });
+
+  final int shortCount;
+  final int atGoalCount;
+  final int safeCount;
+  final int pendingCount;
+  final bool hideValues;
+
+  @override
+  Widget build(BuildContext context) {
+    final total = shortCount + atGoalCount + safeCount + pendingCount;
+    final track = CuPalette.secondaryFill(context);
+    if (hideValues || total <= 0) {
+      return Container(
+        height: 8,
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: track,
+          borderRadius: BorderRadius.circular(999),
+        ),
+      );
+    }
+
+    final segments = <(int count, Color color)>[
+      if (shortCount > 0) (shortCount, CuPalette.red(context)),
+      if (atGoalCount > 0) (atGoalCount, CuPalette.orange(context)),
+      if (safeCount > 0) (safeCount, CuPalette.green(context)),
+      if (pendingCount > 0) (pendingCount, CuPalette.tertiaryLabel(context)),
+    ];
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        height: 8,
+        width: double.infinity,
+        color: track,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 380),
+          curve: Curves.easeOutCubic,
+          builder: (_, t, child) => Align(
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: t.clamp(0.0, 1.0),
+              child: child,
+            ),
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < segments.length; i++) ...[
+                Expanded(
+                  flex: segments[i].$1,
+                  child: Container(
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: segments[i].$2,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+                if (i < segments.length - 1) const SizedBox(width: 2),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusBandLegend extends StatelessWidget {
+  const _StatusBandLegend({
+    required this.shortCount,
+    required this.atGoalCount,
+    required this.safeCount,
+    required this.pendingCount,
+    required this.hideValues,
+  });
+
+  final int shortCount;
+  final int atGoalCount;
+  final int safeCount;
+  final int pendingCount;
+  final bool hideValues;
+
+  @override
+  Widget build(BuildContext context) {
+    if (hideValues) {
+      return Text(
+        'Distribution hidden',
+        style: TextStyle(
+          fontSize: 11.5,
+          color: CuPalette.secondaryLabel(context),
+        ),
+      );
+    }
+
+    final items = <(String label, Color color)>[
+      if (shortCount > 0) ('$shortCount Short', CuPalette.red(context)),
+      if (atGoalCount > 0) ('$atGoalCount At goal', CuPalette.orange(context)),
+      if (safeCount > 0) ('$safeCount Safe', CuPalette.green(context)),
+      if (pendingCount > 0)
+        ('$pendingCount Pending', CuPalette.tertiaryLabel(context)),
+    ];
+
+    return Wrap(
+      spacing: 11,
+      runSpacing: 4,
+      children: [
+        for (final (label, color) in items)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: CuPalette.secondaryLabel(context),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -524,40 +813,51 @@ class _SubjectRow extends StatelessWidget {
   });
 
   final SubjectAttendance subject;
-  final double goal;
+  final int goal;
   final bool hasCustomGoal;
   final bool isMuted;
   final bool hideValues;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
+  String _formatCredits(double cr) {
+    final rounded = cr.roundToDouble();
+    return (cr - rounded).abs() < 0.05
+        ? rounded.toInt().toString()
+        : cr.toStringAsFixed(1);
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasClasses = subject.delivered > 0;
+    final goalDouble = goal.toDouble();
+    final band = classifyAttendanceBand(subject, goal);
     final skip = AttendancePredictor.safeToSkip(
       effectiveAttended: subject.effectiveAttended,
       delivered: subject.delivered,
-      targetPercent: goal,
+      targetPercent: goalDouble,
     );
     final need = AttendancePredictor.mustAttend(
       effectiveAttended: subject.effectiveAttended,
       delivered: subject.delivered,
-      targetPercent: goal,
+      targetPercent: goalDouble,
     );
+
     final Color c;
     final String pillLabel;
-    if (!hasClasses) {
-      c = CuPalette.secondaryLabel(context);
-      pillLabel = 'No classes';
-    } else if (subject.percentage < goal) {
-      c = CuPalette.red(context);
-      pillLabel = 'Need $need';
-    } else if (skip == 0) {
-      c = CuPalette.orange(context);
-      pillLabel = 'At goal';
-    } else {
-      c = CuPalette.green(context);
-      pillLabel = 'Skip $skip';
+    switch (band) {
+      case AttendanceBand.notStarted:
+        c = CuPalette.secondaryLabel(context);
+        pillLabel = 'No classes';
+      case AttendanceBand.short:
+        c = CuPalette.red(context);
+        pillLabel = 'Need $need';
+      case AttendanceBand.atGoal:
+        c = CuPalette.orange(context);
+        pillLabel = 'At goal';
+      case AttendanceBand.safe:
+        c = CuPalette.green(context);
+        pillLabel = 'Skip $skip';
     }
 
     final typeLabel = switch (subject.type.toUpperCase()) {
@@ -568,22 +868,24 @@ class _SubjectRow extends StatelessWidget {
     final meta = [
       '${subject.effectiveAttended} / ${subject.delivered}',
       typeLabel,
-      if (hasCustomGoal) 'Goal ${goal.round()}%',
+      if (subject.credits > 0) '${_formatCredits(subject.credits)} cr',
+      if (hasCustomGoal) 'Goal $goal%',
     ].join(' · ');
 
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 13, 14, 13),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+        padding: const EdgeInsets.fromLTRB(16, 13, 14, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
+            // Row 1: Subject Name + bold tabular %
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Text(
                     subject.subjectName,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -594,36 +896,8 @@ class _SubjectRow extends StatelessWidget {
                       height: 1.22,
                     ),
                   ),
-                  const SizedBox(height: 3),
-                  Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: CuType.rowSubtitle.copyWith(
-                      fontSize: 12.5,
-                      color: CuPalette.secondaryLabel(context),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  CuGoalTickProgressBar(
-                    progress: (!hideValues && hasClasses)
-                        ? (subject.percentage / 100.0)
-                        : 0.0,
-                    goalPercent: goal,
-                    color: (!hideValues && hasClasses)
-                        ? c
-                        : CuPalette.secondaryFill(context),
-                    height: 6,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: [
+                ),
+                const SizedBox(width: 10),
                 Text(
                   hideValues
                       ? '••%'
@@ -633,16 +907,50 @@ class _SubjectRow extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 15.5,
                     fontWeight: FontWeight.w700,
-                    color: hideValues ? CuPalette.secondaryLabel(context) : c,
+                    color: hideValues
+                        ? CuPalette.secondaryLabel(context)
+                        : c,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                const SizedBox(height: 4),
+              ],
+            ),
+            const SizedBox(height: 5),
+
+            // Row 2: Metadata + single soft pastel pill
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: CuType.rowSubtitle.copyWith(
+                      fontSize: 12.5,
+                      color: CuPalette.secondaryLabel(context),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 StatusPill(
                   label: hideValues ? 'Hidden' : pillLabel,
                   color: hideValues ? CuPalette.secondaryLabel(context) : c,
                 ),
               ],
+            ),
+            const SizedBox(height: 7),
+
+            // Row 3: Full-width Goal-Tick Progress Bar
+            CuGoalTickProgressBar(
+              progress: (!hideValues && hasClasses)
+                  ? (subject.percentage / 100.0)
+                  : 0.0,
+              goalPercent: goalDouble,
+              color: (!hideValues && hasClasses)
+                  ? c
+                  : CuPalette.secondaryFill(context),
+              height: 5,
             ),
           ],
         ),
