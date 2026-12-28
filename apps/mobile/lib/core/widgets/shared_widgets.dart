@@ -79,32 +79,29 @@ class CuGroupedCard extends StatelessWidget {
     final border = borderColor ??
         (isDark ? CuPalette.cardBorder(context) : Colors.transparent);
     final br = BorderRadius.circular(radius);
-
-    final inner = Container(
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: br,
-        border: Border.all(
-          color: border,
-          width: border == Colors.transparent ? 0 : 0.6,
-        ),
-      ),
-      child: padding == EdgeInsets.zero
-          ? child
-          : Padding(padding: padding, child: child),
+    final shape = RoundedRectangleBorder(
+      borderRadius: br,
+      side: border == Colors.transparent
+          ? BorderSide.none
+          : BorderSide(color: border, width: 0.6),
     );
 
-    if (onTap == null && onLongPress == null) return inner;
+    final content = padding == EdgeInsets.zero
+        ? child
+        : Padding(padding: padding, child: child);
+
     return Material(
-      color: Colors.transparent,
-      borderRadius: br,
+      color: bg,
+      shape: shape,
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        borderRadius: br,
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: inner,
-      ),
+      child: (onTap == null && onLongPress == null)
+          ? content
+          : InkWell(
+              customBorder: shape,
+              onTap: onTap,
+              onLongPress: onLongPress,
+              child: content,
+            ),
     );
   }
 }

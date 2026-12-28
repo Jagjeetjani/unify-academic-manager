@@ -66,6 +66,19 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         title: Text(subject.subjectCode),
         actions: [
           IconButton(
+            tooltip: state.preferences.hiddenSubjectCodes.contains(subject.subjectCode)
+                ? 'Unhide subject'
+                : 'Mute subject',
+            onPressed: () => ref
+                .read(appControllerProvider.notifier)
+                .toggleHideSubject(subject.subjectCode),
+            icon: Icon(
+              state.preferences.hiddenSubjectCodes.contains(subject.subjectCode)
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+            ),
+          ),
+          IconButton(
             tooltip: 'Export PDF Report',
             onPressed: () => PdfExportService.shareSubjectReport(
               profile: snap.profile,

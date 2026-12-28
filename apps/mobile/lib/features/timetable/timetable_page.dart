@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../shell/main_shell.dart';
 
 class TimetablePage extends ConsumerStatefulWidget {
   const TimetablePage({super.key});
@@ -75,6 +76,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                   final selected = d == _selectedDay;
                   final count = snap.timetable.where((s) => s.dayOfWeek == d).length;
                   return ChoiceChip(
+                    showCheckmark: false,
                     label: Text('$d ($count)'),
                     selected: selected,
                     onSelected: (_) => setState(() => _selectedDay = d),
@@ -100,14 +102,15 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         subtitle: 'Free day',
       );
     }
+    final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+      padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
       itemCount: slots.length,
       itemBuilder: (ctx, i) {
         final s = slots[i];
         final prev = i > 0 ? slots[i - 1] : null;
         final freeGap = prev != null ? s.startMinutes - prev.endMinutes : 0;
-        final color = CuPalette.sessionTypeColor(s.sessionType);
+        final color = CuPalette.sessionTypeColor(s.sessionType, dark: CuPalette.isDark(context));
 
         return Column(
           children: [
@@ -215,8 +218,9 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
   }
 
   Widget _buildWeekOverview(List<TimetableSlot> all) {
+    final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+      padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
       children: _days.map((d) {
         final slots = all.where((s) => s.dayOfWeek == d).toList()
           ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
