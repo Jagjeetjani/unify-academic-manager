@@ -46,3 +46,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/cuims_bundle.json
+    - assets/mess_menu.json

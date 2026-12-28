@@ -10,6 +10,7 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../mess/mess_pass_sheet.dart';
+import '../mess/weekly_mess_menu_sheet.dart';
 import '../shell/main_shell.dart';
 import '../timetable/class_detail_sheet.dart';
 import '../timetable/timetable_helpers.dart';
@@ -122,6 +123,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       datesheetEntries: snap.dateSheet,
       prefs: prefs,
       hasHostelMess: hasHostelMess,
+      messMenu: state.messMenu,
     );
     final safePage = _heroPage.clamp(0, (heroCards.length - 1).clamp(0, 10));
 
@@ -670,6 +672,9 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   double _estimateHeroHeight(HomeHeroCardData data) {
     var h = 156.0;
+    if (data.mealMenuItem != null && data.mealMenuItem!.isNotEmpty) {
+      h += data.mealMenuItem!.isSplit ? 46.0 : 36.0;
+    }
     if (data.progress != null) h += 16.0;
     if (data.dockedStrip != null) h += 40.0;
     return h;
@@ -847,6 +852,17 @@ class _HeroContextCard extends StatelessWidget {
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
+                    if (data.mode == HomeContextMode.meal &&
+                        data.mealMenuItem != null &&
+                        data.mealMenuItem!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      MessMenuDishLines(
+                        item: data.mealMenuItem!,
+                        unifiedMaxLines: 2,
+                        fontSize: 12.5,
+                        textColor: CuPalette.secondaryLabel(context),
+                      ),
+                    ],
                     if (data.progress != null) ...[
                       const SizedBox(height: 9),
                       CuSlimProgressBar(

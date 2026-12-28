@@ -9,6 +9,7 @@ import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../mess/mess_pass_helpers.dart';
 import '../mess/mess_pass_sheet.dart';
+import '../mess/weekly_mess_menu_sheet.dart';
 import '../shell/main_shell.dart';
 
 class MoreHubPage extends ConsumerWidget {
@@ -169,6 +170,15 @@ class MoreHubPage extends ConsumerWidget {
                   title: 'Campus Notices',
                   badgeCount: unread,
                   onTap: () => context.push('/notices'),
+                ),
+                _CampusRow(
+                  icon: Icons.restaurant_rounded,
+                  badgeColor: CuPalette.orange(context),
+                  title: 'Weekly Mess Menu',
+                  subtitle: state.messMenu?.weekOf.isNotEmpty == true
+                      ? 'Week of ${state.messMenu!.weekOf}'
+                      : 'View daily meals',
+                  onTap: () => showWeeklyMessMenuSheet(context),
                 ),
                 _CampusRow(
                   icon: Icons.receipt_long_rounded,

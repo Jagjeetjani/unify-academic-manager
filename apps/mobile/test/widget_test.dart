@@ -10,7 +10,9 @@ import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
 import 'package:cu_pulse/features/attendance/widgets/horizon_ruler_scrubber.dart';
 import 'package:cu_pulse/features/attendance/widgets/subject_course_plan_tab.dart';
 import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
+import 'package:cu_pulse/features/mess/mess_menu_models.dart';
 import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
+import 'package:cu_pulse/features/mess/weekly_mess_menu_sheet.dart';
 import 'package:cu_pulse/features/settings/settings_page.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
@@ -1014,5 +1016,146 @@ void main() {
     expect(find.text('SUBJECT SETTINGS'), findsOneWidget);
     expect(find.text('Attendance Goal'), findsOneWidget);
     expect(find.text('Mute from Overall %'), findsOneWidget);
+  });
+
+  testWidgets('WeeklyMessMenuSheet renders unified and Boys/Girls split meals at 360dp', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final sampleMenu = WeeklyMessMenu.fromJson({
+      'version': 1,
+      'weekOf': '2026-12-28',
+      'days': {
+        for (final d in WeeklyMessMenu.weekdayKeys)
+          d: d == 'tuesday'
+              ? {
+                  'breakfast': 'Poha, Jalebi, Tea',
+                  'lunch': 'Kadhi Pakora, Rice, Roti',
+                  'snacks': 'Veg Macaroni, Tea',
+                  'dinner': 'Dal Makhani, Pulao',
+                }
+              : {
+                  'breakfast': 'Aloo Paratha, Curd, Tea',
+                  'lunch': 'Rajma, Jeera Rice, Roti',
+                  'snacks': {
+                    'boys': 'Samosa, Tea',
+                    'girls': 'Bread Pakora, Tea',
+                  },
+                  'dinner': 'Paneer Butter Masala, Dal',
+                },
+      },
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                messMenu: sampleMenu,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: WeeklyMessMenuSheet()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mess Menu'), findsOneWidget);
+    expect(find.text('Week of 2026-12-28'), findsOneWidget);
+
+    // Select Monday -> split snacks renders both Boys and Girls tags cleanly
+    await tester.tap(find.text('Mon'));
+    await tester.pumpAndSettle();
+    expect(find.text('Aloo Paratha, Curd, Tea'), findsOneWidget);
+    expect(find.text('Boys'), findsOneWidget);
+    expect(find.text('Girls'), findsOneWidget);
+    expect(find.text('Samosa, Tea'), findsOneWidget);
+    expect(find.text('Bread Pakora, Tea'), findsOneWidget);
+
+    // Select Tuesday -> unified snacks collapses cleanly with no split tags
+    await tester.tap(find.text('Tue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Veg Macaroni, Tea'), findsOneWidget);
+    expect(find.text('Boys'), findsNothing);
+    expect(find.text('Girls'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MessPassSheet shows On the Menu strip for unified and split meals at 360dp', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+
+    for (final isSplit in [false, true]) {
+      final menu = WeeklyMessMenu.fromJson({
+        'version': 1,
+        'weekOf': '2026-12-28',
+        'days': {
+          for (final d in WeeklyMessMenu.weekdayKeys)
+            d: {
+              'breakfast': isSplit
+                  ? {'boys': 'Aloo Paratha, Tea', 'girls': 'Poha, Tea'}
+                  : 'Aloo Paratha, Curd, Tea',
+              'lunch': isSplit
+                  ? {'boys': 'Rajma, Rice', 'girls': 'Kadhi, Rice'}
+                  : 'Rajma, Jeera Rice',
+              'snacks': isSplit
+                  ? {'boys': 'Samosa, Tea', 'girls': 'Bread Pakora, Tea'}
+                  : 'Veg Sandwich, Tea',
+              'dinner': isSplit
+                  ? {'boys': 'Dal Makhani, Roti', 'girls': 'Matar Paneer, Roti'}
+                  : 'Paneer Butter Masala, Dal',
+            },
+        },
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('mess-strip-$isSplit'),
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _TestAppController(
+                AppState(
+                  isInitialized: true,
+                  bundle: PortalBundle.cuimsDefault(),
+                  snapshot: snap,
+                  messMenu: menu,
+                  preferences: const AppPreferences(portalId: 'cuims_demo'),
+                ),
+              ),
+            ),
+          ],
+          child: const MaterialApp(
+            home: Scaffold(body: MessPassSheet()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(QrImageView), findsOneWidget);
+      expect(find.text('Week'), findsOneWidget);
+      expect(find.text('Boys'), isSplit ? findsOneWidget : findsNothing);
+      expect(find.text('Girls'), isSplit ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    }
   });
 }

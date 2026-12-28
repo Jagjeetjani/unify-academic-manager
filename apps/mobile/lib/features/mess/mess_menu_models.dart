@@ -1,0 +1,221 @@
+/// Pure-Dart models & helpers for Unify's weekly Hostel Mess menu.
+///
+/// Every meal supports both:
+/// - A unified string: `"Aloo Paratha, Curd, Tea"`
+/// - A split object: `{ "boys": "Samosa, Tea", "girls": "Bread Pakora, Tea" }`
+///
+/// Split objects with only one non-empty side or identical Boys/Girls text
+/// automatically collapse into a unified single-line meal (`isSplit == false`).
+class MealMenuItem {
+  const MealMenuItem({
+    this.unified,
+    this.boys,
+    this.girls,
+  });
+
+  final String? unified;
+  final String? boys;
+  final String? girls;
+
+  /// True strictly when both `boys` and `girls` are non-empty and distinct
+  /// (case-insensitive trimmed comparison).
+  bool get isSplit {
+    final b = boys?.trim() ?? '';
+    final g = girls?.trim() ?? '';
+    if (b.isEmpty || g.isEmpty) return false;
+    return b.toLowerCase() != g.toLowerCase();
+  }
+
+  bool get isEmpty {
+    if (isSplit) return false;
+    final u = unified?.trim() ?? '';
+    final b = boys?.trim() ?? '';
+    final g = girls?.trim() ?? '';
+    return u.isEmpty && b.isEmpty && g.isEmpty;
+  }
+
+  bool get isNotEmpty => !isEmpty;
+
+  String get singleLineSummary {
+    if (isSplit) return 'Boys: ${boys!.trim()} · Girls: ${girls!.trim()}';
+    final u = unified?.trim() ?? '';
+    if (u.isNotEmpty) return u;
+    final b = boys?.trim() ?? '';
+    if (b.isNotEmpty) return b;
+    return girls?.trim() ?? '';
+  }
+
+  factory MealMenuItem.fromJson(dynamic raw) {
+    if (raw == null) return const MealMenuItem();
+    if (raw is String) {
+      final clean = raw.trim();
+      return clean.isEmpty
+          ? const MealMenuItem()
+          : MealMenuItem(unified: clean);
+    }
+    if (raw is Map) {
+      final b = (raw['boys'] ?? raw['Boys'] ?? '').toString().trim();
+      final g = (raw['girls'] ?? raw['Girls'] ?? '').toString().trim();
+      if (b.isNotEmpty && g.isNotEmpty) {
+        if (b.toLowerCase() == g.toLowerCase()) {
+          return MealMenuItem(unified: b);
+        }
+        return MealMenuItem(boys: b, girls: g);
+      }
+      if (b.isNotEmpty) return MealMenuItem(unified: b);
+      if (g.isNotEmpty) return MealMenuItem(unified: g);
+      final fallback =
+          (raw['unified'] ?? raw['all'] ?? raw['default'] ?? '').toString().trim();
+      if (fallback.isNotEmpty) return MealMenuItem(unified: fallback);
+    }
+    return const MealMenuItem();
+  }
+
+  dynamic toJson() {
+    if (isSplit) return {'boys': boys!.trim(), 'girls': girls!.trim()};
+    return unified?.trim() ?? '';
+  }
+}
+
+class DayMessMenu {
+  const DayMessMenu({
+    this.breakfast = const MealMenuItem(),
+    this.lunch = const MealMenuItem(),
+    this.snacks = const MealMenuItem(),
+    this.dinner = const MealMenuItem(),
+  });
+
+  final MealMenuItem breakfast;
+  final MealMenuItem lunch;
+  final MealMenuItem snacks;
+  final MealMenuItem dinner;
+
+  bool get hasAnyMeal =>
+      breakfast.isNotEmpty ||
+      lunch.isNotEmpty ||
+      snacks.isNotEmpty ||
+      dinner.isNotEmpty;
+
+  MealMenuItem mealByKey(String mealKey) => switch (mealKey.trim().toLowerCase()) {
+        'breakfast' => breakfast,
+        'lunch' => lunch,
+        'snacks' || 'evening snacks' => snacks,
+        'dinner' => dinner,
+        _ => const MealMenuItem(),
+      };
+
+  factory DayMessMenu.fromJson(Map<dynamic, dynamic> json) => DayMessMenu(
+        breakfast: MealMenuItem.fromJson(json['breakfast'] ?? json['Breakfast']),
+        lunch: MealMenuItem.fromJson(json['lunch'] ?? json['Lunch']),
+        snacks: MealMenuItem.fromJson(json['snacks'] ?? json['Snacks']),
+        dinner: MealMenuItem.fromJson(json['dinner'] ?? json['Dinner']),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'breakfast': breakfast.toJson(),
+        'lunch': lunch.toJson(),
+        'snacks': snacks.toJson(),
+        'dinner': dinner.toJson(),
+      };
+}
+
+class WeeklyMessMenu {
+  const WeeklyMessMenu({
+    this.version = 1,
+    this.weekOf = '',
+    this.updatedAt = '',
+    this.days = const {},
+  });
+
+  final int version;
+  final String weekOf;
+  final String updatedAt;
+  final Map<String, DayMessMenu> days;
+
+  static const weekdayKeys = <String>[
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+    'sunday',
+  ];
+
+  bool get isValid => days.values.any((d) => d.hasAnyMeal);
+
+  DayMessMenu? dayForKey(String key) => days[key.trim().toLowerCase()];
+
+  DayMessMenu? dayForDate(DateTime date) =>
+      days[weekdayKeys[(date.weekday - 1).clamp(0, 6)]];
+
+  factory WeeklyMessMenu.fromJson(Map<String, dynamic> json) {
+    Map<dynamic, dynamic>? rawDays;
+    if (json['days'] is Map) {
+      rawDays = json['days'] as Map;
+    } else if (json['menus'] is Map) {
+      final menus = json['menus'] as Map;
+      final def = menus['default'];
+      if (def is Map) {
+        rawDays = def['days'] is Map ? def['days'] as Map : def;
+      }
+    }
+
+    final parsedDays = <String, DayMessMenu>{};
+    if (rawDays != null) {
+      for (final entry in rawDays.entries) {
+        final key = entry.key.toString().trim().toLowerCase();
+        if (!weekdayKeys.contains(key)) continue;
+        if (entry.value is Map) {
+          final day = DayMessMenu.fromJson(entry.value as Map);
+          if (day.hasAnyMeal) {
+            parsedDays[key] = day;
+          }
+        }
+      }
+    }
+
+    return WeeklyMessMenu(
+      version: (json['version'] as num?)?.toInt() ?? 1,
+      weekOf: json['weekOf']?.toString().trim() ?? '',
+      updatedAt: json['updatedAt']?.toString().trim() ?? '',
+      days: parsedDays,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'version': version,
+        'weekOf': weekOf,
+        'updatedAt': updatedAt,
+        'days': days.map((k, v) => MapEntry(k, v.toJson())),
+      };
+}
+
+/// Resolves the dish item for a given weekday and meal (`breakfast`, `lunch`,
+/// `snacks`, `dinner`), returning `null` if unavailable or empty.
+MealMenuItem? resolveMealItem(
+  WeeklyMessMenu? menu,
+  DateTime now,
+  String mealKey,
+) {
+  if (menu == null) return null;
+  final day = menu.dayForDate(now);
+  if (day == null) return null;
+  final item = day.mealByKey(mealKey);
+  return item.isNotEmpty ? item : null;
+}
+
+/// Returns `true` when [fetchedAtIso] parses cleanly and is younger than [ttl].
+bool isMessMenuCacheFresh(
+  String fetchedAtIso, {
+  DateTime? now,
+  Duration ttl = const Duration(hours: 6),
+}) {
+  final raw = fetchedAtIso.trim();
+  if (raw.isEmpty) return false;
+  final parsed = DateTime.tryParse(raw);
+  if (parsed == null) return false;
+  final refNow = now ?? DateTime.now();
+  final age = refNow.difference(parsed);
+  return !age.isNegative && age < ttl;
+}

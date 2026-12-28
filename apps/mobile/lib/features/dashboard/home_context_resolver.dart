@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../attendance/attendance_helpers.dart';
+import '../mess/mess_menu_models.dart';
 import '../mess/mess_pass_helpers.dart';
 import '../timetable/timetable_helpers.dart';
 
@@ -45,6 +46,7 @@ class HomeHeroCardData {
     this.attendance,
     this.goalPercent,
     this.dockedStrip,
+    this.mealMenuItem,
   });
 
   final HomeContextMode mode;
@@ -61,6 +63,7 @@ class HomeHeroCardData {
   final SubjectAttendance? attendance;
   final double? goalPercent;
   final HomeDockedStrip? dockedStrip;
+  final MealMenuItem? mealMenuItem;
 }
 
 /// Pure-Dart priority resolver for the adaptive time-aware `Home` hero card stack.
@@ -199,6 +202,7 @@ class HomeContextResolver {
     required List<ExamScheduleEntry> datesheetEntries,
     required AppPreferences prefs,
     required bool hasHostelMess,
+    WeeklyMessMenu? messMenu,
   }) {
     final use24 = prefs.use24HourTime;
     final nowMins = now.hour * 60 + now.minute;
@@ -432,6 +436,7 @@ class HomeContextResolver {
         progress: meal.progress,
         showOpenQrButton: true,
         dockedStrip: docked,
+        mealMenuItem: resolveMealItem(messMenu, now, meal.mealName),
       ));
     }
 

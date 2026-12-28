@@ -8,7 +8,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../app/theme.dart';
 import '../../core/services/screen_brightness_bridge.dart';
 import '../../core/state/app_controller.dart';
+import 'mess_menu_models.dart';
 import 'mess_pass_helpers.dart';
+import 'weekly_mess_menu_sheet.dart';
 
 /// Opens the pure, auto-brightness iOS 26 Mess QR modal sheet.
 Future<void> showMessPassSheet(BuildContext context) {
@@ -181,6 +183,11 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
     final meal = resolveActiveMealWindow(
       DateTime.now(),
       use24Hour: prefs.use24HourTime,
+    );
+    final menuItem = resolveMealItem(
+      state.messMenu,
+      DateTime.now(),
+      meal.mealName,
     );
     final uid = profile?.uid.trim() ?? '';
     final payload = (_token?.code.trim().isNotEmpty == true)
@@ -529,6 +536,74 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                       ],
                     ),
             ),
+
+            if (menuItem != null && menuItem.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Material(
+                color: (isDark ? Colors.white : Colors.black)
+                    .withValues(alpha: isDark ? 0.06 : 0.04),
+                borderRadius: BorderRadius.circular(14),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => showWeeklyMessMenuSheet(context),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                meal.isActive
+                                    ? 'ON THE MENU · ${meal.mealName.toUpperCase()}'
+                                    : 'NEXT ON MENU · ${meal.nextMealLabel.toUpperCase()}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.45,
+                                  color: CuPalette.orange(context),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              MessMenuDishLines(
+                                item: menuItem,
+                                unifiedMaxLines: 1,
+                                fontSize: 12.5,
+                                textColor: CuPalette.label(context),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Week',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: CuPalette.blue(context),
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: CuPalette.blue(context),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
 
             if (prefs.messMaxBrightness) ...[
               const SizedBox(height: 12),

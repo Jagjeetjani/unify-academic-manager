@@ -16,6 +16,8 @@ import '../services/notification_service.dart';
 import '../services/secure_credentials.dart';
 import '../services/widget_sync_service.dart';
 import '../../features/dashboard/sync_diff_engine.dart';
+import '../../features/mess/mess_menu_models.dart';
+import '../../features/mess/mess_menu_service.dart';
 
 class AppState {
   const AppState({
@@ -35,6 +37,7 @@ class AppState {
     this.tasks = const [],
     this.readNoticeIds = const {},
     this.savedUid = '',
+    this.messMenu,
   });
 
   final bool isInitialized;
@@ -53,6 +56,7 @@ class AppState {
   final List<PlannerTask> tasks;
   final Set<String> readNoticeIds;
   final String savedUid;
+  final WeeklyMessMenu? messMenu;
 
   bool get hasSession => snapshot != null;
   bool get isDemoMode => preferences.portalId == 'cuims_demo';
@@ -81,6 +85,8 @@ class AppState {
     List<PlannerTask>? tasks,
     Set<String>? readNoticeIds,
     String? savedUid,
+    WeeklyMessMenu? messMenu,
+    bool clearMessMenu = false,
   }) =>
       AppState(
         isInitialized: isInitialized ?? this.isInitialized,
@@ -99,6 +105,7 @@ class AppState {
         tasks: tasks ?? this.tasks,
         readNoticeIds: readNoticeIds ?? this.readNoticeIds,
         savedUid: savedUid ?? this.savedUid,
+        messMenu: clearMessMenu ? null : (messMenu ?? this.messMenu),
       );
 }
 
@@ -121,6 +128,7 @@ class AppController extends StateNotifier<AppState> {
   PortalAdapter? _activeAdapter;
   final Map<String, DateTime> _lastRefreshByScope = {};
   final Set<String> _loadingSections = {};
+  final MessMenuService _messMenuService = const MessMenuService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
 
@@ -356,8 +364,10 @@ class AppController extends StateNotifier<AppState> {
         tasks: loadedTasks,
         readNoticeIds: _db!.readNoticeIds(),
         savedUid: savedCreds?.$1 ?? savedSnap?.profile.uid ?? '',
+        messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
       );
 
+      unawaited(refreshMessMenu());
       if (savedSnap != null) {
         unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
         unawaited(_maybeRequestNotificationPermissionOnce());
@@ -570,6 +580,7 @@ class AppController extends StateNotifier<AppState> {
         syncWarnings: snap.syncWarnings,
       );
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
+      unawaited(refreshMessMenu());
       unawaited(
         NotificationService.instance.scheduleNextClassReminders(
           timetable: snap.timetable,
@@ -775,6 +786,7 @@ class AppController extends StateNotifier<AppState> {
         syncProgress: 1.0,
       );
       unawaited(WidgetSyncService.pushTimetable(data.snapshot.timetable));
+      unawaited(refreshMessMenu());
       return res;
     } catch (e) {
       state = state.copyWith(errorMessage: '$e');
@@ -1437,6 +1449,28 @@ class AppController extends StateNotifier<AppState> {
     return bytes;
   }
 
+  /// Offline-first weekly mess menu loader (6h cache TTL, anonymous HTTPS GET
+  /// fallback to cached JSON then bundled `assets/mess_menu.json`).
+  Future<void> refreshMessMenu({bool forceRefresh = false}) async {
+    final prefs = state.preferences;
+    final res = await _messMenuService.loadMenu(
+      cachedJson: prefs.cachedMessMenuJson,
+      cachedFetchedAtIso: prefs.messMenuFetchedAtIso,
+      forceRefresh: forceRefresh,
+    );
+    if (res == null || !mounted) return;
+    if (res.source == 'remote' && res.rawJson != null) {
+      final updated = state.preferences.copyWith(
+        cachedMessMenuJson: res.rawJson,
+        messMenuFetchedAtIso: res.fetchedAtIso ?? DateTime.now().toIso8601String(),
+      );
+      _db?.savePreferences(updated);
+      state = state.copyWith(preferences: updated, messMenu: res.menu);
+    } else {
+      state = state.copyWith(messMenu: res.menu);
+    }
+  }
+
   Future<void> signOut({bool wipeLocalData = false}) async {
     await _activeAdapter?.logout();
     await _creds.clearCuimsCredentials();
@@ -1469,6 +1503,7 @@ class AppController extends StateNotifier<AppState> {
       readNoticeIds: const {},
       tasks: wipeLocalData ? const [] : state.tasks,
       savedUid: '',
+      clearMessMenu: wipeLocalData,
     );
   }
 

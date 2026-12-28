@@ -102,6 +102,8 @@ class AppPreferences {
     this.messPassMode = 'both',
     this.lastSyncChangesJson = const [],
     this.lastSyncChangesAtIso = '',
+    this.cachedMessMenuJson,
+    this.messMenuFetchedAtIso = '',
   });
 
   final double targetAttendance;
@@ -126,6 +128,10 @@ class AppPreferences {
   final List<Map<String, dynamic>> lastSyncChangesJson;
   /// ISO-8601 timestamp of the sync that produced [lastSyncChangesJson].
   final String lastSyncChangesAtIso;
+  /// Cached remote/bundled weekly mess menu JSON (anonymous, zero PII).
+  final Map<String, dynamic>? cachedMessMenuJson;
+  /// ISO-8601 timestamp of the last successful remote mess menu fetch.
+  final String messMenuFetchedAtIso;
 
   AppPreferences copyWith({
     double? targetAttendance,
@@ -147,6 +153,9 @@ class AppPreferences {
     String? messPassMode,
     List<Map<String, dynamic>>? lastSyncChangesJson,
     String? lastSyncChangesAtIso,
+    Map<String, dynamic>? cachedMessMenuJson,
+    bool clearCachedMessMenu = false,
+    String? messMenuFetchedAtIso,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -169,6 +178,10 @@ class AppPreferences {
         messPassMode: _normalizeMessPassMode(messPassMode ?? this.messPassMode),
         lastSyncChangesJson: lastSyncChangesJson ?? this.lastSyncChangesJson,
         lastSyncChangesAtIso: lastSyncChangesAtIso ?? this.lastSyncChangesAtIso,
+        cachedMessMenuJson: clearCachedMessMenu
+            ? null
+            : (cachedMessMenuJson ?? this.cachedMessMenuJson),
+        messMenuFetchedAtIso: messMenuFetchedAtIso ?? this.messMenuFetchedAtIso,
       );
 
   static String _normalizeMessPassMode(String raw) => switch (raw.trim().toLowerCase()) {
@@ -197,6 +210,8 @@ class AppPreferences {
         'messPassMode': _normalizeMessPassMode(messPassMode),
         'lastSyncChangesJson': lastSyncChangesJson,
         'lastSyncChangesAtIso': lastSyncChangesAtIso,
+        'cachedMessMenuJson': cachedMessMenuJson,
+        'messMenuFetchedAtIso': messMenuFetchedAtIso,
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -237,5 +252,13 @@ class AppPreferences {
             .map((m) => m.map((k, v) => MapEntry(k.toString(), v)))
             .toList(),
         lastSyncChangesAtIso: j['lastSyncChangesAtIso'] as String? ?? '',
+        cachedMessMenuJson: j['cachedMessMenuJson'] is Map
+            ? Map<String, dynamic>.from(
+                (j['cachedMessMenuJson'] as Map).map(
+                  (k, v) => MapEntry(k.toString(), v),
+                ),
+              )
+            : null,
+        messMenuFetchedAtIso: j['messMenuFetchedAtIso'] as String? ?? '',
       );
 }
