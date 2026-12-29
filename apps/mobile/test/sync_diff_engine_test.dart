@@ -14,7 +14,7 @@ void main() {
     DateTime? fetchedAt,
   }) =>
       AcademicSnapshot(
-        portalId: 'cuims_demo',
+        portalId: 'cuims_mohali',
         fetchedAt: fetchedAt ?? t0,
         profile: const StudentProfile(uid: '23BCS00001', name: 'Sample Student'),
         attendance: attendance,

@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:portal_engine/portal_engine.dart';
 import 'package:portal_engine/src/ocr/cuims_captcha_templates.dart';
 import 'package:test/test.dart';
+import 'support/fake_portal_adapter.dart';
 
 void main() {
   group('WebFormsHelper', () {
@@ -343,9 +344,9 @@ void main() {
     });
   });
 
-  group('DemoPortalAdapter', () {
+  group('FakePortalAdapter', () {
     test('returns rich full snapshot with at-risk and safe subjects', () async {
-      final adapter = DemoPortalAdapter();
+      final adapter = FakePortalAdapter();
       final res = await adapter.fetchFullSnapshot();
       expect(res.isOk, isTrue);
       final snap = res.dataOrNull!;
@@ -643,11 +644,11 @@ void main() {
       expect(WebFormsHelper.detectImageExtension([0x89, 0x50, 0x4E, 0x47]), 'png');
     });
 
-    test('DemoPortalAdapter.fetchMessBarcode returns transient demo token', () async {
-      final res = await DemoPortalAdapter().fetchMessBarcode();
+    test('FakePortalAdapter.fetchMessBarcode returns transient token', () async {
+      final res = await FakePortalAdapter().fetchMessBarcode();
       expect(res.isOk, isTrue);
       final token = res.dataOrNull!;
-      expect(token.isDemo, isTrue);
+      expect(token.code, isNotEmpty);
       expect(token.sessionExpired, isFalse);
       expect(token.validSeconds, 12);
     });

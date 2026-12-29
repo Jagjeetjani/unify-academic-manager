@@ -14,6 +14,9 @@ apps/mobile/android/local.properties
 apps/mobile/build/symbols/
 debug_captures/
 tools/mess_menu_admin/.publish_repo/
+**/__pycache__/
+HANDOFF_REPORT_*.md
+AUDIT_REPORT_*.md
 *.html
 !packages/portal_engine/test/fixtures/*.html
 !tools/mess_menu_admin/index.html

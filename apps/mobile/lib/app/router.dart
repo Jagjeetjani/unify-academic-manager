@@ -26,7 +26,6 @@ import '../features/timetable/timetable_page.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   final hasSession = ref.watch(appControllerProvider.select((s) => s.hasSession));
-  final isDemoMode = ref.watch(appControllerProvider.select((s) => s.isDemoMode));
   final isFirstLoginSync = ref.watch(
     appControllerProvider.select((s) => s.isFirstLoginSync),
   );
@@ -43,7 +42,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
       final isAuthRoute = loc == '/login';
       if (!hasSession && !isAuthRoute) return '/login';
-      if (hasSession && !isDemoMode && loc == '/login') return '/home';
+      if (hasSession && loc == '/login') return '/home';
       return null;
     },
     routes: [

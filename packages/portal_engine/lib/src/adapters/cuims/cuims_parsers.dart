@@ -669,10 +669,6 @@ class CuimsParsers {
     return out;
   }
 
-  /// Backward-compatible alias for [parseStudentMessagesWebMethod].
-  List<NoticeItem> parseMyMessagesWebMethod(String webMethodResponseBody) =>
-      parseStudentMessagesWebMethod(webMethodResponseBody);
-
   List<SubjectAttendance> parseAttendance(String rawHtml) {
     final doc = WebFormsHelper.parseHtml(rawHtml);
     final table = doc.querySelector(

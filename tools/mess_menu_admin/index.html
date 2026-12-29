@@ -212,7 +212,10 @@ function currentMondayIso() {
   const d = new Date();
   const diff = (d.getDay() + 6) % 7;
   d.setDate(d.getDate() - diff);
-  return d.toISOString().slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function logMsg(msg, isErr=false) {
@@ -284,12 +287,19 @@ function ensureShape(data) {
   out.timings = normTimings;
   out.weekendTimings = normWeekend;
   out.days = out.days || {};
+  let hasSplit = false;
   DAYS.forEach(d => {
     out.days[d] = out.days[d] || {};
     MEALS.forEach(m => {
-      if (out.days[d][m] === undefined || out.days[d][m] === null) out.days[d][m] = '';
+      const val = out.days[d][m];
+      if (val === undefined || val === null) {
+        out.days[d][m] = '';
+      } else if (typeof val === 'object') {
+        hasSplit = true;
+      }
     });
   });
+  globalSplit = hasSplit;
   return out;
 }
 
@@ -458,32 +468,42 @@ async function init() {
 
 async function loadLive() {
   logMsg('Fetching live mess_menu.json from GitHub...');
-  const res = await fetch('/api/load-live', { method: 'POST' });
-  const json = await res.json();
-  if (json.ok) {
+  try {
+    const res = await fetch('/api/load-live', { method: 'POST' });
+    let json = {};
+    try { json = await res.json(); } catch (_) {}
+    if (!res.ok || !json.ok) {
+      logMsg(json.error || `Failed to load live menu (HTTP ${res.status}).`, true);
+      return;
+    }
     menu = ensureShape(json.menu);
     renderAll();
     logMsg('Loaded live menu from GitHub.');
-  } else {
-    logMsg(json.error || 'Failed to load live menu.', true);
+  } catch (err) {
+    logMsg(`Network error loading live menu: ${err && err.message ? err.message : err}`, true);
   }
 }
 
 async function saveMenu(publish) {
   const endpoint = publish ? '/api/publish' : '/api/save';
   logMsg(publish ? 'Validating & publishing to GitHub...' : 'Saving locally...');
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(menu),
-  });
-  const json = await res.json();
-  if (json.ok) {
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(menu),
+    });
+    let json = {};
+    try { json = await res.json(); } catch (_) {}
+    if (!res.ok || !json.ok) {
+      logMsg(json.error || `Operation failed (HTTP ${res.status}).`, true);
+      return;
+    }
     menu = ensureShape(json.menu);
     renderAll();
     logMsg(json.log || 'Done.');
-  } else {
-    logMsg(json.error || 'Operation failed.', true);
+  } catch (err) {
+    logMsg(`Network error saving menu: ${err && err.message ? err.message : err}`, true);
   }
 }
 

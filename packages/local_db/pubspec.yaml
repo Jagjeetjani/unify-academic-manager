@@ -1,5 +1,5 @@
 name: local_db
-description: Encrypted SQLite local persistence, snapshot diff engine, offline planner store, and passphrase-encrypted backup (.cuabak) for CU Pulse.
+description: Encrypted SQLite local persistence, snapshot diff engine, offline planner store, and passphrase-encrypted backup (.cuabak) for Unify.
 version: 1.0.0
 publish_to: none
 

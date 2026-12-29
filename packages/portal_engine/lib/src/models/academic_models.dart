@@ -829,7 +829,6 @@ class MessBarcodeToken {
     required this.sessionExpired,
     required this.fetchedAtUtc,
     required this.imageBytes,
-    this.isDemo = false,
   });
 
   final String code;
@@ -837,7 +836,6 @@ class MessBarcodeToken {
   final bool sessionExpired;
   final DateTime fetchedAtUtc;
   final Uint8List imageBytes;
-  final bool isDemo;
 }
 
 /// Complete snapshot returned by a full portal sync.

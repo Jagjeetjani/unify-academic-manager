@@ -698,55 +698,22 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
                     const Spacer(flex: 3),
 
-                    // Quiet bottom footer: Demo Mode · Restore .cuabak
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 4,
-                      children: [
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            foregroundColor: blue,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: busy
-                              ? null
-                              : () async {
-                                  await ref
-                                      .read(appControllerProvider.notifier)
-                                      .startDemoMode();
-                                  if (context.mounted) context.go('/home');
-                                },
-                          child: const Text(
-                            'Demo Mode',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                    // Quiet centered footer: Restore .cuabak
+                    Center(
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: blue,
+                          visualDensity: VisualDensity.compact,
                         ),
-                        Text(
-                          '·',
+                        onPressed: busy ? null : _restoreBackup,
+                        child: const Text(
+                          'Restore .cuabak',
                           style: TextStyle(
-                            color: CuPalette.tertiaryLabel(context),
-                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                        TextButton(
-                          style: TextButton.styleFrom(
-                            foregroundColor: blue,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: busy ? null : _restoreBackup,
-                          child: const Text(
-                            'Restore .cuabak',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                     const SizedBox(height: 2),
                     Text(

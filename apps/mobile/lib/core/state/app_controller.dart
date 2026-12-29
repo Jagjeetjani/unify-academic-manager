@@ -97,7 +97,6 @@ class AppState {
   int completedSeqFor(String section) => sectionCompletedSeq[section] ?? 0;
 
   bool get hasSession => snapshot != null;
-  bool get isDemoMode => preferences.portalId == 'cuims_demo';
   int get unreadAlertsCount => alerts.where((a) => !a.isRead).length;
   int get unreadNoticesCount => (snapshot?.notices ?? [])
       .where((n) => !readNoticeIds.contains(n.id))
@@ -297,8 +296,7 @@ class AppController extends StateNotifier<AppState> {
   static const String kPinnedBundleSignatureUrl = '';
 
   static PortalRegistry _defaultRegistry() => PortalRegistry()
-    ..register('cuims_mohali', (b) => CuimsMohaliAdapter(bundle: b))
-    ..register('cuims_demo', (b) => DemoPortalAdapter(bundle: b));
+    ..register('cuims_mohali', (b) => CuimsMohaliAdapter(bundle: b));
 
   PortalRegistry get registry => _registry;
 
@@ -610,73 +608,6 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  /// Instant offline exploration using the realistic CU Mohali Demo Sandbox.
-  Future<void> startDemoMode() async {
-    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
-    final updatedPrefs = state.preferences.copyWith(portalId: 'cuims_demo');
-    _db?.savePreferences(updatedPrefs);
-    _activeAdapter = _registry.create('cuims_demo', bundle);
-    state = state.copyWith(
-      preferences: updatedPrefs,
-      isSyncing: true,
-      syncStage: 'Loading demo...',
-      syncProgress: 0.3,
-      clearError: true,
-      syncWarnings: const [],
-    );
-
-    try {
-      final res = await _activeAdapter!.fetchFullSnapshot(
-        onProgress: (stage, completed, total) {
-          state = state.copyWith(
-            syncStage: stage,
-            syncProgress: total > 0 ? completed / total : 0,
-          );
-        },
-      );
-      if (res.isErr) {
-        state = state.copyWith(
-          isSyncing: false,
-          syncStage: '',
-          errorMessage: res.failureOrNull?.message,
-        );
-        return;
-      }
-      final snap = res.dataOrNull!;
-      await _db?.saveSnapshot(snap);
-      final alerts = await _db?.listAlerts() ?? const [];
-      final tasks = await _db?.listTasks() ?? const [];
-      state = state.copyWith(
-        isSyncing: false,
-        syncStage: '',
-        snapshot: snap,
-        savedUid: snap.profile.uid,
-        alerts: alerts,
-        tasks: tasks,
-        syncWarnings: const [],
-      );
-      // Fire-and-forget platform hooks so entering dashboard is instant.
-      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
-      unawaited(_maybeRequestNotificationPermissionOnce());
-      unawaited(
-        NotificationService.instance.scheduleNextClassReminders(
-          timetable: snap.timetable,
-          minutesBefore: updatedPrefs.classReminderMinutes,
-          enabled: updatedPrefs.classRemindersEnabled,
-        ),
-      );
-      unawaited(
-        NotificationService.instance.scheduleExamReminders(
-          dateSheet: snap.dateSheet,
-          importantMessages: state.resolvedImportantMessages,
-          enabled: updatedPrefs.classRemindersEnabled,
-        ),
-      );
-    } catch (e) {
-      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
-    }
-  }
-
   Future<PortalResult<void>> signInCuims({
     required String uid,
     required String password,
@@ -735,8 +666,6 @@ class AppController extends StateNotifier<AppState> {
       await _creds.saveCuimsCredentials(uid: uid, password: password);
     }
 
-    // Wait to flip `portalId` from `cuims_demo` -> `cuims_mohali` until Phase 1
-    // finishes so GoRouter doesn't tear down LoginPage mid-assembly.
     final updatedPrefs = state.preferences.copyWith(portalId: 'cuims_mohali');
     state = state.copyWith(
       isFirstLoginSync: true,
@@ -773,7 +702,6 @@ class AppController extends StateNotifier<AppState> {
   }) async {
     try {
       final switchingAccount = state.snapshot != null &&
-          !state.isDemoMode &&
           !isSameStudentUid(state.snapshot, incomingUid);
       if (switchingAccount) {
         await _clearPreviousAccountFilesAndDb();
@@ -789,7 +717,7 @@ class AppController extends StateNotifier<AppState> {
         );
       }
       final prevSnap =
-          (state.isDemoMode || switchingAccount || !isSameStudentUid(state.snapshot, incomingUid))
+          (switchingAccount || !isSameStudentUid(state.snapshot, incomingUid))
               ? null
               : state.snapshot;
 
@@ -1140,7 +1068,7 @@ class AppController extends StateNotifier<AppState> {
         ),
       );
     }
-    if (state.isDemoMode || !state.hasSession) {
+    if (!state.hasSession) {
       return const PortalErr(
         PortalFailure(
           code: PortalErrorCode.sessionExpired,
@@ -1241,7 +1169,7 @@ class AppController extends StateNotifier<AppState> {
     bool force = false,
   }) {
     final snap = state.snapshot;
-    if (snap == null || state.isDemoMode) return;
+    if (snap == null) return;
     if (state.preferences.portalId != 'cuims_mohali') return;
 
     var added = false;
@@ -1264,7 +1192,7 @@ class AppController extends StateNotifier<AppState> {
   ///   `dateSheet`, `leaves`, `moocs` if missing or older than 24 hours.
   void enqueueThreeTierStartupSync() {
     final snap = state.snapshot;
-    if (snap == null || state.isDemoMode) return;
+    if (snap == null) return;
     if (state.preferences.portalId != 'cuims_mohali') return;
 
     final now = DateTime.now().toUtc();
@@ -1409,7 +1337,7 @@ class AppController extends StateNotifier<AppState> {
             continue;
           }
         }
-        if (_bgQueueCancelled || !mounted || state.snapshot == null || state.isDemoMode) {
+        if (_bgQueueCancelled || !mounted || state.snapshot == null) {
           break;
         }
         final section = _bgQueue.removeAt(0);
@@ -1511,7 +1439,7 @@ class AppController extends StateNotifier<AppState> {
   /// `false` if authentication failed fatally so the queue stops cleanly.
   Future<bool> _fetchSectionSilently(String section) async {
     final current = state.snapshot;
-    if (current == null || state.isDemoMode) return false;
+    if (current == null) return false;
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
     var adapter =
         _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
@@ -1592,7 +1520,7 @@ class AppController extends StateNotifier<AppState> {
   /// it to the front of the queue without launching a duplicate request.
   Future<void> ensureSectionLoaded(String section) async {
     final snap = state.snapshot;
-    if (snap == null || state.isDemoMode) return;
+    if (snap == null) return;
     if (_hasSectionData(snap, section)) return;
     if (_loadingSections.contains(section)) return;
 
@@ -2279,7 +2207,6 @@ class AppController extends StateNotifier<AppState> {
     _lastLecturePlanError = null;
     final cached = await LecturePlanCache.read(courseCode);
     if (cached != null) return cached;
-    if (state.isDemoMode) return null;
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
     final adapter =

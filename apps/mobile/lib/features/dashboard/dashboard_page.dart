@@ -110,7 +110,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
     final ctrl = ref.read(appControllerProvider.notifier);
     final prefs = state.preferences;
-    final isDark = CuPalette.isDark(context);
     final hideValues = prefs.hideCgpa;
     final use24Hour = prefs.use24HourTime;
     final now = DateTime.now();
@@ -149,11 +148,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       ..sort((a, b) => a.percentage.compareTo(b.percentage));
 
     final storedChanges = SyncDiffEngine.decode(prefs.lastSyncChangesJson);
-    final changes = storedChanges.isNotEmpty
-        ? storedChanges.take(3).toList()
-        : (state.isDemoMode
-            ? SyncDiffEngine.demoChanges(now).take(3).toList()
-            : const <SyncChangeItem>[]);
+    final changes = storedChanges.take(3).toList();
     final sinceDt = DateTime.tryParse(prefs.lastSyncChangesAtIso) ??
         (changes.isNotEmpty
             ? DateTime.tryParse(changes.first.createdAtIso)
@@ -233,46 +228,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 ],
               ),
               const SizedBox(height: 12),
-
-              if (state.isDemoMode) ...[
-                CuGroupedCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 9,
-                  ),
-                  color: CuPalette.blue(context)
-                      .withValues(alpha: isDark ? 0.18 : 0.10),
-                  borderColor: Colors.transparent,
-                  radius: 12,
-                  onTap: () => context.push('/login'),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.science_outlined,
-                        size: 15,
-                        color: CuPalette.blue(context),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Demo Mode · Sign in to CUIMS',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: CuPalette.blue(context),
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 17,
-                        color: CuPalette.blue(context),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
 
               // ZONE 1 — Adaptive "Now" Hero Card (swipeable when > 1 context exists)
               heroCards.length == 1

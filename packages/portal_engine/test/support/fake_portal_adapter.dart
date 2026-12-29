@@ -1,14 +1,9 @@
 import 'dart:typed_data';
-import '../../core/portal_adapter.dart';
-import '../../core/portal_bundle.dart';
-import '../../core/portal_capabilities.dart';
-import '../../core/portal_result.dart';
-import '../../models/academic_models.dart';
+import 'package:portal_engine/portal_engine.dart';
 
-/// Offline sandbox adapter delivering rich, realistic CU Mohali B.E. CSE data
-/// for instant exploration, UI testing, and Play Store review flows.
-class DemoPortalAdapter implements PortalAdapter {
-  DemoPortalAdapter({PortalBundle? bundle})
+/// Test-only fake [PortalAdapter] delivering realistic CU Mohali B.E. CSE fixtures.
+class FakePortalAdapter implements PortalAdapter {
+  FakePortalAdapter({PortalBundle? bundle})
       : bundle = bundle ?? PortalBundle.cuimsDefault();
 
   @override
@@ -16,7 +11,7 @@ class DemoPortalAdapter implements PortalAdapter {
   bool _loggedIn = true;
 
   @override
-  String get portalId => 'cuims_demo';
+  String get portalId => 'cuims_mohali';
 
   @override
   String get displayName => 'CU Demo Sandbox';
@@ -490,7 +485,6 @@ class DemoPortalAdapter implements PortalAdapter {
         sessionExpired: false,
         fetchedAtUtc: now,
         imageBytes: Uint8List(0),
-        isDemo: true,
       ),
     );
   }

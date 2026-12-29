@@ -5,7 +5,7 @@ import '../crypto/field_cipher.dart';
 import '../diff/snapshot_diff_engine.dart';
 import '../models/planner_models.dart';
 
-/// Encrypted local SQLite database for CU Pulse (WAL mode, versioned migrations).
+/// Encrypted local SQLite database for Unify (WAL mode, versioned migrations).
 /// Sensitive academic snapshots are authenticated AES-256-GCM encrypted using a
 /// per-device random 256-bit key held exclusively in OS Keystore / Keychain.
 class AcademicDatabase {

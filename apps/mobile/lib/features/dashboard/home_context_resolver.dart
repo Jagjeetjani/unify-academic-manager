@@ -134,6 +134,33 @@ class HomeContextResolver {
   static DateTime? parseExamStart(ExamScheduleEntry e) =>
       parseExamStartDateTime(e);
 
+  static String _formatExamTime24Hour(
+    String rawSlot, {
+    required DateTime fallback,
+  }) {
+    final clean = rawSlot
+        .replaceAll('\u00A0', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty || clean == '-') {
+      return formatClassTime(
+        '${fallback.hour * 60 + fallback.minute}',
+        use24Hour: true,
+      );
+    }
+    final parts = clean
+        .split(RegExp(r'\s*[-–—]\s*|\s+to\s+', caseSensitive: false))
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.length >= 2) {
+      final s = formatClassTime(parts[0], use24Hour: true);
+      final e = formatClassTime(parts[1], use24Hour: true);
+      return '$s – $e';
+    }
+    return formatClassTime(clean, use24Hour: true);
+  }
+
   static String _fmtExamCountdown(int minsAway) {
     if (minsAway <= 0) return 'EXAM LIVE';
     if (minsAway < 60) return 'IN ${minsAway}M';
@@ -251,12 +278,7 @@ class HomeContextResolver {
           : formatExamBlock(ex.room);
       final slotLabel = examSlotLabel(ex.seatNo);
       final timeLabel = use24
-          ? (ex.timeSlot.trim().isNotEmpty
-              ? ex.timeSlot.trim()
-              : formatClassTime(
-                  '${exStart.hour * 60 + exStart.minute}',
-                  use24Hour: true,
-                ))
+          ? _formatExamTime24Hour(ex.timeSlot, fallback: exStart)
           : formatExamTime12Hour(ex.timeSlot);
       final examTitle = formatExamTitleCase(ex.subjectName);
       final metaParts = [

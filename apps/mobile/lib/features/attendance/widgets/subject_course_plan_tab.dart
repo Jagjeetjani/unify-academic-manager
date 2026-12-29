@@ -12,8 +12,7 @@ import '../../../core/widgets/shared_widgets.dart';
 import '../../../core/widgets/unify_motion.dart';
 
 /// Builds a clean, lightweight Lecture Plan PDF from synced syllabus topics
-/// (used for Demo Mode preview and printable fallback when CUIMS hasn't exposed
-/// a direct PDF binary download URL yet).
+/// (used as a printable fallback when CUIMS hasn't exposed a direct PDF URL).
 Future<Uint8List> _buildLecturePlanPdfBytes({
   required SubjectAttendance subject,
   required CourseInfo course,
@@ -92,7 +91,6 @@ class SubjectCoursePlanTab extends StatefulWidget {
     super.key,
     required this.subject,
     required this.course,
-    required this.isDemoMode,
     required this.goalPercent,
     required this.isCustomGoal,
     required this.isMuted,
@@ -104,7 +102,6 @@ class SubjectCoursePlanTab extends StatefulWidget {
 
   final SubjectAttendance subject;
   final CourseInfo? course;
-  final bool isDemoMode;
   final int goalPercent;
   final bool isCustomGoal;
   final bool isMuted;
@@ -167,8 +164,7 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
     final course = widget.course;
     final hasCuimsLp = course != null &&
         course.coursePlanUrl.startsWith('cuims://lecture-plan');
-    final canAttemptLiveFetch =
-        !widget.isDemoMode && widget.onFetchPdf != null;
+    final canAttemptLiveFetch = widget.onFetchPdf != null;
     final hasTopics = course != null && course.syllabusTopics.isNotEmpty;
 
     if (!hasCuimsLp && !canAttemptLiveFetch && !hasTopics) {
@@ -216,7 +212,7 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
         }
       }
 
-      // 2. Demo Mode or syllabus topics fallback PDF (zero network calls).
+      // 2. Syllabus topics fallback PDF (zero network calls).
       if (hasTopics) {
         final bytes = await _buildLecturePlanPdfBytes(
           subject: widget.subject,

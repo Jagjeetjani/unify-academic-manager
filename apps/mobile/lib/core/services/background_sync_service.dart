@@ -32,15 +32,6 @@ void cuPulseCallbackDispatcher() {
       );
       final prefs = db.loadPreferences();
 
-      if (prefs.portalId == 'cuims_demo') {
-        final demo = DemoPortalAdapter();
-        final snapRes = await demo.fetchFullSnapshot();
-        if (snapRes.isOk) {
-          await WidgetSyncService.pushTimetable(snapRes.dataOrNull!.timetable);
-        }
-        return true;
-      }
-
       // Respect configured remote bundle URL with strict host allowlisting
       // and optional Ed25519 detached signature verification.
       final bundleRaw = await rootBundle.loadString('assets/cuims_bundle.json');

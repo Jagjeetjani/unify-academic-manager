@@ -356,7 +356,6 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             SubjectCoursePlanTab(
               subject: subject,
               course: course,
-              isDemoMode: state.isDemoMode,
               goalPercent: effectiveGoal,
               isCustomGoal: isCustomGoal,
               isMuted: isMuted,

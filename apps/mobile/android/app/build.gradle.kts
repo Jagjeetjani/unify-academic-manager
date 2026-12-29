@@ -53,7 +53,7 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             } else {
                 logger.warn(
-                    "WARNING: [CU Pulse] apps/mobile/android/key.properties (or keystore file) not found! " +
+                    "WARNING: [Unify] apps/mobile/android/key.properties (or keystore file) not found! " +
                         "Falling back to DEBUG signing for local dev builds only. " +
                         "Run scripts/generate_release_keystore.ps1 before publishing a release APK/AAB."
                 )

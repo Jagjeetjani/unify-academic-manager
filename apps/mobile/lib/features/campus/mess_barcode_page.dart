@@ -242,9 +242,6 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
                 color: CuPalette.warning,
                 icon: Icons.restaurant_menu_rounded,
               ),
-              const SizedBox(width: 8),
-              if (token?.isDemo == true)
-                const StatusPill(label: 'DEMO', color: CuPalette.info),
               const Spacer(),
               if (hostel != null && hostel.roomNo.isNotEmpty)
                 Text(
@@ -349,55 +346,30 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
                                                 onRetry: _fetch,
                                               ),
                                             )
-                                          : token.isDemo
-                                              ? Center(
-                                                  child: QrImageView(
-                                                    data: token.code,
-                                                    size: qrSide,
-                                                    padding: EdgeInsets.zero,
-                                                    backgroundColor:
-                                                        Colors.white,
-                                                    eyeStyle: const QrEyeStyle(
-                                                      eyeShape:
-                                                          QrEyeShape.square,
-                                                      color: Colors.black,
-                                                    ),
-                                                    dataModuleStyle:
-                                                        const QrDataModuleStyle(
-                                                      dataModuleShape:
-                                                          QrDataModuleShape
-                                                              .square,
-                                                      color: Colors.black,
-                                                    ),
-                                                  ),
-                                                )
-                                              : QrImageView(
-                                                  data: token.code.trim(),
-                                                  size: qrSide,
-                                                  padding: EdgeInsets.zero,
-                                                  backgroundColor: Colors.white,
-                                                  eyeStyle: const QrEyeStyle(
-                                                    eyeShape: QrEyeShape.square,
-                                                    color: Colors.black,
-                                                  ),
-                                                  dataModuleStyle:
-                                                      const QrDataModuleStyle(
-                                                    dataModuleShape:
-                                                        QrDataModuleShape
-                                                            .square,
-                                                    color: Colors.black,
-                                                  ),
-                                                ),
+                                          : QrImageView(
+                                              data: token.code.trim(),
+                                              size: qrSide,
+                                              padding: EdgeInsets.zero,
+                                              backgroundColor: Colors.white,
+                                              eyeStyle: const QrEyeStyle(
+                                                eyeShape: QrEyeShape.square,
+                                                color: Colors.black,
+                                              ),
+                                              dataModuleStyle:
+                                                  const QrDataModuleStyle(
+                                                dataModuleShape:
+                                                    QrDataModuleShape.square,
+                                                color: Colors.black,
+                                              ),
+                                            ),
                                     ),
                             ),
                           ),
                           const SizedBox(height: 14),
-                          Text(
-                            hasValidToken && token.isDemo
-                                ? 'SAMPLE ONLY · ${token.code}'
-                                : 'Hold steady under scanner',
+                          const Text(
+                            'Hold steady under scanner',
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Colors.black54,
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,

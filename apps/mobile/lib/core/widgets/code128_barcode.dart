@@ -50,7 +50,7 @@ const List<String> _kCode128Patterns = [
 ];
 
 List<int> _encodeCode128B(String raw) {
-  final sanitized = raw.trim().isEmpty ? 'CUPULSE' : raw.trim();
+  final sanitized = raw.trim().isEmpty ? 'UNIFY' : raw.trim();
   const startB = 104;
   final symbols = <int>[startB];
   var checksum = startB;

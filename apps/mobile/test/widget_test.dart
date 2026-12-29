@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:cu_pulse/app/theme.dart';
+import 'package:cu_pulse/core/services/secure_credentials.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
 import 'package:cu_pulse/core/widgets/code128_barcode.dart';
 import 'package:cu_pulse/core/widgets/shared_widgets.dart';
@@ -27,6 +28,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'support/fake_portal_adapter.dart';
+
+class _TestCredentialsStore extends SecureCredentialsStore {
+  @override
+  Future<String?> readSessionCookies() async => null;
+
+  @override
+  Future<void> saveSessionCookies(String cookiesJson) async {}
+
+  @override
+  Future<void> clearSessionCookies() async {}
+
+  @override
+  Future<(String uid, String password)?> readCuimsCredentials() async => null;
+
+  @override
+  Future<void> clearCuimsCredentials() async {}
+}
 
 class _TestAppController extends AppController {
   _TestAppController(AppState initial)
@@ -34,6 +53,9 @@ class _TestAppController extends AppController {
           database: AcademicDatabase.openInMemory(
             FieldCipher(FieldCipher.generateRandomKey()),
           ),
+          credentialsStore: _TestCredentialsStore(),
+          registry: PortalRegistry()
+            ..register('cuims_mohali', (b) => FakePortalAdapter(bundle: b)),
         ) {
     state = initial;
   }
@@ -45,6 +67,23 @@ class _TestAppController extends AppController {
   Future<void> loadSubjectLectures(String subjectCode) async {}
 
   @override
+  Future<Uint8List?> fetchLecturePlanPdf(
+    String courseCode,
+    String coursePlanUrl,
+  ) async =>
+      null;
+
+  @override
+  Future<void> refreshSnapshot({
+    bool bypassCooldown = false,
+    bool silent = false,
+    double progressBase = 0.05,
+    double progressSpan = 0.90,
+  }) async {
+    state = state.copyWith(clearError: true);
+  }
+
+  @override
   Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() async => PortalOk(
         MessBarcodeToken(
           code: 'DEMO-MEAL-2601',
@@ -52,7 +91,6 @@ class _TestAppController extends AppController {
           sessionExpired: false,
           fetchedAtUtc: DateTime.utc(2026, 12, 28, 12, 0),
           imageBytes: Uint8List(0),
-          isDemo: true,
         ),
       );
 }
@@ -140,7 +178,7 @@ void main() {
       expect(find.text('University ID'), findsOneWidget);
       expect(find.text('Password'), findsOneWidget);
       expect(find.text('Sign In'), findsOneWidget);
-      expect(find.text('Demo Mode'), findsOneWidget);
+      expect(find.text('Demo Mode'), findsNothing);
       expect(find.text('Restore .cuabak'), findsOneWidget);
       // Debug diagnostics must NOT clutter the main login form
       expect(find.text('Capture Debug Diagnostics'), findsNothing);
@@ -155,7 +193,7 @@ void main() {
 
   testWidgets('Authenticated demo session renders adaptive Home tab', (tester) async {
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     await tester.pumpWidget(
@@ -167,7 +205,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -208,7 +246,7 @@ void main() {
 
   testWidgets('Academics Marks tab renders PolarPetalChart, View pill and inset accordions', (tester) async {
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     await tester.pumpWidget(
@@ -220,7 +258,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -278,7 +316,7 @@ void main() {
 
   testWidgets('Academics Results tab renders Credit-Share Ledger, Pass fix & GPA studio', (tester) async {
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final baseSnap = demoRes!.dataOrNull!;
     // Clone latest semester with an extra QUALIFIED non-GPA subject to verify Pass fix
@@ -316,7 +354,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -401,7 +439,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final baseSnap = demoRes!.dataOrNull!;
     final snap = baseSnap.copyWith(
@@ -462,7 +500,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -517,7 +555,7 @@ void main() {
               AppState(
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -568,7 +606,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     await tester.pumpWidget(
@@ -580,7 +618,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -626,7 +664,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     await tester.pumpWidget(
@@ -638,7 +676,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -683,7 +721,6 @@ void main() {
             child: SubjectCoursePlanTab(
               subject: subject,
               course: course,
-              isDemoMode: false,
               goalPercent: 75,
               isCustomGoal: false,
               isMuted: false,
@@ -709,7 +746,6 @@ void main() {
               key: const ValueKey('fallback_tab'),
               subject: subject,
               course: course,
-              isDemoMode: false,
               goalPercent: 75,
               isCustomGoal: false,
               isMuted: false,
@@ -741,7 +777,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     await tester.pumpWidget(
@@ -753,7 +789,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -792,7 +828,7 @@ void main() {
       mentorCabin: 'Block-C1-201',
     );
     final snap = AcademicSnapshot(
-      portalId: 'cuims_demo',
+      portalId: 'cuims_mohali',
       fetchedAt: DateTime(2026, 12, 28, 10, 0),
       profile: profile,
     );
@@ -805,7 +841,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -843,7 +879,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     await tester.pumpWidget(
@@ -855,7 +891,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -885,7 +921,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final baseSnap = demoRes!.dataOrNull!;
     // Build deterministic timetable slots across Mon-Sat for 23CST-910 so Predictor has upcoming cards
@@ -942,7 +978,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -1097,7 +1133,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 messMenu: sampleMenu,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -1139,7 +1175,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
 
@@ -1177,7 +1213,7 @@ void main() {
                   bundle: PortalBundle.cuimsDefault(),
                   snapshot: snap,
                   messMenu: menu,
-                  preferences: const AppPreferences(portalId: 'cuims_demo'),
+                  preferences: const AppPreferences(portalId: 'cuims_mohali'),
                 ),
               ),
             ),
@@ -1391,7 +1427,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final baseSnap = demoRes!.dataOrNull!;
     tester.view.physicalSize = const Size(393, 852);
@@ -1409,7 +1445,7 @@ void main() {
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: baseSnap,
                 preferences: const AppPreferences(
-                  portalId: 'cuims_demo',
+                  portalId: 'cuims_mohali',
                   stayMode: 'boys',
                 ),
               ),
@@ -1442,7 +1478,7 @@ void main() {
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: baseSnap,
                 preferences: const AppPreferences(
-                  portalId: 'cuims_demo',
+                  portalId: 'cuims_mohali',
                   stayMode: 'dayScholar',
                 ),
               ),
@@ -1467,7 +1503,7 @@ void main() {
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: baseSnap,
                 preferences: const AppPreferences(
-                  portalId: 'cuims_demo',
+                  portalId: 'cuims_mohali',
                   stayMode: 'dayScholar',
                 ),
               ),
@@ -1529,7 +1565,7 @@ void main() {
                 bundle: PortalBundle.cuimsDefault(),
                 messMenu: parsed,
                 preferences: const AppPreferences(
-                  portalId: 'cuims_demo',
+                  portalId: 'cuims_mohali',
                   stayMode: 'girls',
                 ),
               ),
@@ -1560,7 +1596,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final baseSnap = demoRes!.dataOrNull!;
     final safeAttendance = [
@@ -1598,7 +1634,7 @@ void main() {
                   syncProgress: 0.45,
                   bundle: PortalBundle.cuimsDefault(),
                   snapshot: safeSnap,
-                  preferences: const AppPreferences(portalId: 'cuims_demo'),
+                  preferences: const AppPreferences(portalId: 'cuims_mohali'),
                 ),
               ),
             ),
@@ -1700,7 +1736,7 @@ void main() {
 
   testWidgets('MainShell suppresses red cooldown banner while keeping manual refresh smooth', (tester) async {
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     final testCtrl = _TestAppController(
@@ -1708,7 +1744,7 @@ void main() {
         isInitialized: true,
         bundle: PortalBundle.cuimsDefault(),
         snapshot: snap,
-        preferences: const AppPreferences(portalId: 'cuims_demo'),
+        preferences: const AppPreferences(portalId: 'cuims_mohali'),
         errorMessage: 'Recently synced. Please wait 45s before refreshing again.',
       ),
     );
@@ -1804,7 +1840,7 @@ void main() {
     ];
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!.copyWith(dateSheet: mixedExams);
 
@@ -1823,7 +1859,7 @@ void main() {
                   bundle: PortalBundle.cuimsDefault(),
                   snapshot: snap,
                   importantMessages: impMessages,
-                  preferences: const AppPreferences(portalId: 'cuims_demo'),
+                  preferences: const AppPreferences(portalId: 'cuims_mohali'),
                 ),
               ),
             ),
@@ -1888,7 +1924,7 @@ void main() {
 
   testWidgets('Settings hides Sync Diagnostics row & reveals it on 5-tap footer easter egg', (tester) async {
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
 
@@ -1901,7 +1937,7 @@ void main() {
                 isInitialized: true,
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
-                preferences: const AppPreferences(portalId: 'cuims_demo'),
+                preferences: const AppPreferences(portalId: 'cuims_mohali'),
               ),
             ),
           ),
@@ -1957,7 +1993,7 @@ void main() {
                 bundle: PortalBundle.cuimsDefault(),
                 messMenu: menu,
                 preferences: const AppPreferences(
-                  portalId: 'cuims_demo',
+                  portalId: 'cuims_mohali',
                   stayMode: 'boys',
                 ),
               ),
@@ -1987,7 +2023,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
 
@@ -2002,7 +2038,7 @@ void main() {
           bundle: PortalBundle.cuimsDefault(),
           snapshot: snap,
           preferences: const AppPreferences(
-            portalId: 'cuims_demo',
+            portalId: 'cuims_mohali',
             stayMode: 'boys',
           ),
         ),
@@ -2074,7 +2110,7 @@ void main() {
         bundle: PortalBundle.cuimsDefault(),
         snapshot: snap,
         preferences: const AppPreferences(
-          portalId: 'cuims_demo',
+          portalId: 'cuims_mohali',
           stayMode: 'boys',
         ),
       ),
@@ -2104,7 +2140,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
 
@@ -2123,7 +2159,7 @@ void main() {
                   bundle: PortalBundle.cuimsDefault(),
                   snapshot: snap,
                   preferences: const AppPreferences(
-                    portalId: 'cuims_demo',
+                    portalId: 'cuims_mohali',
                     stayMode: 'boys',
                   ),
                 ),
@@ -2158,7 +2194,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     final longMenu = WeeklyMessMenu.fromJson({
@@ -2292,7 +2328,7 @@ void main() {
 
   testWidgets('Settings Remind before class picker updates preference and dims when off', (tester) async {
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
     final ctrl = _TestAppController(
@@ -2301,7 +2337,7 @@ void main() {
         bundle: PortalBundle.cuimsDefault(),
         snapshot: snap,
         preferences: const AppPreferences(
-          portalId: 'cuims_demo',
+          portalId: 'cuims_mohali',
           classRemindersEnabled: true,
           classReminderMinutes: 10,
         ),

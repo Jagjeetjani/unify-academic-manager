@@ -243,29 +243,4 @@ class SyncDiffEngine {
       .map(SyncChangeItem.fromJson)
       .where((e) => e.title.trim().isNotEmpty)
       .toList();
-
-  /// Clean synthetic demo diffs (zero PII) so Demo Mode previews "What Changed".
-  static List<SyncChangeItem> demoChanges(DateTime now) {
-    final iso = now.subtract(const Duration(minutes: 24)).toIso8601String();
-    return [
-      SyncChangeItem(
-        id: 'demo_marks_1',
-        kind: SyncChangeKind.marksPosted,
-        title: 'Marks Posted · Design & Analysis of Algorithms MST 1',
-        subtitle: '17 / 20',
-        maskedSubtitle: 'New score available',
-        route: '/academics',
-        createdAtIso: iso,
-      ),
-      SyncChangeItem(
-        id: 'demo_att_1',
-        kind: SyncChangeKind.attendancePresent,
-        title: 'Database Systems · Marked Present',
-        subtitle: 'Sample lecture synced',
-        maskedSubtitle: 'Attendance updated',
-        route: '/attendance',
-        createdAtIso: iso,
-      ),
-    ];
-  }
 }

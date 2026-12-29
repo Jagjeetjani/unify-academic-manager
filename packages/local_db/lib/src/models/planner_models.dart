@@ -93,13 +93,12 @@ class AppPreferences {
     this.hiddenSubjectCodes = const {},
     this.attendanceSort = 'lowest', // lowest, highest, alpha
     this.remoteBundleUrl = '',
-    this.portalId = 'cuims_demo',
+    this.portalId = 'cuims_mohali',
     this.autoSolveCaptcha = true,
     this.use24HourTime = false,
     this.classNotes = const {},
     this.subjectGoals = const {},
     this.messMaxBrightness = true,
-    this.messPassMode = 'both',
     this.lastSyncChangesJson = const [],
     this.lastSyncChangesAtIso = '',
     this.cachedMessMenuJson,
@@ -123,8 +122,6 @@ class AppPreferences {
   final Map<String, String> classNotes;
   final Map<String, int> subjectGoals;
   final bool messMaxBrightness;
-  /// Valid values: `'both'`, `'qr'`, `'barcode'`.
-  final String messPassMode;
   /// Up to 5 lightweight serialized sync diff items for the Home "What Changed" feed.
   final List<Map<String, dynamic>> lastSyncChangesJson;
   /// ISO-8601 timestamp of the sync that produced [lastSyncChangesJson].
@@ -155,7 +152,6 @@ class AppPreferences {
     Map<String, String>? classNotes,
     Map<String, int>? subjectGoals,
     bool? messMaxBrightness,
-    String? messPassMode,
     List<Map<String, dynamic>>? lastSyncChangesJson,
     String? lastSyncChangesAtIso,
     Map<String, dynamic>? cachedMessMenuJson,
@@ -181,7 +177,6 @@ class AppPreferences {
         classNotes: classNotes ?? this.classNotes,
         subjectGoals: subjectGoals ?? this.subjectGoals,
         messMaxBrightness: messMaxBrightness ?? this.messMaxBrightness,
-        messPassMode: _normalizeMessPassMode(messPassMode ?? this.messPassMode),
         lastSyncChangesJson: lastSyncChangesJson ?? this.lastSyncChangesJson,
         lastSyncChangesAtIso: lastSyncChangesAtIso ?? this.lastSyncChangesAtIso,
         cachedMessMenuJson: clearCachedMessMenu
@@ -196,12 +191,6 @@ class AppPreferences {
         'girls' => 'girls',
         'dayscholar' || 'day_scholar' || 'day scholar' => 'dayScholar',
         _ => '',
-      };
-
-  static String _normalizeMessPassMode(String raw) => switch (raw.trim().toLowerCase()) {
-        'qr' => 'qr',
-        'barcode' => 'barcode',
-        _ => 'both',
       };
 
   Map<String, dynamic> toJson() => {
@@ -221,7 +210,6 @@ class AppPreferences {
         'classNotes': classNotes,
         'subjectGoals': subjectGoals,
         'messMaxBrightness': messMaxBrightness,
-        'messPassMode': _normalizeMessPassMode(messPassMode),
         'lastSyncChangesJson': lastSyncChangesJson,
         'lastSyncChangesAtIso': lastSyncChangesAtIso,
         'cachedMessMenuJson': cachedMessMenuJson,
@@ -245,7 +233,7 @@ class AppPreferences {
             .toSet(),
         attendanceSort: j['attendanceSort'] as String? ?? 'lowest',
         remoteBundleUrl: j['remoteBundleUrl'] as String? ?? '',
-        portalId: j['portalId'] as String? ?? 'cuims_demo',
+        portalId: j['portalId'] as String? ?? 'cuims_mohali',
         autoSolveCaptcha: j['autoSolveCaptcha'] as bool? ?? true,
         use24HourTime: j['use24HourTime'] as bool? ?? false,
         classNotes: (j['classNotes'] as Map<dynamic, dynamic>? ?? const {}).map(
@@ -259,9 +247,6 @@ class AppPreferences {
           ),
         ),
         messMaxBrightness: j['messMaxBrightness'] as bool? ?? true,
-        messPassMode: _normalizeMessPassMode(
-          j['messPassMode'] as String? ?? 'both',
-        ),
         lastSyncChangesJson: (j['lastSyncChangesJson'] as List<dynamic>? ?? const [])
             .whereType<Map<dynamic, dynamic>>()
             .map((m) => m.map((k, v) => MapEntry(k.toString(), v)))

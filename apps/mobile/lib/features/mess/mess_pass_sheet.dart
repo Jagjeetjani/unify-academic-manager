@@ -318,14 +318,10 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
         : 'Next · ${meal.nextMealLabel} ${meal.nextMealTime}';
     final mealColor =
         meal.isActive ? CuPalette.green(context) : CuPalette.blue(context);
-    final tokenStatusText = _token?.isDemo == true
-        ? 'Demo pass · sample only'
-        : (hasValidToken
-            ? 'Live token · refreshes every 5s'
-            : (_loading ? 'Fetching live pass…' : 'Waiting for live pass'));
-    final tokenDotColor = _token?.isDemo == true
-        ? CuPalette.info
-        : (hasValidToken ? CuPalette.safe : CuPalette.warning);
+    final tokenStatusText = hasValidToken
+        ? 'Live token · refreshes every 5s'
+        : (_loading ? 'Fetching live pass…' : 'Waiting for live pass');
+    final tokenDotColor = hasValidToken ? CuPalette.safe : CuPalette.warning;
 
     return Container(
       constraints: BoxConstraints(
@@ -633,7 +629,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                             CuPulsingDot(
                               color: tokenDotColor,
                               size: 6,
-                              active: hasValidToken && _token!.isDemo != true,
+                              active: hasValidToken,
                             ),
                             const SizedBox(width: 4),
                             Flexible(

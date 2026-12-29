@@ -53,6 +53,7 @@ class SettingsPage extends ConsumerWidget {
       ),
     );
     if (pass == null) return;
+    File? tempFile;
     try {
       final env = await ref
           .read(appControllerProvider.notifier)
@@ -63,10 +64,10 @@ class SettingsPage extends ConsumerWidget {
           .replaceAll(':', '-')
           .split('.')
           .first;
-      final file = File(p.join(dir.path, 'Unify_Backup_$ts.cuabak'));
-      await file.writeAsString(env);
+      tempFile = File(p.join(dir.path, 'Unify_Backup_$ts.cuabak'));
+      await tempFile.writeAsString(env);
       await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'application/octet-stream')],
+        [XFile(tempFile.path, mimeType: 'application/octet-stream')],
         subject: 'Unify Encrypted Backup (.cuabak)',
       );
       if (context.mounted) {
@@ -74,11 +75,19 @@ class SettingsPage extends ConsumerWidget {
           const SnackBar(content: Text('Encrypted backup exported.')),
         );
       }
-    } catch (e) {
+    } catch (_) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Export failed: $e')),
+          const SnackBar(
+            content: Text('Could not export backup. Please try again.'),
+          ),
         );
+      }
+    } finally {
+      if (tempFile != null && await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
       }
     }
   }
@@ -364,7 +373,7 @@ class SettingsPage extends ConsumerWidget {
                     : () async {
                         Navigator.pop(ctx);
                         final messenger = ScaffoldMessenger.of(context);
-                        if (state.isDemoMode || !state.hasSession) {
+                        if (!state.hasSession) {
                           messenger.showSnackBar(
                             const SnackBar(
                               content: Text(
@@ -544,9 +553,7 @@ class SettingsPage extends ConsumerWidget {
 
     final syncSummary = state.isSyncing
         ? 'Syncing...'
-        : (state.isDemoMode
-            ? 'Demo'
-            : '$syncSectionsOk/12 OK · ${_relativeSyncTime(snap?.fetchedAt)}');
+        : '$syncSectionsOk/12 OK · ${_relativeSyncTime(snap?.fetchedAt)}';
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
@@ -1152,7 +1159,7 @@ class SettingsPage extends ConsumerWidget {
                   );
                   if (!ok) return;
                   await ctrl.signOut(wipeLocalData: false);
-                  if (context.mounted) context.go('/onboarding');
+                  if (context.mounted) context.go('/login');
                 },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -1192,7 +1199,7 @@ class SettingsPage extends ConsumerWidget {
                   );
                   if (!ok) return;
                   await ctrl.signOut(wipeLocalData: true);
-                  if (context.mounted) context.go('/onboarding');
+                  if (context.mounted) context.go('/login');
                 },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(

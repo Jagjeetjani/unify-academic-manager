@@ -135,7 +135,7 @@ class FieldCipher {
   }) async {
     final map = jsonDecode(backupEnvelope) as Map<String, dynamic>;
     if (map['format'] != 'cuabak') {
-      throw const FormatException('Not a valid CU Pulse backup file.');
+      throw const FormatException('Not a valid Unify backup file.');
     }
     final rawIter = map['iter'];
     final iterations = rawIter == null

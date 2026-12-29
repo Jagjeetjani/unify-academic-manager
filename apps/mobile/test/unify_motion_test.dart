@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
+import 'support/fake_portal_adapter.dart';
 
 class _MotionTestController extends AppController {
   _MotionTestController(AppState initial)
@@ -115,7 +116,7 @@ void main() {
     });
 
     final demoRes = await tester.runAsync(
-      () => DemoPortalAdapter().fetchFullSnapshot(),
+      () => FakePortalAdapter().fetchFullSnapshot(),
     );
     final snap = demoRes!.dataOrNull!;
 
@@ -129,7 +130,7 @@ void main() {
                 bundle: PortalBundle.cuimsDefault(),
                 snapshot: snap,
                 preferences: const AppPreferences(
-                  portalId: 'cuims_demo',
+                  portalId: 'cuims_mohali',
                   themeChoice: AppThemeChoice.dark,
                 ),
               ),
