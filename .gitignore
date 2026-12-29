@@ -13,8 +13,10 @@ apps/mobile/android/.gradle/
 apps/mobile/android/local.properties
 apps/mobile/build/symbols/
 debug_captures/
+tools/mess_menu_admin/.publish_repo/
 *.html
 !packages/portal_engine/test/fixtures/*.html
+!tools/mess_menu_admin/index.html
 .idea/
 .vscode/
 .DS_Store

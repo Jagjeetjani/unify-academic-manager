@@ -6,6 +6,43 @@
 ///
 /// Split objects with only one non-empty side or identical Boys/Girls text
 /// automatically collapse into a unified single-line meal (`isSplit == false`).
+class MessMealTiming {
+  const MessMealTiming({
+    required this.start,
+    required this.end,
+  });
+
+  /// 24-hour `HH:mm` start time (e.g. `'07:30'`).
+  final String start;
+
+  /// 24-hour `HH:mm` end time (e.g. `'09:30'`).
+  final String end;
+
+  int? get startMinutes => _parseHhMm(start);
+  int? get endMinutes => _parseHhMm(end);
+
+  bool get isValid =>
+      startMinutes != null && endMinutes != null && endMinutes! > startMinutes!;
+
+  static int? _parseHhMm(String raw) {
+    final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(raw.trim());
+    if (m == null) return null;
+    final h = int.tryParse(m.group(1)!);
+    final min = int.tryParse(m.group(2)!);
+    if (h == null || min == null || h < 0 || h > 23 || min < 0 || min > 59) {
+      return null;
+    }
+    return h * 60 + min;
+  }
+
+  factory MessMealTiming.fromJson(Map<dynamic, dynamic> json) => MessMealTiming(
+        start: (json['start'] ?? '').toString().trim(),
+        end: (json['end'] ?? '').toString().trim(),
+      );
+
+  Map<String, String> toJson() => {'start': start, 'end': end};
+}
+
 class MealMenuItem {
   const MealMenuItem({
     this.unified,
@@ -124,12 +161,18 @@ class WeeklyMessMenu {
     this.version = 1,
     this.weekOf = '',
     this.updatedAt = '',
+    this.notice = '',
+    this.timings = const {},
+    this.weekendTimings = const {},
     this.days = const {},
   });
 
   final int version;
   final String weekOf;
   final String updatedAt;
+  final String notice;
+  final Map<String, MessMealTiming> timings;
+  final Map<String, MessMealTiming> weekendTimings;
   final Map<String, DayMessMenu> days;
 
   static const weekdayKeys = <String>[
@@ -148,6 +191,33 @@ class WeeklyMessMenu {
 
   DayMessMenu? dayForDate(DateTime date) =>
       days[weekdayKeys[(date.weekday - 1).clamp(0, 6)]];
+
+  /// Returns configured `(startMin, endMin)` for [mealKey] on [weekdayIndex]
+  /// (`0 = Mon .. 6 = Sun`), preferring `weekendTimings` for Sat/Sun when set.
+  MessMealTiming? timingForDay(String mealKey, int weekdayIndex) {
+    final key = mealKey.trim().toLowerCase();
+    final isWeekend = weekdayIndex >= 5;
+    if (isWeekend) {
+      final wt = weekendTimings[key];
+      if (wt != null && wt.isValid) return wt;
+    }
+    final t = timings[key];
+    if (t != null && t.isValid) return t;
+    return null;
+  }
+
+  static Map<String, MessMealTiming> _parseTimingsMap(dynamic raw) {
+    final out = <String, MessMealTiming>{};
+    if (raw is! Map) return out;
+    for (final entry in raw.entries) {
+      final key = entry.key.toString().trim().toLowerCase();
+      if (entry.value is Map) {
+        final parsed = MessMealTiming.fromJson(entry.value as Map);
+        if (parsed.isValid) out[key] = parsed;
+      }
+    }
+    return out;
+  }
 
   factory WeeklyMessMenu.fromJson(Map<String, dynamic> json) {
     Map<dynamic, dynamic>? rawDays;
@@ -179,6 +249,9 @@ class WeeklyMessMenu {
       version: (json['version'] as num?)?.toInt() ?? 1,
       weekOf: json['weekOf']?.toString().trim() ?? '',
       updatedAt: json['updatedAt']?.toString().trim() ?? '',
+      notice: json['notice']?.toString().trim() ?? '',
+      timings: _parseTimingsMap(json['timings']),
+      weekendTimings: _parseTimingsMap(json['weekendTimings']),
       days: parsedDays,
     );
   }
@@ -187,6 +260,12 @@ class WeeklyMessMenu {
         'version': version,
         'weekOf': weekOf,
         'updatedAt': updatedAt,
+        if (notice.isNotEmpty) 'notice': notice,
+        if (timings.isNotEmpty)
+          'timings': timings.map((k, v) => MapEntry(k, v.toJson())),
+        if (weekendTimings.isNotEmpty)
+          'weekendTimings':
+              weekendTimings.map((k, v) => MapEntry(k, v.toJson())),
         'days': days.map((k, v) => MapEntry(k, v.toJson())),
       };
 }

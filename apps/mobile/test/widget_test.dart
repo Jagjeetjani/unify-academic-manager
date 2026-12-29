@@ -1161,51 +1161,263 @@ void main() {
     }
   });
 
-  testWidgets('FirstLoginSyncView Live Bento Assembly renders all stages cleanly at 360dp and 393dp', (tester) async {
+  testWidgets('FirstLoginSyncView interactive 4-card setup advances, saves prefs & supports smart handoff at 360dp & 393dp', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
 
-    final stages = [
-      ('Verifying session...', 0.25, '0/4', 'Setting up Unify'),
-      ('Building attendance...', 0.50, '1/4', 'Setting up Unify'),
-      ('Mapping timetable...', 0.75, '2/4', 'Setting up Unify'),
-      ('Finalizing workspace...', 0.92, '3/4', 'Setting up Unify'),
-      ('Workspace ready', 1.0, '4/4', 'Workspace Ready'),
-    ];
-
     for (final width in [360.0, 393.0]) {
       tester.view.physicalSize = Size(width, 852);
       tester.view.devicePixelRatio = 1.0;
 
-      for (final (stage, prog, counter, heading) in stages) {
-        await tester.pumpWidget(
-          MaterialApp(
-            key: ValueKey('bento-$width-$prog'),
-            theme: CuTheme.light(),
-            home: MediaQuery(
-              data: const MediaQueryData(disableAnimations: true),
-              child: Scaffold(
-                body: FirstLoginSyncView(
-                  stage: stage,
-                  progress: prog,
+      AppPreferences prefs = const AppPreferences();
+      var completed = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('setup-4card-$width'),
+          theme: CuTheme.light(),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: FirstLoginSyncView(
+                stage: 'Verifying session…',
+                progress: 0.25,
+                phase1Complete: false,
+                preferences: prefs,
+                onUpdatePreferences: (next) => prefs = next,
+                onCompleteSetup: () => completed++,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Dynamic Island pill visible; rotating tips removed.
+      expect(find.text('Verifying session…'), findsOneWidget);
+      expect(find.text('TIP'), findsNothing);
+      expect(find.text("What's your attendance target?"), findsOneWidget);
+
+      await tester.tap(find.text('80% (Safe)'));
+      await tester.pumpAndSettle();
+      expect(prefs.targetAttendance, 80.0);
+
+      expect(find.text('Where do you stay?'), findsOneWidget);
+      await tester.tap(find.text('Day Scholar'));
+      await tester.pumpAndSettle();
+      expect(prefs.stayMode, 'dayScholar');
+
+      expect(find.text('Choose your vibe'), findsOneWidget);
+      await tester.tap(find.text('AMOLED Black'));
+      await tester.pumpAndSettle();
+      expect(prefs.themeChoice, AppThemeChoice.amoled);
+
+      expect(find.text('Remind me before classes?'), findsOneWidget);
+      await tester.tap(find.text('15 min before'));
+      await tester.pumpAndSettle();
+      expect(prefs.classRemindersEnabled, isTrue);
+      expect(prefs.classReminderMinutes, 15);
+      expect(completed, 1);
+
+      // Finished cards before Phase 1 completes -> shows Almost ready…
+      expect(find.text('Almost ready…'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Phase 1 completes while user is still on cards -> shows Workspace Ready ✓ & Enter Unify →
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('setup-ready-$width'),
+          theme: CuTheme.light(),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: FirstLoginSyncView(
+                stage: 'Workspace Ready ✓',
+                progress: 1.0,
+                phase1Complete: true,
+                preferences: const AppPreferences(),
+                onCompleteSetup: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Workspace Ready ✓'), findsOneWidget);
+      expect(find.text('Enter Unify →'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('Adaptive TextPainter dock sizes Home tighter than Attendance & hides QR button for Day Scholars', (tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final baseSnap = demoRes!.dataOrNull!;
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1.0;
+
+    // 1. Hostel resident: QR button visible, pill width measured tighter for Home than Attendance.
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('dock-adaptive-hostel'),
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: baseSnap,
+                preferences: const AppPreferences(
+                  portalId: 'cuims_demo',
+                  stayMode: 'boys',
                 ),
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.qr_code_2_rounded), findsOneWidget);
+    final homeW = tester.getSize(find.bySemanticsLabel('Home').last).width;
 
-        expect(find.text(heading), findsOneWidget);
-        expect(find.text(counter), findsOneWidget);
-        expect(find.text('Session & Profile'), findsOneWidget);
-        expect(find.text('Attendance'), findsOneWidget);
-        expect(find.text('Timetable'), findsOneWidget);
-        expect(find.text('Notices'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      }
-    }
+    await tester.tap(find.bySemanticsLabel('Attendance').last);
+    await tester.pumpAndSettle();
+    final attendanceW =
+        tester.getSize(find.bySemanticsLabel('Attendance').last).width;
+    expect(attendanceW, greaterThan(homeW));
+    expect(tester.takeException(), isNull);
+
+    // 2. Day Scholar: detached Mess QR button hidden completely; MessPassSheet locked with Digital ID shortcut.
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('dock-adaptive-dayscholar'),
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: baseSnap,
+                preferences: const AppPreferences(
+                  portalId: 'cuims_demo',
+                  stayMode: 'dayScholar',
+                ),
+              ),
+            ),
+          ),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.qr_code_2_rounded), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('mess-locked-dayscholar'),
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: baseSnap,
+                preferences: const AppPreferences(
+                  portalId: 'cuims_demo',
+                  stayMode: 'dayScholar',
+                ),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: MessPassSheet()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Hostel residents only'), findsOneWidget);
+    expect(find.text('Open Digital ID'), findsOneWidget);
+    expect(find.byType(QrImageView), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('WeeklyMessMenu parses Admin Studio schema (notice, custom timings & Your Mess ordering)', (tester) async {
+    final adminJson = <String, dynamic>{
+      'version': 1,
+      'weekOf': '2026-12-28',
+      'updatedAt': '2026-12-29T15:30:00+05:30',
+      'notice': 'Special Dinner Friday',
+      'timings': {
+        'breakfast': {'start': '07:15', 'end': '09:15'},
+        'lunch': {'start': '12:00', 'end': '14:30'},
+        'snacks': {'start': '16:30', 'end': '18:00'},
+        'dinner': {'start': '19:30', 'end': '21:30'},
+      },
+      'weekendTimings': {
+        'breakfast': {'start': '08:15', 'end': '10:15'},
+        'lunch': {'start': '12:30', 'end': '14:30'},
+        'snacks': {'start': '16:30', 'end': '18:00'},
+        'dinner': {'start': '19:30', 'end': '21:30'},
+      },
+      'days': {
+        'monday': {
+          'breakfast': 'Aloo Paratha, Curd',
+          'lunch': 'Rajma, Rice',
+          'snacks': {'boys': 'Samosa, Tea', 'girls': 'Bread Pakora, Tea'},
+          'dinner': 'Paneer, Dal',
+        },
+      },
+    };
+    final parsed = WeeklyMessMenu.fromJson(adminJson);
+    expect(parsed.isValid, isTrue);
+    expect(parsed.notice, 'Special Dinner Friday');
+    expect(parsed.timingForDay('breakfast', 0)?.start, '07:15');
+    expect(parsed.timingForDay('breakfast', 6)?.start, '08:15');
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                messMenu: parsed,
+                preferences: const AppPreferences(
+                  portalId: 'cuims_demo',
+                  stayMode: 'girls',
+                ),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: WeeklyMessMenuSheet()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mon'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Special Dinner Friday'), findsOneWidget);
+    expect(find.text('Your Mess'), findsOneWidget);
+    final girlsY = tester.getTopLeft(find.text('Girls')).dy;
+    final boysY = tester.getTopLeft(find.text('Boys')).dy;
+    expect(girlsY, lessThan(boysY));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Home omits top sync bar, Option C dock expands active pill & keeps inactive tabs icon-only at 360dp & 393dp', (tester) async {

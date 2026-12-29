@@ -34,9 +34,11 @@ class MoreHubPage extends ConsumerWidget {
       DateTime.now(),
       use24Hour: prefs.use24HourTime,
     );
-    final messSubtitle = meal.isActive
-        ? '${meal.mealName} · ${meal.remainingLabel}${prefs.messMaxBrightness ? ' · Auto-brightness' : ''}'
-        : 'Next: ${meal.nextMealLabel} ${meal.nextMealTime}${prefs.messMaxBrightness ? ' · Auto-brightness' : ''}';
+    final messSubtitle = prefs.isDayScholar
+        ? 'Hostel residents only'
+        : (meal.isActive
+            ? '${meal.mealName} · ${meal.remainingLabel}${prefs.messMaxBrightness ? ' · Auto-brightness' : ''}'
+            : 'Next: ${meal.nextMealLabel} ${meal.nextMealTime}${prefs.messMaxBrightness ? ' · Auto-brightness' : ''}');
     final settingsSubtitle =
         '${_themeLabel(prefs.themeChoice)} · ${prefs.use24HourTime ? '24h' : '12h'} · Sync & Backup';
 

@@ -1,108 +1,142 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:local_db/local_db.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/unify_logo.dart';
 import '../../core/widgets/unify_motion.dart';
 
-/// Option A — **Live Bento Assembly** first-login setup screen.
-/// Shows the Unify mark inside an animated circular progress ring (`0.25 -> 1.0`)
-/// above a frosted 4-card mini Home Bento preview (`Session & Profile`,
-/// `Attendance`, `Timetable`, `Notices`) that snaps into place stage by stage.
-/// Fully respects `MediaQuery.maybeDisableAnimationsOf(context)`.
+/// Interactive 4-card first-login setup view shown continuously across all
+/// CUIMS Phase-1 sync stages.
+///
+/// - **Top:** Compact Dynamic-Island-style live sync pill with mini
+///   `UnifyLogoMark`, single-line stage status, and slim progress bar.
+/// - **Center:** 4 auto-shifting interactive setup cards (Attendance Target,
+///   Hostel & Mess / Day Scholar, Live Theme Picker, Class Reminders) with
+///   horizontal slide transitions, step dots, and a subtle `Skip` button.
+/// - **Smart Handoff:**
+///   - Finish/Skip before Phase 1 completes → shows centered `"Almost ready…"`.
+///   - Phase 1 finishes mid-setup → turns top pill green (`Workspace Ready ✓`)
+///     and illuminates **`Enter Unify →`** without interrupting the user.
 class FirstLoginSyncView extends StatefulWidget {
   const FirstLoginSyncView({
     super.key,
     required this.stage,
     required this.progress,
+    this.phase1Complete = false,
+    this.preferences = const AppPreferences(),
+    this.onUpdatePreferences,
+    this.onCompleteSetup,
   });
 
   final String stage;
   final double progress;
+  final bool phase1Complete;
+  final AppPreferences preferences;
+  final ValueChanged<AppPreferences>? onUpdatePreferences;
+  final VoidCallback? onCompleteSetup;
 
   @override
   State<FirstLoginSyncView> createState() => _FirstLoginSyncViewState();
 }
 
 class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
-  static const List<String> _tips = [
-    'Swipe the Home card to preview your next class or meal.',
-    'Tap the QR button anytime for your instant Mess Pass.',
-    'Tap any class card to see attendance bunk impact.',
-    'Credentials stay encrypted strictly on this device.',
-    'Use Attendance → Predictor to plan up to 30 days ahead.',
-  ];
+  static const int _totalCards = 4;
 
-  Timer? _tipTimer;
-  Timer? _pulseTimer;
-  int _tipIndex = 0;
-  bool _pulseHigh = false;
-  bool _timersRunning = false;
+  int _cardIndex = 0;
+  bool _userFinished = false;
+  bool _advancing = false;
+  String? _flashedOption;
+  Timer? _advanceTimer;
+
+  // Local mirror so standalone widget tests highlight selections smoothly
+  // even without an external Riverpod store.
+  late AppPreferences _localPrefs = widget.preferences;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduced = isReducedMotion(context);
-    if (!reduced && !_timersRunning) {
-      _timersRunning = true;
-      _tipTimer = Timer.periodic(const Duration(milliseconds: 3500), (_) {
-        if (!mounted) return;
-        setState(() => _tipIndex = (_tipIndex + 1) % _tips.length);
-      });
-      _pulseTimer = Timer.periodic(const Duration(milliseconds: 700), (_) {
-        if (!mounted) return;
-        setState(() => _pulseHigh = !_pulseHigh);
-      });
-    } else if (reduced && _timersRunning) {
-      _stopTimers();
+  void didUpdateWidget(covariant FirstLoginSyncView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.preferences != oldWidget.preferences) {
+      _localPrefs = widget.preferences;
     }
-  }
-
-  void _stopTimers() {
-    _tipTimer?.cancel();
-    _tipTimer = null;
-    _pulseTimer?.cancel();
-    _pulseTimer = null;
-    _timersRunning = false;
+    if (!oldWidget.phase1Complete && widget.phase1Complete && _userFinished) {
+      widget.onCompleteSetup?.call();
+    }
   }
 
   @override
   void dispose() {
-    _stopTimers();
+    _advanceTimer?.cancel();
+    _advanceTimer = null;
     super.dispose();
   }
 
-  /// Resolves active Phase-1 step (`0`: Session, `1`: Attendance, `2`: Timetable,
-  /// `3`: Notices/Profile, `4`: Complete!).
-  int _resolveActiveStep(String rawStage, double progress) {
-    final s = rawStage.toLowerCase();
-    if (progress >= 0.99 || s.contains('ready')) return 4;
-    if (s.contains('finaliz') ||
-        s.contains('profile') ||
-        s.contains('notice') ||
-        progress >= 0.85) {
-      return 3;
+  bool get _isReady => widget.phase1Complete || widget.progress >= 0.99;
+
+  String _syncLabel() {
+    if (_isReady) return 'Workspace Ready ✓';
+    final s = widget.stage.trim();
+    if (s.isEmpty) return 'Verifying session…';
+    final low = s.toLowerCase();
+    if (low.contains('attendance')) return 'Syncing attendance…';
+    if (low.contains('timetable') || low.contains('mapping')) {
+      return 'Syncing timetable…';
     }
-    if (s.contains('map') || s.contains('timetable') || progress >= 0.65) {
-      return 2;
+    if (low.contains('profile') ||
+        low.contains('notice') ||
+        low.contains('finaliz')) {
+      return 'Finalizing workspace…';
     }
-    if (s.contains('build') || s.contains('attendance') || progress >= 0.38) {
-      return 1;
+    if (low.contains('verifying') || low.contains('session')) {
+      return 'Verifying session…';
     }
-    return 0;
+    return s;
   }
 
-  String _cleanStatus(String rawStage, int activeStep) {
-    final trimmed = rawStage.trim();
-    if (trimmed.isNotEmpty) return trimmed;
-    return switch (activeStep) {
-      0 => 'Verifying session...',
-      1 => 'Building attendance...',
-      2 => 'Mapping timetable...',
-      3 => 'Finalizing workspace...',
-      _ => 'Workspace ready',
-    };
+  void _finishCards() {
+    if (_userFinished) return;
+    setState(() {
+      _userFinished = true;
+      _advancing = false;
+      _flashedOption = null;
+    });
+    widget.onCompleteSetup?.call();
+  }
+
+  void _selectOption({
+    required String optionKey,
+    required AppPreferences nextPrefs,
+    required bool reduced,
+  }) {
+    if (_advancing) return;
+    HapticFeedback.lightImpact();
+    setState(() {
+      _localPrefs = nextPrefs;
+      _flashedOption = optionKey;
+      _advancing = true;
+    });
+    widget.onUpdatePreferences?.call(nextPrefs);
+
+    _advanceTimer?.cancel();
+    void stepNext() {
+      if (!mounted) return;
+      if (_cardIndex + 1 < _totalCards) {
+        setState(() {
+          _cardIndex += 1;
+          _flashedOption = null;
+          _advancing = false;
+        });
+      } else {
+        _finishCards();
+      }
+    }
+
+    if (reduced) {
+      stepNext();
+    } else {
+      _advanceTimer = Timer(const Duration(milliseconds: 160), stepNext);
+    }
   }
 
   @override
@@ -111,42 +145,8 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
     final isDark = CuPalette.isDark(context);
     final blue = CuPalette.blue(context);
     final green = CuPalette.green(context);
-    final orange = CuPalette.orange(context);
-    final indigo = CuPalette.indigoColor(context);
-
-    final activeStep = _resolveActiveStep(widget.stage, widget.progress);
-    final targetRing = widget.progress.clamp(0.18, 1.0);
-
-    final bentoCards = [
-      (
-        title: 'Session & Profile',
-        subtitle: 'Secure CUIMS link',
-        icon: Icons.verified_user_rounded,
-        color: blue,
-        previewBars: const [0.76, 0.52],
-      ),
-      (
-        title: 'Attendance',
-        subtitle: 'Live targets',
-        icon: Icons.fact_check_rounded,
-        color: green,
-        previewBars: const [0.88, 0.64],
-      ),
-      (
-        title: 'Timetable',
-        subtitle: "Today's schedule",
-        icon: Icons.calendar_today_rounded,
-        color: orange,
-        previewBars: const [0.70, 0.82],
-      ),
-      (
-        title: 'Notices',
-        subtitle: 'Campus feed',
-        icon: Icons.notifications_rounded,
-        color: indigo,
-        previewBars: const [0.80, 0.45],
-      ),
-    ];
+    final barValue = (_isReady ? 1.0 : widget.progress).clamp(0.10, 1.0);
+    final showWaiting = _userFinished && !_isReady;
 
     return Container(
       color: isDark ? CuPalette.darkCanvas : CuPalette.lightCanvas,
@@ -154,198 +154,110 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
       height: double.infinity,
       child: LayoutBuilder(
         builder: (_, constraints) => SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight:
-                  (constraints.maxHeight - 36).clamp(0.0, double.infinity),
+                  (constraints.maxHeight - 34).clamp(0.0, double.infinity),
             ),
             child: IntrinsicHeight(
               child: Column(
                 children: [
-                  const Spacer(flex: 2),
-                  // Unify logo surrounded by smooth animated Phase-1 progress ring
-                  SizedBox(
-                    width: 96,
-                    height: 96,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        TweenAnimationBuilder<double>(
-                          tween: Tween<double>(begin: 0.25, end: targetRing),
+                  // TOP — Dynamic-Island-style Live Sync Pill
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                        child: AnimatedContainer(
                           duration: reduced
                               ? Duration.zero
-                              : const Duration(milliseconds: 420),
-                          curve: Curves.easeOutCubic,
-                          builder: (_, val, __) => CustomPaint(
-                            size: const Size(96, 96),
-                            painter: _SetupProgressRingPainter(
-                              progress: val,
-                              trackColor: CuPalette.secondaryFill(context),
-                              startColor: blue,
-                              endColor: activeStep >= 4
-                                  ? green
-                                  : const Color(0xFF5856D6),
-                            ),
-                          ),
-                        ),
-                        UnifyLogoMark(
-                          size: 64,
-                          showSquircle: true,
-                          isBusy: !reduced && activeStep < 4,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    activeStep >= 4 ? 'Workspace Ready' : 'Setting up Unify',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
-                      color: CuPalette.label(context),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  AnimatedSwitcher(
-                    duration: reduced
-                        ? Duration.zero
-                        : const Duration(milliseconds: 220),
-                    child: Text(
-                      _cleanStatus(widget.stage, activeStep),
-                      key: ValueKey('bento-status-$activeStep-${widget.stage}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        color: CuPalette.secondaryLabel(context),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-
-                  // Frosted mini-preview of the Unify Home Bento layout
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 360),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(24),
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                        child: Container(
-                          padding: const EdgeInsets.all(12),
+                              : const Duration(milliseconds: 260),
+                          padding: const EdgeInsets.fromLTRB(12, 9, 14, 8),
                           decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF1C1C1E).withValues(alpha: 0.72)
-                                : Colors.white.withValues(alpha: 0.68),
-                            borderRadius: BorderRadius.circular(24),
+                            color: _isReady
+                                ? green.withValues(alpha: isDark ? 0.22 : 0.14)
+                                : (isDark
+                                    ? const Color(0xFF1C1C1E)
+                                        .withValues(alpha: 0.88)
+                                    : Colors.white.withValues(alpha: 0.90)),
+                            borderRadius: BorderRadius.circular(999),
                             border: Border.all(
-                              color: isDark
-                                  ? Colors.white.withValues(alpha: 0.10)
-                                  : Colors.black.withValues(alpha: 0.06),
+                              color: _isReady
+                                  ? green.withValues(alpha: 0.45)
+                                  : (isDark
+                                      ? Colors.white.withValues(alpha: 0.12)
+                                      : Colors.black.withValues(alpha: 0.06)),
                               width: 0.8,
                             ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: isDark ? 0.35 : 0.06,
+                                ),
+                                blurRadius: 16,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
                           ),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              // Miniature header pill mimicking the real Home bar
-                              Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(4, 0, 4, 10),
-                                child: Row(
-                                  children: [
-                                    Text(
-                                      'HOME PREVIEW',
-                                      style: CuType.kicker.copyWith(
-                                        fontSize: 10,
-                                        color: CuPalette.tertiaryLabel(context),
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Text(
-                                      '${math.min(activeStep, 4)}/4',
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  UnifyLogoMark(
+                                    size: 20,
+                                    showSquircle: true,
+                                    isBusy: !reduced && !_isReady,
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Flexible(
+                                    child: Text(
+                                      _syncLabel(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: activeStep >= 4 ? green : blue,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: _isReady
+                                            ? green
+                                            : CuPalette.label(context),
                                         fontFeatures: const [
                                           FontFeature.tabularFigures(),
                                         ],
                                       ),
                                     ),
-                                  ],
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: Container(
+                                  height: 3,
+                                  width: double.infinity,
+                                  color: _isReady
+                                      ? green.withValues(alpha: 0.25)
+                                      : CuPalette.secondaryFill(context),
+                                  alignment: Alignment.centerLeft,
+                                  child: AnimatedFractionallySizedBox(
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 340),
+                                    curve: Curves.easeOutCubic,
+                                    widthFactor: barValue,
+                                    child: Container(
+                                      height: 3,
+                                      decoration: BoxDecoration(
+                                        color: _isReady ? green : blue,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _BentoAssemblyTile(
-                                      title: bentoCards[0].title,
-                                      subtitle: bentoCards[0].subtitle,
-                                      icon: bentoCards[0].icon,
-                                      accent: bentoCards[0].color,
-                                      previewBars: bentoCards[0].previewBars,
-                                      isDone: activeStep > 0,
-                                      isActive: activeStep == 0,
-                                      pulseHigh: !reduced && _pulseHigh,
-                                      reduced: reduced,
-                                      doneColor: green,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: _BentoAssemblyTile(
-                                      title: bentoCards[1].title,
-                                      subtitle: bentoCards[1].subtitle,
-                                      icon: bentoCards[1].icon,
-                                      accent: bentoCards[1].color,
-                                      previewBars: bentoCards[1].previewBars,
-                                      isDone: activeStep > 1,
-                                      isActive: activeStep == 1,
-                                      pulseHigh: !reduced && _pulseHigh,
-                                      reduced: reduced,
-                                      doneColor: green,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: _BentoAssemblyTile(
-                                      title: bentoCards[2].title,
-                                      subtitle: bentoCards[2].subtitle,
-                                      icon: bentoCards[2].icon,
-                                      accent: bentoCards[2].color,
-                                      previewBars: bentoCards[2].previewBars,
-                                      isDone: activeStep > 2,
-                                      isActive: activeStep == 2,
-                                      pulseHigh: !reduced && _pulseHigh,
-                                      reduced: reduced,
-                                      doneColor: green,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: _BentoAssemblyTile(
-                                      title: bentoCards[3].title,
-                                      subtitle: bentoCards[3].subtitle,
-                                      icon: bentoCards[3].icon,
-                                      accent: bentoCards[3].color,
-                                      previewBars: bentoCards[3].previewBars,
-                                      isDone: activeStep > 3,
-                                      isActive: activeStep == 3,
-                                      pulseHigh: !reduced && _pulseHigh,
-                                      reduced: reduced,
-                                      doneColor: green,
-                                    ),
-                                  ),
-                                ],
                               ),
                             ],
                           ),
@@ -354,42 +266,157 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
                     ),
                   ),
 
-                  const Spacer(flex: 3),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 340),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'TIP',
-                          style: CuType.kicker.copyWith(
-                            fontSize: 10.5,
-                            color: CuPalette.tertiaryLabel(context),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        AnimatedSwitcher(
+                  const Spacer(flex: 2),
+
+                  if (showWaiting) ...[
+                    UnifyLogoMark(
+                      size: 76,
+                      showSquircle: true,
+                      isBusy: !reduced,
+                    ),
+                    const SizedBox(height: 18),
+                    Text(
+                      'Almost ready…',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                        color: CuPalette.label(context),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _syncLabel(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: CuPalette.secondaryLabel(context),
+                      ),
+                    ),
+                  ] else ...[
+                    // CENTER — Auto-shifting 4-card interactive setup
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: ClipRect(
+                        child: AnimatedSwitcher(
                           duration: reduced
                               ? Duration.zero
-                              : const Duration(milliseconds: 380),
-                          child: Text(
-                            _tips[_tipIndex],
-                            key: ValueKey('bento-tip-$_tipIndex'),
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.2,
-                              height: 1.35,
-                              fontWeight: FontWeight.w500,
-                              color: CuPalette.secondaryLabel(context),
-                            ),
+                              : const Duration(milliseconds: 240),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeOutCubic,
+                          transitionBuilder: (child, anim) {
+                            if (reduced) return child;
+                            final isIncoming =
+                                child.key == ValueKey('setup-card-$_cardIndex');
+                            final beginOffset = isIncoming
+                                ? const Offset(0.18, 0)
+                                : const Offset(-0.18, 0);
+                            return FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: beginOffset,
+                                  end: Offset.zero,
+                                ).animate(anim),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: KeyedSubtree(
+                            key: ValueKey('setup-card-$_cardIndex'),
+                            child: _buildActiveCard(context, reduced),
                           ),
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+
+                    // • • • • Step Dots
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (var i = 0; i < _totalCards; i++)
+                          AnimatedContainer(
+                            duration: reduced
+                                ? Duration.zero
+                                : const Duration(milliseconds: 200),
+                            margin: const EdgeInsets.symmetric(horizontal: 4),
+                            width: i == _cardIndex ? 18 : 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: i == _cardIndex
+                                  ? blue
+                                  : (i < _cardIndex
+                                      ? blue.withValues(alpha: 0.45)
+                                      : CuPalette.secondaryFill(context)),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 6),
+                  ],
+
+                  const Spacer(flex: 3),
+
+                  // Bottom action: Enter Unify → when Phase 1 finishes, or subtle Skip
+                  if (_isReady && !showWaiting)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            height: 48,
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: green,
+                                foregroundColor: Colors.white,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                elevation: 0,
+                              ),
+                              onPressed: _finishCards,
+                              child: const Text(
+                                'Enter Unify →',
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          TextButton(
+                            onPressed: _finishCards,
+                            child: Text(
+                              'Skip',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: CuPalette.secondaryLabel(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (!showWaiting)
+                    TextButton(
+                      onPressed: _finishCards,
+                      child: Text(
+                        'Skip',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: CuPalette.secondaryLabel(context),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -398,229 +425,387 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
       ),
     );
   }
+
+  Widget _buildActiveCard(BuildContext context, bool reduced) {
+    final prefs = _localPrefs;
+    final blue = CuPalette.blue(context);
+    final green = CuPalette.green(context);
+    final orange = CuPalette.orange(context);
+    final indigo = CuPalette.indigoColor(context);
+
+    return switch (_cardIndex) {
+      0 => _InteractiveSetupCard(
+          kicker: 'STEP 1 OF 4',
+          title: "What's your attendance target?",
+          icon: Icons.flag_rounded,
+          accent: green,
+          options: [
+            _SetupOption(
+              id: 'goal_75',
+              label: '75% (CU Min)',
+              selected: _flashedOption == 'goal_75' ||
+                  (_flashedOption == null &&
+                      prefs.targetAttendance.round() == 75),
+              onTap: () => _selectOption(
+                optionKey: 'goal_75',
+                nextPrefs: prefs.copyWith(targetAttendance: 75.0),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'goal_80',
+              label: '80% (Safe)',
+              selected: _flashedOption == 'goal_80' ||
+                  (_flashedOption == null &&
+                      prefs.targetAttendance.round() == 80),
+              onTap: () => _selectOption(
+                optionKey: 'goal_80',
+                nextPrefs: prefs.copyWith(targetAttendance: 80.0),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'goal_85',
+              label: '85%',
+              selected: _flashedOption == 'goal_85' ||
+                  (_flashedOption == null &&
+                      prefs.targetAttendance.round() == 85),
+              onTap: () => _selectOption(
+                optionKey: 'goal_85',
+                nextPrefs: prefs.copyWith(targetAttendance: 85.0),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'goal_90',
+              label: '90%',
+              selected: _flashedOption == 'goal_90' ||
+                  (_flashedOption == null &&
+                      prefs.targetAttendance.round() == 90),
+              onTap: () => _selectOption(
+                optionKey: 'goal_90',
+                nextPrefs: prefs.copyWith(targetAttendance: 90.0),
+                reduced: reduced,
+              ),
+            ),
+          ],
+        ),
+      1 => _InteractiveSetupCard(
+          kicker: 'STEP 2 OF 4',
+          title: 'Where do you stay?',
+          icon: Icons.home_work_rounded,
+          accent: orange,
+          options: [
+            _SetupOption(
+              id: 'stay_boys',
+              label: 'Boys Hostel',
+              selected: _flashedOption == 'stay_boys' ||
+                  (_flashedOption == null && prefs.stayMode == 'boys'),
+              onTap: () => _selectOption(
+                optionKey: 'stay_boys',
+                nextPrefs: prefs.copyWith(stayMode: 'boys'),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'stay_girls',
+              label: 'Girls Hostel',
+              selected: _flashedOption == 'stay_girls' ||
+                  (_flashedOption == null && prefs.stayMode == 'girls'),
+              onTap: () => _selectOption(
+                optionKey: 'stay_girls',
+                nextPrefs: prefs.copyWith(stayMode: 'girls'),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'stay_day',
+              label: 'Day Scholar',
+              selected: _flashedOption == 'stay_day' ||
+                  (_flashedOption == null && prefs.stayMode == 'dayScholar'),
+              onTap: () => _selectOption(
+                optionKey: 'stay_day',
+                nextPrefs: prefs.copyWith(stayMode: 'dayScholar'),
+                reduced: reduced,
+              ),
+            ),
+          ],
+        ),
+      2 => _InteractiveSetupCard(
+          kicker: 'STEP 3 OF 4',
+          title: 'Choose your vibe',
+          icon: Icons.palette_rounded,
+          accent: indigo,
+          options: [
+            _SetupOption(
+              id: 'theme_amoled',
+              label: 'AMOLED Black',
+              selected: _flashedOption == 'theme_amoled' ||
+                  (_flashedOption == null &&
+                      prefs.themeChoice == AppThemeChoice.amoled),
+              onTap: () => _selectOption(
+                optionKey: 'theme_amoled',
+                nextPrefs: prefs.copyWith(themeChoice: AppThemeChoice.amoled),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'theme_dark',
+              label: 'Dark',
+              selected: _flashedOption == 'theme_dark' ||
+                  (_flashedOption == null &&
+                      prefs.themeChoice == AppThemeChoice.dark),
+              onTap: () => _selectOption(
+                optionKey: 'theme_dark',
+                nextPrefs: prefs.copyWith(themeChoice: AppThemeChoice.dark),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'theme_light',
+              label: 'Light',
+              selected: _flashedOption == 'theme_light' ||
+                  (_flashedOption == null &&
+                      prefs.themeChoice == AppThemeChoice.light),
+              onTap: () => _selectOption(
+                optionKey: 'theme_light',
+                nextPrefs: prefs.copyWith(themeChoice: AppThemeChoice.light),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'theme_system',
+              label: 'System',
+              selected: _flashedOption == 'theme_system' ||
+                  (_flashedOption == null &&
+                      prefs.themeChoice == AppThemeChoice.system),
+              onTap: () => _selectOption(
+                optionKey: 'theme_system',
+                nextPrefs: prefs.copyWith(themeChoice: AppThemeChoice.system),
+                reduced: reduced,
+              ),
+            ),
+          ],
+        ),
+      _ => _InteractiveSetupCard(
+          kicker: 'STEP 4 OF 4',
+          title: 'Remind me before classes?',
+          icon: Icons.notifications_active_rounded,
+          accent: blue,
+          options: [
+            _SetupOption(
+              id: 'rem_10',
+              label: '10 min before',
+              selected: _flashedOption == 'rem_10' ||
+                  (_flashedOption == null &&
+                      prefs.classRemindersEnabled &&
+                      prefs.classReminderMinutes == 10),
+              onTap: () => _selectOption(
+                optionKey: 'rem_10',
+                nextPrefs: prefs.copyWith(
+                  classRemindersEnabled: true,
+                  classReminderMinutes: 10,
+                ),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'rem_15',
+              label: '15 min before',
+              selected: _flashedOption == 'rem_15' ||
+                  (_flashedOption == null &&
+                      prefs.classRemindersEnabled &&
+                      prefs.classReminderMinutes == 15),
+              onTap: () => _selectOption(
+                optionKey: 'rem_15',
+                nextPrefs: prefs.copyWith(
+                  classRemindersEnabled: true,
+                  classReminderMinutes: 15,
+                ),
+                reduced: reduced,
+              ),
+            ),
+            _SetupOption(
+              id: 'rem_off',
+              label: 'Off',
+              selected: _flashedOption == 'rem_off' ||
+                  (_flashedOption == null && !prefs.classRemindersEnabled),
+              onTap: () => _selectOption(
+                optionKey: 'rem_off',
+                nextPrefs: prefs.copyWith(classRemindersEnabled: false),
+                reduced: reduced,
+              ),
+            ),
+          ],
+        ),
+    };
+  }
 }
 
-class _SetupProgressRingPainter extends CustomPainter {
-  const _SetupProgressRingPainter({
-    required this.progress,
-    required this.trackColor,
-    required this.startColor,
-    required this.endColor,
+class _SetupOption {
+  const _SetupOption({
+    required this.id,
+    required this.label,
+    required this.selected,
+    required this.onTap,
   });
 
-  final double progress;
-  final Color trackColor;
-  final Color startColor;
-  final Color endColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const strokeWidth = 3.5;
-    final rect = Offset.zero & size;
-    final center = rect.center;
-    final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
-    final circleRect = Rect.fromCircle(center: center, radius: radius);
-
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..color = trackColor,
-    );
-
-    final sweep = (progress.clamp(0.0, 1.0)) * math.pi * 2;
-    if (sweep <= 0.01) return;
-
-    canvas.drawArc(
-      circleRect,
-      -math.pi / 2,
-      sweep,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..strokeCap = StrokeCap.round
-        ..shader = SweepGradient(
-          startAngle: -math.pi / 2,
-          endAngle: math.pi * 1.5,
-          colors: [startColor, endColor, startColor],
-          stops: const [0.0, 0.72, 1.0],
-        ).createShader(circleRect),
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _SetupProgressRingPainter old) =>
-      old.progress != progress ||
-      old.trackColor != trackColor ||
-      old.startColor != startColor ||
-      old.endColor != endColor;
+  final String id;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
 }
 
-class _BentoAssemblyTile extends StatelessWidget {
-  const _BentoAssemblyTile({
+class _InteractiveSetupCard extends StatelessWidget {
+  const _InteractiveSetupCard({
+    required this.kicker,
     required this.title,
-    required this.subtitle,
     required this.icon,
     required this.accent,
-    required this.previewBars,
-    required this.isDone,
-    required this.isActive,
-    required this.pulseHigh,
-    required this.reduced,
-    required this.doneColor,
+    required this.options,
   });
 
+  final String kicker;
   final String title;
-  final String subtitle;
   final IconData icon;
   final Color accent;
-  final List<double> previewBars;
-  final bool isDone;
-  final bool isActive;
-  final bool pulseHigh;
-  final bool reduced;
-  final Color doneColor;
+  final List<_SetupOption> options;
 
   @override
   Widget build(BuildContext context) {
     final isDark = CuPalette.isDark(context);
-    final animDur = reduced ? Duration.zero : const Duration(milliseconds: 360);
-    final baseBg = isDark
-        ? (isDone ? const Color(0xFF2C2C2E) : const Color(0xFF222224))
-        : (isDone ? Colors.white : const Color(0xFFF6F6F9));
-    final borderColor = isDone
-        ? accent.withValues(alpha: isDark ? 0.45 : 0.30)
-        : isActive
-            ? accent.withValues(alpha: pulseHigh ? 0.65 : 0.28)
-            : CuPalette.separator(context).withValues(alpha: 0.4);
-    final shimmerAlpha = isDone
-        ? (isDark ? 0.34 : 0.24)
-        : isActive
-            ? (pulseHigh ? 0.26 : 0.12)
-            : 0.10;
+    final reduced = isReducedMotion(context);
 
-    return AnimatedSlide(
-      offset: isDone || isActive ? Offset.zero : const Offset(0, 0.08),
-      duration: animDur,
-      curve: Curves.easeOutCubic,
-      child: AnimatedScale(
-        scale: isDone ? 1.0 : (isActive ? 0.985 : 0.92),
-        duration: animDur,
-        curve: Curves.easeOutCubic,
-        child: AnimatedOpacity(
-          opacity: isDone ? 1.0 : (isActive ? 0.96 : 0.50),
-          duration: animDur,
-          child: AnimatedContainer(
-            duration: reduced ? Duration.zero : const Duration(milliseconds: 300),
-            padding: const EdgeInsets.all(11),
-            decoration: BoxDecoration(
-              color: baseBg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: borderColor, width: isActive || isDone ? 1.0 : 0.6),
-              boxShadow: isDone
-                  ? [
-                      BoxShadow(
-                        color: accent.withValues(alpha: isDark ? 0.16 : 0.09),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ]
-                  : null,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: isDone ? 0.18 : 0.12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(icon, size: 16, color: accent),
-                    ),
-                    const Spacer(),
-                    AnimatedSwitcher(
-                      duration: reduced
-                          ? Duration.zero
-                          : const Duration(milliseconds: 220),
-                      child: isDone
-                          ? Icon(
-                              Icons.check_circle_rounded,
-                              key: const ValueKey('done'),
-                              size: 16,
-                              color: doneColor,
-                            )
-                          : isActive
-                              ? Container(
-                                  key: const ValueKey('active'),
-                                  width: 8,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    color: accent.withValues(
-                                      alpha: pulseHigh ? 1.0 : 0.45,
-                                    ),
-                                    shape: BoxShape.circle,
-                                  ),
-                                )
-                              : const SizedBox(
-                                  key: ValueKey('pending'),
-                                  width: 16,
-                                  height: 16,
-                                ),
-                    ),
-                  ],
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+      decoration: BoxDecoration(
+        color: CuPalette.cardBg(context),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.10)
+              : Colors.black.withValues(alpha: 0.05),
+          width: 0.8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: isDark ? 0.22 : 0.13),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(height: 9),
-                Text(
-                  title,
+                child: Icon(icon, size: 19, color: accent),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                kicker,
+                style: CuType.kicker.copyWith(
+                  fontSize: 10.5,
+                  color: accent,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.35,
+              height: 1.2,
+              color: CuPalette.label(context),
+            ),
+          ),
+          const SizedBox(height: 16),
+          for (var i = 0; i < options.length; i++) ...[
+            if (i > 0) const SizedBox(height: 9),
+            _SetupOptionPill(
+              label: options[i].label,
+              accent: accent,
+              selected: options[i].selected,
+              reduced: reduced,
+              onTap: options[i].onTap,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SetupOptionPill extends StatelessWidget {
+  const _SetupOptionPill({
+    required this.label,
+    required this.accent,
+    required this.selected,
+    required this.reduced,
+    required this.onTap,
+  });
+
+  final String label;
+  final Color accent;
+  final bool selected;
+  final bool reduced;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
+    final bg = selected
+        ? accent.withValues(alpha: isDark ? 0.26 : 0.14)
+        : (isDark ? const Color(0xFF2C2C2E) : const Color(0xFFF2F2F7));
+    final border = selected
+        ? accent
+        : (isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.04));
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 140),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: border, width: selected ? 1.4 : 0.7),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12.2,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.15,
-                    color: CuPalette.label(context),
+                    fontSize: 15,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    color: selected ? accent : CuPalette.label(context),
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w500,
-                    color: CuPalette.secondaryLabel(context),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                for (var i = 0; i < previewBars.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 5),
-                  FractionallySizedBox(
-                    widthFactor: previewBars[i],
-                    alignment: Alignment.centerLeft,
-                    child: AnimatedContainer(
-                      duration: reduced
-                          ? Duration.zero
-                          : const Duration(milliseconds: 360),
-                      height: 4.5,
-                      decoration: BoxDecoration(
-                        color: (isDone ? accent : CuPalette.secondaryLabel(context))
-                            .withValues(alpha: shimmerAlpha),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+              ),
+              if (selected)
+                Icon(Icons.check_circle_rounded, size: 19, color: accent),
+            ],
           ),
         ),
       ),

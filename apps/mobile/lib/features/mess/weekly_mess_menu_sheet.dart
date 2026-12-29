@@ -23,6 +23,8 @@ Future<void> showWeeklyMessMenuSheet(BuildContext context) {
 
 /// Reusable unified vs. Boys/Girls split dish display shared across Home,
 /// Mess QR sheet, and Weekly Mess Menu sheet.
+/// When [preferredStayMode] is `'boys'` or `'girls'`, that row renders first
+/// with a crisp `Your Mess` tag while keeping BOTH menus visible.
 class MessMenuDishLines extends StatelessWidget {
   const MessMenuDishLines({
     super.key,
@@ -30,12 +32,14 @@ class MessMenuDishLines extends StatelessWidget {
     this.unifiedMaxLines = 2,
     this.fontSize = 13,
     this.textColor,
+    this.preferredStayMode = '',
   });
 
   final MealMenuItem item;
   final int unifiedMaxLines;
   final double fontSize;
   final Color? textColor;
+  final String preferredStayMode;
 
   @override
   Widget build(BuildContext context) {
@@ -54,25 +58,31 @@ class MessMenuDishLines extends StatelessWidget {
       );
     }
 
+    final boysRow = _SplitDishRow(
+      tag: 'Boys',
+      tagColor: CuPalette.blue(context),
+      dish: item.boys!.trim(),
+      fontSize: fontSize - 0.5,
+      textColor: fg,
+      isPreferred: preferredStayMode == 'boys',
+    );
+    final girlsRow = _SplitDishRow(
+      tag: 'Girls',
+      tagColor: CuPalette.purple(context),
+      dish: item.girls!.trim(),
+      fontSize: fontSize - 0.5,
+      textColor: fg,
+      isPreferred: preferredStayMode == 'girls',
+    );
+    final girlsFirst = preferredStayMode == 'girls';
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _SplitDishRow(
-          tag: 'Boys',
-          tagColor: CuPalette.blue(context),
-          dish: item.boys!.trim(),
-          fontSize: fontSize - 0.5,
-          textColor: fg,
-        ),
+        girlsFirst ? girlsRow : boysRow,
         const SizedBox(height: 4),
-        _SplitDishRow(
-          tag: 'Girls',
-          tagColor: CuPalette.purple(context),
-          dish: item.girls!.trim(),
-          fontSize: fontSize - 0.5,
-          textColor: fg,
-        ),
+        girlsFirst ? boysRow : girlsRow,
       ],
     );
   }
@@ -85,6 +95,7 @@ class _SplitDishRow extends StatelessWidget {
     required this.dish,
     required this.fontSize,
     required this.textColor,
+    this.isPreferred = false,
   });
 
   final String tag;
@@ -92,6 +103,7 @@ class _SplitDishRow extends StatelessWidget {
   final String dish;
   final double fontSize;
   final Color textColor;
+  final bool isPreferred;
 
   @override
   Widget build(BuildContext context) {
@@ -117,6 +129,25 @@ class _SplitDishRow extends StatelessWidget {
             ),
           ),
         ),
+        if (isPreferred) ...[
+          const SizedBox(width: 5),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: CuPalette.green(context)
+                  .withValues(alpha: isDark ? 0.22 : 0.12),
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Text(
+              'Your Mess',
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                color: CuPalette.green(context),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(width: 7),
         Expanded(
           child: Text(
@@ -125,7 +156,7 @@ class _SplitDishRow extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: fontSize,
-              fontWeight: FontWeight.w500,
+              fontWeight: isPreferred ? FontWeight.w600 : FontWeight.w500,
               color: textColor,
             ),
           ),
@@ -219,14 +250,21 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
     if (mounted) setState(() => _refreshing = false);
   }
 
-  String _timingLabel(_MealMeta meta, {required bool use24Hour}) {
+  String _timingLabel(
+    _MealMeta meta,
+    WeeklyMessMenu? menu,
+    int weekdayIndex, {
+    required bool use24Hour,
+  }) {
+    final override = menu?.timingForDay(meta.key, weekdayIndex);
+    final sMin = override?.startMinutes ?? meta.startMin;
+    final eMin = override?.endMinutes ?? meta.endMin;
     final start = formatClassTime(
-      '${meta.startMin}',
+      '$sMin',
       use24Hour: use24Hour,
-      includePeriod:
-          use24Hour || (meta.startMin ~/ 60 >= 12) != (meta.endMin ~/ 60 >= 12),
+      includePeriod: use24Hour || (sMin ~/ 60 >= 12) != (eMin ~/ 60 >= 12),
     );
-    final end = formatClassTime('${meta.endMin}', use24Hour: use24Hour);
+    final end = formatClassTime('$eMin', use24Hour: use24Hour);
     return '$start – $end';
   }
 
@@ -312,20 +350,11 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
                         ],
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Refresh menu',
+                    CuAnimatedRefreshButton(
+                      tooltip: 'Force refresh menu',
+                      size: 20,
+                      isLoading: _refreshing,
                       onPressed: _refreshing ? null : _refresh,
-                      icon: _refreshing
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              Icons.refresh_rounded,
-                              size: 20,
-                              color: CuPalette.blue(context),
-                            ),
                     ),
                     GestureDetector(
                       onTap: () => Navigator.of(context).pop(),
@@ -347,6 +376,42 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
                 ),
                 const SizedBox(height: 14),
 
+                if (menu != null && menu.notice.isNotEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: CuPalette.orange(context)
+                          .withValues(alpha: isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.campaign_rounded,
+                          size: 16,
+                          color: CuPalette.orange(context),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            menu.notice,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: CuPalette.orange(context),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 // 7-day pill strip (Mon–Sun) with sliding active thumb
                 Container(
                   padding: const EdgeInsets.all(3),
@@ -434,11 +499,17 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
                             for (final meta in _mealMetas)
                               _MealMenuRow(
                                 meta: meta,
-                                timing: _timingLabel(meta, use24Hour: use24),
+                                timing: _timingLabel(
+                                  meta,
+                                  menu,
+                                  _selectedIndex,
+                                  use24Hour: use24,
+                                ),
                                 item: dayMenu.mealByKey(meta.key),
                                 isActive: _selectedIndex == todayIdx &&
                                     mealWindow.isActive &&
                                     mealWindow.mealName.toLowerCase() == meta.key,
+                                preferredStayMode: state.preferences.stayMode,
                               ),
                           ],
                         ),
@@ -516,12 +587,14 @@ class _MealMenuRow extends StatelessWidget {
     required this.timing,
     required this.item,
     required this.isActive,
+    this.preferredStayMode = '',
   });
 
   final _MealMeta meta;
   final String timing;
   final MealMenuItem item;
   final bool isActive;
+  final String preferredStayMode;
 
   @override
   Widget build(BuildContext context) {
@@ -594,6 +667,7 @@ class _MealMenuRow extends StatelessWidget {
                     unifiedMaxLines: 4,
                     fontSize: 13,
                     textColor: CuPalette.label(context),
+                    preferredStayMode: preferredStayMode,
                   ),
               ],
             ),

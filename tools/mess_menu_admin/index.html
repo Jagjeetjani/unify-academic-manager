@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Unify — Mess Menu Studio</title>
+<style>
+  :root {
+    --bg: #f2f2f7;
+    --card: #ffffff;
+    --label: #1c1c1e;
+    --sub: #6c6c70;
+    --sep: rgba(0, 0, 0, 0.08);
+    --blue: #007aff;
+    --green: #34c759;
+    --orange: #ff9500;
+    --purple: #af52de;
+    --red: #ff3b30;
+    --radius: 16px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #000000;
+      --card: #1c1c1e;
+      --label: #ffffff;
+      --sub: #8e8e93;
+      --sep: rgba(255, 255, 255, 0.12);
+    }
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--label); padding: 20px; }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  header h1 { margin: 0; font-size: 26px; letter-spacing: -0.5px; }
+  header p { margin: 2px 0 0; font-size: 13px; color: var(--sub); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { border: 0; border-radius: 11px; padding: 9px 14px; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: opacity .15s; }
+  button:hover { opacity: .88; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .btn-secondary { background: var(--card); color: var(--blue); border: 1px solid var(--sep); }
+  .btn-primary { background: var(--blue); color: #fff; }
+  .btn-publish { background: var(--green); color: #fff; }
+  .grid { display: grid; grid-template-columns: 1.45fr 0.9fr; gap: 18px; align-items: start; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border-radius: var(--radius); padding: 16px; border: 1px solid var(--sep); margin-bottom: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--sub); flex: 1; min-width: 160px; }
+  input[type="text"], input[type="date"], input[type="time"], textarea, select {
+    width: 100%; border-radius: 10px; border: 1px solid var(--sep); background: var(--bg);
+    color: var(--label); padding: 9px 11px; font-size: 14px; outline: none;
+  }
+  textarea { resize: vertical; min-height: 54px; }
+  .segmented { display: inline-flex; background: var(--bg); padding: 3px; border-radius: 11px; border: 1px solid var(--sep); gap: 2px; }
+  .segmented button { background: transparent; color: var(--sub); padding: 6px 12px; font-size: 12.5px; border-radius: 8px; }
+  .segmented button.active { background: var(--blue); color: #fff; }
+  .days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; margin-bottom: 14px; }
+  .days button { background: var(--card); color: var(--label); border: 1px solid var(--sep); padding: 8px 4px; font-size: 12.5px; border-radius: 10px; }
+  .days button.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .meal-box { border: 1px solid var(--sep); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .meal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .meal-head strong { font-size: 15px; }
+  .toggle-inline { font-size: 12px; color: var(--sub); display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .split-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 600px) { .split-grid { grid-template-columns: 1fr; } }
+  .timings-grid { display: grid; grid-template-columns: 110px 1fr 1fr; gap: 8px; align-items: center; font-size: 13px; margin-top: 8px; }
+  .phone { border-radius: 26px; border: 1px solid var(--sep); background: var(--bg); padding: 14px; }
+  .preview-meal { background: var(--card); border-radius: 13px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--sep); }
+  .tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px; margin-right: 5px; }
+  .tag-boys { background: rgba(0,122,255,.15); color: var(--blue); }
+  .tag-girls { background: rgba(175,82,222,.15); color: var(--purple); }
+  .tag-mine { background: rgba(52,199,89,.15); color: var(--green); }
+  .notice-preview { background: rgba(255,149,0,.14); color: var(--orange); font-size: 12px; font-weight: 600; padding: 7px 10px; border-radius: 10px; margin-bottom: 10px; }
+  pre#log { background: #111; color: #b5f4b5; font-size: 11.5px; padding: 10px 12px; border-radius: 11px; overflow: auto; max-height: 150px; margin: 10px 0 0; white-space: pre-wrap; }
+  .err { color: var(--red) !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Unify · Mess Menu Studio</h1>
+      <p>Edit weekly menus, Boys/Girls splits, and timings — publish straight to GitHub.</p>
+    </div>
+    <div class="actions">
+      <button class="btn-secondary" onclick="loadLive()">Load Live Menu</button>
+      <button class="btn-primary" onclick="saveMenu(false)">Save Local</button>
+      <button class="btn-publish" onclick="saveMenu(true)">Publish Live</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <div class="row">
+          <label class="field">Week Of (Monday)
+            <input type="date" id="weekOf" onchange="menu.weekOf=this.value; renderPreview()">
+          </label>
+          <div style="display:flex; flex-direction:column; gap:5px;">
+            <span style="font-size:12px; font-weight:600; color:var(--sub);">Global Mode</span>
+            <div class="segmented">
+              <button id="modeUnified" onclick="setGlobalMode(false)">Same for Both</button>
+              <button id="modeSplit" onclick="setGlobalMode(true)">Split Boys / Girls</button>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <label class="field">Optional Notice / Special Banner
+            <input type="text" id="notice" placeholder="e.g. Special Dinner on Friday · Sunday timings updated" oninput="menu.notice=this.value; renderPreview()">
+          </label>
+        </div>
+      </div>
+
+      <div class="days" id="dayTabs"></div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between; margin-bottom:12px;">
+          <strong id="dayTitle" style="font-size:17px;">Monday</strong>
+          <div class="row" style="gap:6px;">
+            <select id="copyFrom" style="width:auto; padding:6px 10px; font-size:12.5px;"></select>
+            <button class="btn-secondary" style="padding:6px 10px; font-size:12.5px;" onclick="copyDay()">Copy Into Day</button>
+          </div>
+        </div>
+        <div id="mealEditors"></div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <strong style="font-size:15px;">Meal Timings</strong>
+          <div class="segmented">
+            <button id="timeWeekday" class="active" onclick="timingTab='weekday'; renderTimings()">Mon – Fri</button>
+            <button id="timeWeekend" onclick="timingTab='weekend'; renderTimings()">Sat – Sun</button>
+          </div>
+        </div>
+        <div id="timingsEditor"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+          <strong style="font-size:15px;">Live Mobile Preview</strong>
+          <div class="segmented">
+            <button id="prevBoys" class="active" onclick="previewMode='boys'; renderPreview()">Boys</button>
+            <button id="prevGirls" onclick="previewMode='girls'; renderPreview()">Girls</button>
+            <button id="prevDay" onclick="previewMode='dayScholar'; renderPreview()">Day</button>
+          </div>
+        </div>
+        <div class="phone" id="previewPane"></div>
+      </div>
+
+      <div class="card">
+        <strong style="font-size:14px;">Publish Status</strong>
+        <pre id="log">Ready. Edit meals and click Save Local or Publish Live.</pre>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const DAYS = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+const DAY_SHORT = {monday:'Mon',tuesday:'Tue',wednesday:'Wed',thursday:'Thu',friday:'Fri',saturday:'Sat',sunday:'Sun'};
+const MEALS = ['breakfast','lunch','snacks','dinner'];
+const MEAL_LABEL = {breakfast:'Breakfast',lunch:'Lunch',snacks:'Snacks',dinner:'Dinner'};
+
+let menu = {
+  version: 1,
+  weekOf: currentMondayIso(),
+  notice: '',
+  timings: {
+    breakfast:{start:'07:30',end:'09:30'},
+    lunch:{start:'12:00',end:'14:30'},
+    snacks:{start:'16:30',end:'18:00'},
+    dinner:{start:'19:30',end:'21:30'}
+  },
+  weekendTimings: {
+    breakfast:{start:'08:00',end:'10:00'},
+    lunch:{start:'12:30',end:'14:30'},
+    snacks:{start:'16:30',end:'18:00'},
+    dinner:{start:'19:30',end:'21:30'}
+  },
+  days: {}
+};
+let activeDay = 'monday';
+let globalSplit = false;
+let timingTab = 'weekday';
+let previewMode = 'boys';
+
+function currentMondayIso() {
+  const d = new Date();
+  const diff = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - diff);
+  return d.toISOString().slice(0, 10);
+}
+
+function logMsg(msg, isErr=false) {
+  const el = document.getElementById('log');
+  el.textContent = msg;
+  el.classList.toggle('err', isErr);
+}
+
+function ensureShape(data) {
+  const out = Object.assign({}, menu, data || {});
+  out.weekOf = out.weekOf || currentMondayIso();
+  out.notice = out.notice || '';
+  out.timings = Object.assign({}, menu.timings, out.timings || {});
+  out.weekendTimings = Object.assign({}, menu.weekendTimings, out.weekendTimings || {});
+  out.days = out.days || {};
+  DAYS.forEach(d => {
+    out.days[d] = out.days[d] || {};
+    MEALS.forEach(m => {
+      if (out.days[d][m] === undefined || out.days[d][m] === null) out.days[d][m] = '';
+    });
+  });
+  return out;
+}
+
+function fmt12(hhmm) {
+  const [h, m] = (hhmm || '00:00').split(':').map(Number);
+  const p = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return `${h12}:${String(m).padStart(2,'0')} ${p}`;
+}
+
+function setGlobalMode(split) {
+  globalSplit = split;
+  document.getElementById('modeUnified').classList.toggle('active', !split);
+  document.getElementById('modeSplit').classList.toggle('active', split);
+  DAYS.forEach(d => MEALS.forEach(m => {
+    const val = menu.days[d][m];
+    if (split && typeof val === 'string') {
+      menu.days[d][m] = { boys: val, girls: val };
+    } else if (!split && typeof val === 'object' && val !== null) {
+      menu.days[d][m] = val.boys || val.girls || '';
+    }
+  }));
+  renderMeals();
+  renderPreview();
+}
+
+function renderDayTabs() {
+  const el = document.getElementById('dayTabs');
+  el.innerHTML = DAYS.map(d =>
+    `<button class="${d===activeDay?'active':''}" onclick="activeDay='${d}'; renderAll()">${DAY_SHORT[d]}</button>`
+  ).join('');
+  document.getElementById('dayTitle').textContent = activeDay[0].toUpperCase() + activeDay.slice(1);
+  const sel = document.getElementById('copyFrom');
+  sel.innerHTML = DAYS.filter(d => d !== activeDay)
+    .map(d => `<option value="${d}">${d[0].toUpperCase()+d.slice(1)}</option>`).join('');
+}
+
+function copyDay() {
+  const src = document.getElementById('copyFrom').value;
+  if (!src) return;
+  menu.days[activeDay] = JSON.parse(JSON.stringify(menu.days[src]));
+  renderMeals();
+  renderPreview();
+  logMsg(`Copied ${src} into ${activeDay}.`);
+}
+
+function toggleMealSplit(meal, split) {
+  const cur = menu.days[activeDay][meal];
+  if (split) {
+    const txt = typeof cur === 'string' ? cur : (cur.boys || cur.girls || '');
+    menu.days[activeDay][meal] = { boys: txt, girls: txt };
+  } else {
+    const txt = typeof cur === 'string' ? cur : (cur.boys || cur.girls || '');
+    menu.days[activeDay][meal] = txt;
+  }
+  renderMeals();
+  renderPreview();
+}
+
+function updateMeal(meal, side, value) {
+  if (side === 'unified') {
+    menu.days[activeDay][meal] = value;
+  } else {
+    const cur = typeof menu.days[activeDay][meal] === 'object' ? menu.days[activeDay][meal] : {boys:'', girls:''};
+    cur[side] = value;
+    menu.days[activeDay][meal] = cur;
+  }
+  renderPreview();
+}
+
+function renderMeals() {
+  const wrap = document.getElementById('mealEditors');
+  wrap.innerHTML = MEALS.map(m => {
+    const val = menu.days[activeDay][m];
+    const isSplit = typeof val === 'object' && val !== null;
+    const body = isSplit
+      ? `<div class="split-grid">
+          <label class="field">Boys Hostel<textarea oninput="updateMeal('${m}','boys',this.value)">${escapeHtml(val.boys||'')}</textarea></label>
+          <label class="field">Girls Hostel<textarea oninput="updateMeal('${m}','girls',this.value)">${escapeHtml(val.girls||'')}</textarea></label>
+        </div>`
+      : `<label class="field">All Hostels (comma-separated)<textarea oninput="updateMeal('${m}','unified',this.value)">${escapeHtml(val||'')}</textarea></label>`;
+    return `<div class="meal-box">
+      <div class="meal-head">
+        <strong>${MEAL_LABEL[m]}</strong>
+        <label class="toggle-inline">
+          <input type="checkbox" ${isSplit?'checked':''} onchange="toggleMealSplit('${m}', this.checked)">
+          Split Boys / Girls
+        </label>
+      </div>${body}</div>`;
+  }).join('');
+}
+
+function renderTimings() {
+  document.getElementById('timeWeekday').classList.toggle('active', timingTab==='weekday');
+  document.getElementById('timeWeekend').classList.toggle('active', timingTab==='weekend');
+  const map = timingTab === 'weekend' ? menu.weekendTimings : menu.timings;
+  const targetKey = timingTab === 'weekend' ? 'weekendTimings' : 'timings';
+  document.getElementById('timingsEditor').innerHTML = MEALS.map(m => `
+    <div class="timings-grid">
+      <strong>${MEAL_LABEL[m]}</strong>
+      <input type="time" value="${map[m].start}" onchange="menu.${targetKey}.${m}.start=this.value; renderPreview()">
+      <input type="time" value="${map[m].end}" onchange="menu.${targetKey}.${m}.end=this.value; renderPreview()">
+    </div>`).join('');
+}
+
+function renderPreview() {
+  ['prevBoys','prevGirls','prevDay'].forEach(id => document.getElementById(id).classList.remove('active'));
+  document.getElementById(previewMode==='boys'?'prevBoys':previewMode==='girls'?'prevGirls':'prevDay').classList.add('active');
+  const isWeekend = activeDay === 'saturday' || activeDay === 'sunday';
+  const tMap = isWeekend ? menu.weekendTimings : menu.timings;
+  const noticeHtml = menu.notice.trim() ? `<div class="notice-preview">📣 ${escapeHtml(menu.notice)}</div>` : '';
+  const qrNote = previewMode === 'dayScholar'
+    ? `<div style="font-size:11px; color:var(--sub); margin-bottom:8px;">Day Scholar: Mess QR locked · Menu still viewable</div>`
+    : '';
+  const mealsHtml = MEALS.map(m => {
+    const val = menu.days[activeDay][m];
+    const isSplit = typeof val === 'object' && val !== null && (val.boys||'').trim() && (val.girls||'').trim() && val.boys.trim().toLowerCase() !== val.girls.trim().toLowerCase();
+    let dishHtml = '';
+    if (isSplit) {
+      const bRow = `<div><span class="tag tag-boys">Boys</span>${previewMode==='boys'?'<span class="tag tag-mine">Your Mess</span>':''}${escapeHtml(val.boys)}</div>`;
+      const gRow = `<div style="margin-top:4px;"><span class="tag tag-girls">Girls</span>${previewMode==='girls'?'<span class="tag tag-mine">Your Mess</span>':''}${escapeHtml(val.girls)}</div>`;
+      dishHtml = previewMode === 'girls' ? gRow + bRow : bRow + gRow;
+    } else {
+      const txt = typeof val === 'object' && val !== null ? (val.boys || val.girls || '') : (val || '');
+      dishHtml = `<div>${escapeHtml(txt || 'Not listed')}</div>`;
+    }
+    return `<div class="preview-meal">
+      <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px;">
+        <strong style="font-size:13.5px;">${MEAL_LABEL[m]}</strong>
+        <span style="color:var(--sub);">${fmt12(tMap[m].start)} – ${fmt12(tMap[m].end)}</span>
+      </div>
+      <div style="font-size:12.5px;">${dishHtml}</div>
+    </div>`;
+  }).join('');
+  document.getElementById('previewPane').innerHTML = `
+    <div style="font-size:11px; color:var(--sub); font-weight:700; margin-bottom:4px;">WEEK OF ${escapeHtml(menu.weekOf)} · ${activeDay.toUpperCase()}</div>
+    ${qrNote}${noticeHtml}${mealsHtml}`;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function renderAll() {
+  document.getElementById('weekOf').value = menu.weekOf;
+  document.getElementById('notice').value = menu.notice || '';
+  document.getElementById('modeUnified').classList.toggle('active', !globalSplit);
+  document.getElementById('modeSplit').classList.toggle('active', globalSplit);
+  renderDayTabs();
+  renderMeals();
+  renderTimings();
+  renderPreview();
+}
+
+async function init() {
+  const res = await fetch('/api/menu');
+  const json = await res.json();
+  if (json.ok) {
+    menu = ensureShape(json.menu);
+    logMsg(`Loaded local menu. Live feed: ${json.liveUrl}`);
+  }
+  renderAll();
+}
+
+async function loadLive() {
+  logMsg('Fetching live mess_menu.json from GitHub...');
+  const res = await fetch('/api/load-live', { method: 'POST' });
+  const json = await res.json();
+  if (json.ok) {
+    menu = ensureShape(json.menu);
+    renderAll();
+    logMsg('Loaded live menu from GitHub.');
+  } else {
+    logMsg(json.error || 'Failed to load live menu.', true);
+  }
+}
+
+async function saveMenu(publish) {
+  const endpoint = publish ? '/api/publish' : '/api/save';
+  logMsg(publish ? 'Validating & publishing to GitHub...' : 'Saving locally...');
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(menu),
+  });
+  const json = await res.json();
+  if (json.ok) {
+    menu = ensureShape(json.menu);
+    renderAll();
+    logMsg(json.log || 'Done.');
+  } else {
+    logMsg(json.error || 'Operation failed.', true);
+  }
+}
+
+init();
+</script>
+</body>
+</html>

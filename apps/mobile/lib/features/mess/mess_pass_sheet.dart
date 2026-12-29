@@ -52,9 +52,9 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final wantsBoost =
-        ref.read(appControllerProvider).preferences.messMaxBrightness;
-    if (wantsBoost) {
+    final prefs = ref.read(appControllerProvider).preferences;
+    if (prefs.isDayScholar) return;
+    if (prefs.messMaxBrightness) {
       _applyBrightnessBoost();
     }
     _fetchToken();
@@ -74,6 +74,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (ref.read(appControllerProvider).preferences.isDayScholar) return;
     if (state == AppLifecycleState.resumed) {
       if (!_isResumed) {
         _isResumed = true;
@@ -179,6 +180,104 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
     final prefs = state.preferences;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final isDark = CuPalette.isDark(context);
+
+    if (prefs.isDayScholar) {
+      return Container(
+        decoration: BoxDecoration(
+          color: CuPalette.cardBg(context),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          border: Border.all(
+            color: isDark ? CuPalette.cardBorder(context) : Colors.transparent,
+            width: 0.6,
+          ),
+        ),
+        padding: EdgeInsets.fromLTRB(20, 10, 20, 24 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 38,
+                height: 4.5,
+                margin: const EdgeInsets.only(bottom: 18),
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(context),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+            Center(
+              child: Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(context),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.qr_code_2_rounded,
+                  size: 28,
+                  color: CuPalette.secondaryLabel(context),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Hostel residents only',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
+                color: CuPalette.label(context),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Hostel residents only — switch in Settings if you move to a hostel',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13.5,
+                height: 1.35,
+                color: CuPalette.secondaryLabel(context),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: CuPalette.blue(context),
+                foregroundColor: Colors.white,
+                minimumSize: const Size.fromHeight(48),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(13),
+                ),
+              ),
+              onPressed: () {
+                Navigator.of(context).pop();
+                context.push('/profile');
+              },
+              icon: const Icon(Icons.badge_rounded, size: 19),
+              label: const Text(
+                'Open Digital ID',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                context.push('/settings');
+              },
+              child: const Text('Change stay mode in Settings'),
+            ),
+          ],
+        ),
+      );
+    }
+
     final profile = state.snapshot?.profile;
     final hostel = state.snapshot?.hostel;
     final meal = resolveActiveMealWindow(
@@ -207,7 +306,6 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
     final mealPillText = meal.isActive
         ? '${meal.mealName} · ${meal.remainingLabel}'
         : 'Next · ${meal.nextMealLabel} ${meal.nextMealTime}';
-    final isDark = CuPalette.isDark(context);
     final mealColor =
         meal.isActive ? CuPalette.green(context) : CuPalette.blue(context);
     final tokenStatusText = _token?.isDemo == true
@@ -218,7 +316,6 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
     final tokenDotColor = _token?.isDemo == true
         ? CuPalette.info
         : (_token != null ? CuPalette.safe : Colors.black38);
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Container(
       constraints: BoxConstraints(

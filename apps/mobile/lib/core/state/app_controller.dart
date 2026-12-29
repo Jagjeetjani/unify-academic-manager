@@ -25,6 +25,7 @@ class AppState {
     this.isInitialized = false,
     this.isSyncing = false,
     this.isFirstLoginSync = false,
+    this.firstLoginDataReady = false,
     this.isProbeRunning = false,
     this.syncStage = '',
     this.syncProgress = 0.0,
@@ -49,6 +50,8 @@ class AppState {
   /// Stays `true` across any route/widget rebuild during initial CUIMS sign-in
   /// and all 4 Phase-1 stages until Home is ready.
   final bool isFirstLoginSync;
+  /// True once CUIMS Phase-1 finishes while interactive setup cards are open.
+  final bool firstLoginDataReady;
   final bool isProbeRunning;
   final String syncStage;
   final double syncProgress;
@@ -84,6 +87,7 @@ class AppState {
     bool? isInitialized,
     bool? isSyncing,
     bool? isFirstLoginSync,
+    bool? firstLoginDataReady,
     bool? isProbeRunning,
     String? syncStage,
     double? syncProgress,
@@ -109,6 +113,7 @@ class AppState {
         isInitialized: isInitialized ?? this.isInitialized,
         isSyncing: isSyncing ?? this.isSyncing,
         isFirstLoginSync: isFirstLoginSync ?? this.isFirstLoginSync,
+        firstLoginDataReady: firstLoginDataReady ?? this.firstLoginDataReady,
         isProbeRunning: isProbeRunning ?? this.isProbeRunning,
         syncStage: syncStage ?? this.syncStage,
         syncProgress: syncProgress ?? this.syncProgress,
@@ -159,6 +164,18 @@ class AppController extends StateNotifier<AppState> {
   final MessMenuService _messMenuService = const MessMenuService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
+  bool _firstLoginUserDone = false;
+  Completer<void>? _firstLoginEnterCompleter;
+
+  /// Called when the user finishes all 4 interactive setup cards, taps `Skip`,
+  /// or taps `Enter Unify ->`. Releases the smart handoff straight into Home.
+  void completeFirstLoginSetup() {
+    _firstLoginUserDone = true;
+    final c = _firstLoginEnterCompleter;
+    if (c != null && !c.isCompleted) {
+      c.complete();
+    }
+  }
 
   static const Duration kManualRefreshCooldown = Duration(seconds: 60);
   static const Duration kBackgroundQueueSpacing = Duration(milliseconds: 4500);
@@ -548,12 +565,15 @@ class AppController extends StateNotifier<AppState> {
     }
     final adapter = _createLiveAdapter(bundle) as CuimsMohaliAdapter;
     _activeAdapter = adapter;
+    _firstLoginUserDone = false;
+    _firstLoginEnterCompleter = Completer<void>();
     // Keep `isFirstLoginSync` inside AppState so GoRouter/LoginPage rebuilds
     // can NEVER drop FirstLoginSyncView back to the login button mid-sync.
     state = state.copyWith(
       isSyncing: true,
       isFirstLoginSync: true,
-      syncStage: 'Verifying session...',
+      firstLoginDataReady: false,
+      syncStage: 'Verifying session…',
       syncProgress: 0.25,
       clearError: true,
       syncWarnings: const [],
@@ -656,24 +676,35 @@ class AppController extends StateNotifier<AppState> {
       await _persistCookiesIfLive(adapter);
       final snap = res.dataOrNull!;
       final prevSnap = state.isDemoMode ? null : state.snapshot;
-      _db?.savePreferences(updatedPrefs);
-      final nextPrefs = _recordSyncDiffForPrefs(updatedPrefs, prevSnap, snap);
-      final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
-      final alerts = await _db?.listAlerts() ?? const [];
       await _markSectionsSynced(['attendance', 'timetable', 'notices']);
 
-      // Show completed 4-card Bento assembly briefly before dissolving into Home.
+      // Smart handoff: turn top pill green and wait cleanly if the user is
+      // still answering setup cards; otherwise transition immediately into Home.
       state = state.copyWith(
         isFirstLoginSync: true,
-        syncStage: 'Workspace ready',
+        firstLoginDataReady: true,
+        syncStage: 'Workspace Ready ✓',
         syncProgress: 1.0,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (!_firstLoginUserDone) {
+        final waiter = _firstLoginEnterCompleter;
+        if (waiter != null && !waiter.isCompleted) {
+          await waiter.future;
+        }
+      }
       if (!mounted) return true;
+
+      // Preserve every preference the user just tapped during interactive setup!
+      final finalPrefs = state.preferences.copyWith(portalId: 'cuims_mohali');
+      _db?.savePreferences(finalPrefs);
+      final nextPrefs = _recordSyncDiffForPrefs(finalPrefs, prevSnap, snap);
+      final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
+      final alerts = await _db?.listAlerts() ?? const [];
 
       state = state.copyWith(
         isSyncing: false,
         isFirstLoginSync: false,
+        firstLoginDataReady: false,
         snapshot: snap,
         preferences: nextPrefs,
         syncStage: '',
@@ -681,6 +712,8 @@ class AppController extends StateNotifier<AppState> {
         alerts: alerts,
         syncWarnings: snap.syncWarnings,
       );
+      _firstLoginEnterCompleter = null;
+      _firstLoginUserDone = false;
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
       unawaited(refreshMessMenu());
       unawaited(
@@ -2043,6 +2076,7 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> signOut({bool wipeLocalData = false}) async {
     _cancelBackgroundQueue();
+    completeFirstLoginSetup();
     _sectionLastSyncedAt.clear();
     if (_syncTimestampsFile != null && await _syncTimestampsFile!.exists()) {
       try {

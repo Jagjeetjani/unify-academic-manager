@@ -416,6 +416,85 @@ class SettingsPage extends ConsumerWidget {
     );
   }
 
+  static String _stayModeLabel(String mode) => switch (mode) {
+        'boys' => 'Boys Hostel',
+        'girls' => 'Girls Hostel',
+        'dayScholar' => 'Day Scholar',
+        _ => 'Not set',
+      };
+
+  Future<void> _showStayModeSheet(
+    BuildContext context,
+    AppPreferences prefs,
+    AppController ctrl,
+  ) {
+    HapticFeedback.selectionClick();
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+        decoration: BoxDecoration(
+          color: CuPalette.cardBg(ctx),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: CuPalette.cardBorder(ctx),
+            width: 0.6,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: CuPalette.secondaryFill(ctx),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            Text(
+              'Hostel & Mess',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: CuPalette.label(ctx),
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final opt in const [
+              ('boys', 'Boys Hostel', Icons.home_work_rounded),
+              ('girls', 'Girls Hostel', Icons.home_work_outlined),
+              ('dayScholar', 'Day Scholar', Icons.directions_bus_rounded),
+            ])
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CuAppIconBadge(
+                  icon: opt.$3,
+                  color: CuPalette.blue(ctx),
+                  size: 28,
+                  iconSize: 16,
+                ),
+                title: Text(opt.$2),
+                trailing: prefs.stayMode == opt.$1
+                    ? Icon(Icons.check_rounded, color: CuPalette.blue(ctx))
+                    : null,
+                onTap: () {
+                  ctrl.updatePreferences(prefs.copyWith(stayMode: opt.$1));
+                  Navigator.pop(ctx);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   static String _relativeSyncTime(DateTime? dt) {
     if (dt == null) return 'Not synced';
     final diff = DateTime.now().difference(dt);
@@ -631,29 +710,73 @@ class SettingsPage extends ConsumerWidget {
                       ctrl.updatePreferences(prefs.copyWith(hideCgpa: v)),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: CuAppIconBadge(
-                    icon: Icons.wb_sunny_rounded,
-                    color: CuPalette.orange(context),
-                    size: 28,
-                    iconSize: 16,
+              InkWell(
+                onTap: () => _showStayModeSheet(context, prefs, ctrl),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
                   ),
-                  title: Text(
-                    'Mess QR Max Brightness',
-                    style: CuType.rowTitle.copyWith(
-                      fontSize: 15,
-                      color: CuPalette.label(context),
-                    ),
-                  ),
-                  value: prefs.messMaxBrightness,
-                  onChanged: (v) => ctrl.updatePreferences(
-                    prefs.copyWith(messMaxBrightness: v),
+                  child: Row(
+                    children: [
+                      CuAppIconBadge(
+                        icon: Icons.home_work_rounded,
+                        color: CuPalette.blue(context),
+                        size: 28,
+                        iconSize: 16,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Hostel & Mess',
+                          style: CuType.rowTitle.copyWith(
+                            fontSize: 15,
+                            color: CuPalette.label(context),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _stayModeLabel(prefs.stayMode),
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: CuPalette.secondaryLabel(context),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: CuPalette.tertiaryLabel(context),
+                      ),
+                    ],
                   ),
                 ),
               ),
+              if (!prefs.isDayScholar)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: CuAppIconBadge(
+                      icon: Icons.wb_sunny_rounded,
+                      color: CuPalette.orange(context),
+                      size: 28,
+                      iconSize: 16,
+                    ),
+                    title: Text(
+                      'Mess QR Max Brightness',
+                      style: CuType.rowTitle.copyWith(
+                        fontSize: 15,
+                        color: CuPalette.label(context),
+                      ),
+                    ),
+                    value: prefs.messMaxBrightness,
+                    onChanged: (v) => ctrl.updatePreferences(
+                      prefs.copyWith(messMaxBrightness: v),
+                    ),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: SwitchListTile.adaptive(

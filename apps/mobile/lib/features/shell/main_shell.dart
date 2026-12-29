@@ -197,33 +197,52 @@ class _MainShellState extends ConsumerState<MainShell>
                             Opacity(opacity: opacity, child: child),
                         child: widget.navigationShell,
                       ),
-                // Authentic iOS 26 Floating Liquid Glass Dock (Option C: Icon-only inactive + expanding active pill)
+                // Authentic iOS 26 Floating Liquid Glass Dock (TextPainter adaptive active pill; hides Mess QR for Day Scholars)
                 Positioned(
                   left: 12,
                   right: 12,
                   bottom: 12 + bottomInset,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _LiquidGlassTabCapsule(
-                          selectedIndex: widget.navigationShell.currentIndex,
-                          unreadMoreCount: badges,
-                          onSelect: (idx) {
-                            HapticFeedback.selectionClick();
-                            widget.navigationShell.goBranch(
-                              idx,
-                              initialLocation:
-                                  idx == widget.navigationShell.currentIndex,
-                            );
-                          },
+                  child: state.preferences.isDayScholar
+                      ? Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 380),
+                            child: _LiquidGlassTabCapsule(
+                              selectedIndex: widget.navigationShell.currentIndex,
+                              unreadMoreCount: badges,
+                              onSelect: (idx) {
+                                HapticFeedback.selectionClick();
+                                widget.navigationShell.goBranch(
+                                  idx,
+                                  initialLocation: idx ==
+                                      widget.navigationShell.currentIndex,
+                                );
+                              },
+                            ),
+                          ),
+                        )
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: _LiquidGlassTabCapsule(
+                                selectedIndex:
+                                    widget.navigationShell.currentIndex,
+                                unreadMoreCount: badges,
+                                onSelect: (idx) {
+                                  HapticFeedback.selectionClick();
+                                  widget.navigationShell.goBranch(
+                                    idx,
+                                    initialLocation: idx ==
+                                        widget.navigationShell.currentIndex,
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _LiquidGlassQrButton(
+                              onTap: () => showMessPassSheet(context),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      _LiquidGlassQrButton(
-                        onTap: () => showMessPassSheet(context),
-                      ),
-                    ],
-                  ),
                 ),
               ],
             ),
@@ -298,13 +317,39 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
               border: Border.all(color: border, width: 0.8),
             ),
             child: LayoutBuilder(
-              builder: (_, constraints) {
+              builder: (ctx, constraints) {
                 final totalW = constraints.maxWidth;
-                // Keep every inactive icon-only target >= 44dp wide while giving
-                // the active pill generous room for Icon + Label with zero clipping.
-                final inactiveW = (totalW * 0.145).clamp(44.0, 52.0);
-                final activeW = (totalW - inactiveW * (_items.length - 1))
-                    .clamp(44.0, totalW);
+                final activeLabel = _items[activeIdx].$3;
+                final labelStyle = TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -0.2,
+                  height: 1.05,
+                );
+                // Measure exact intrinsic width of active label via TextPainter
+                // so short tabs (`Home`, `More`) sit snugly while longer tabs
+                // (`Attendance`, `Academics`) get generous breathing room.
+                final tp = TextPainter(
+                  text: TextSpan(text: activeLabel, style: labelStyle),
+                  maxLines: 1,
+                  textDirection: Directionality.of(ctx),
+                  textScaler: MediaQuery.textScalerOf(ctx),
+                )..layout();
+                final measuredLabelW = tp.width;
+                tp.dispose();
+                const iconW = 19.0;
+                const iconLabelGap = 6.0;
+                const pillHorizontalPadding = 26.0; // 13dp each side
+                final rawActiveW = iconW +
+                    iconLabelGap +
+                    measuredLabelW +
+                    pillHorizontalPadding;
+                final minInactiveW = 44.0;
+                final maxActiveW = (totalW - minInactiveW * (_items.length - 1))
+                    .clamp(72.0, totalW);
+                final activeW = rawActiveW.clamp(72.0, maxActiveW);
+                final inactiveW =
+                    (totalW - activeW) / (_items.length - 1);
 
                 final leftOffsets = <double>[];
                 var cursor = 0.0;
@@ -415,6 +460,7 @@ class _GlassTabItem extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      excludeSemantics: true,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,

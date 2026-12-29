@@ -35,6 +35,7 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (ref.read(appControllerProvider).preferences.isDayScholar) return;
     _fetch();
     _startTimers();
   }
@@ -48,6 +49,7 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (ref.read(appControllerProvider).preferences.isDayScholar) return;
     if (state == AppLifecycleState.resumed) {
       if (!_isResumed) {
         _isResumed = true;
@@ -131,6 +133,53 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
+    if (state.preferences.isDayScholar) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Mess Meal Code')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: CuGroupedCard(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.qr_code_2_rounded,
+                    size: 40,
+                    color: CuPalette.secondaryLabel(context),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Hostel residents only',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Hostel residents only — switch in Settings if you move to a hostel',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: () => context.push('/profile'),
+                    icon: const Icon(Icons.badge_rounded, size: 18),
+                    label: const Text('Open Digital ID'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final hostel = state.snapshot?.hostel;
     final token = _token;
     final progress = (_secondsToRefresh / _pollIntervalSeconds).clamp(0.0, 1.0);

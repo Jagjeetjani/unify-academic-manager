@@ -4,14 +4,10 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'mess_menu_models.dart';
 
-/// Single remote endpoint constant for Unify's anonymous weekly mess menu JSON.
-///
-/// To go live, host `mess_menu.json` on a static HTTPS URL and paste it below, e.g.:
-/// - `https://raw.githubusercontent.com/<owner>/<repo>/main/mess_menu.json`
-/// - `https://<project>.vercel.app/mess_menu.json`
-///
-/// Leave empty (`''`) to operate purely from the local cache + bundled asset.
-const String kMessMenuRemoteUrl = '';
+/// Public anonymous raw GitHub feed for Unify's weekly mess menu JSON.
+/// Updated via `tools/mess_menu_admin/` (no GitHub token required on mobile).
+const String kMessMenuRemoteUrl =
+    'https://raw.githubusercontent.com/Jagjeetjani/unify-mess-menu/main/mess_menu.json';
 
 const Duration kMessMenuCacheTtl = Duration(hours: 6);
 const Duration kMessMenuRequestTimeout = Duration(seconds: 8);
@@ -120,8 +116,16 @@ class MessMenuService {
 
     final url = remoteUrl.trim();
     if (url.startsWith('https://')) {
-      final uri = Uri.tryParse(url);
-      if (uri != null && uri.scheme == 'https' && uri.host.isNotEmpty) {
+      final baseUri = Uri.tryParse(url);
+      if (baseUri != null &&
+          baseUri.scheme == 'https' &&
+          baseUri.host.isNotEmpty) {
+        final uri = forceRefresh
+            ? baseUri.replace(queryParameters: {
+                ...baseUri.queryParameters,
+                't': '${refNow.millisecondsSinceEpoch}',
+              })
+            : baseUri;
         try {
           final getter = _httpGet ?? _defaultHttpGet;
           final body = await getter(uri, timeout);

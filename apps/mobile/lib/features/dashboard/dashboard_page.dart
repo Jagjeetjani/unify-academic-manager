@@ -115,8 +115,9 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final use24Hour = prefs.use24HourTime;
     final now = DateTime.now();
 
-    final hasHostelMess = snap.hostel?.isAllocated == true ||
-        (snap.hostel?.messName.trim().isNotEmpty ?? false);
+    final hasHostelMess = !prefs.isDayScholar &&
+        (snap.hostel?.isAllocated == true ||
+            (snap.hostel?.messName.trim().isNotEmpty ?? false));
     final heroCards = HomeContextResolver.resolve(
       now: now,
       timetableEntries: snap.timetable,

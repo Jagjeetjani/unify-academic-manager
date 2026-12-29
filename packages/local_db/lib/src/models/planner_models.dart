@@ -104,6 +104,7 @@ class AppPreferences {
     this.lastSyncChangesAtIso = '',
     this.cachedMessMenuJson,
     this.messMenuFetchedAtIso = '',
+    this.stayMode = '',
   });
 
   final double targetAttendance;
@@ -132,6 +133,10 @@ class AppPreferences {
   final Map<String, dynamic>? cachedMessMenuJson;
   /// ISO-8601 timestamp of the last successful remote mess menu fetch.
   final String messMenuFetchedAtIso;
+  /// Valid values: `''` (unset / hostel-enabled), `'boys'`, `'girls'`, `'dayScholar'`.
+  final String stayMode;
+
+  bool get isDayScholar => stayMode == 'dayScholar';
 
   AppPreferences copyWith({
     double? targetAttendance,
@@ -156,6 +161,7 @@ class AppPreferences {
     Map<String, dynamic>? cachedMessMenuJson,
     bool clearCachedMessMenu = false,
     String? messMenuFetchedAtIso,
+    String? stayMode,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -182,7 +188,15 @@ class AppPreferences {
             ? null
             : (cachedMessMenuJson ?? this.cachedMessMenuJson),
         messMenuFetchedAtIso: messMenuFetchedAtIso ?? this.messMenuFetchedAtIso,
+        stayMode: _normalizeStayMode(stayMode ?? this.stayMode),
       );
+
+  static String _normalizeStayMode(String raw) => switch (raw.trim().toLowerCase()) {
+        'boys' => 'boys',
+        'girls' => 'girls',
+        'dayscholar' || 'day_scholar' || 'day scholar' => 'dayScholar',
+        _ => '',
+      };
 
   static String _normalizeMessPassMode(String raw) => switch (raw.trim().toLowerCase()) {
         'qr' => 'qr',
@@ -212,6 +226,7 @@ class AppPreferences {
         'lastSyncChangesAtIso': lastSyncChangesAtIso,
         'cachedMessMenuJson': cachedMessMenuJson,
         'messMenuFetchedAtIso': messMenuFetchedAtIso,
+        'stayMode': _normalizeStayMode(stayMode),
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -260,5 +275,6 @@ class AppPreferences {
               )
             : null,
         messMenuFetchedAtIso: j['messMenuFetchedAtIso'] as String? ?? '',
+        stayMode: _normalizeStayMode(j['stayMode'] as String? ?? ''),
       );
 }

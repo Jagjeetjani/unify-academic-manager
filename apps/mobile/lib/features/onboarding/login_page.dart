@@ -333,6 +333,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   key: const ValueKey('first_login_setup'),
                   stage: state.syncStage,
                   progress: state.syncProgress,
+                  phase1Complete: state.firstLoginDataReady,
+                  preferences: state.preferences,
+                  onUpdatePreferences: (next) => ref
+                      .read(appControllerProvider.notifier)
+                      .updatePreferences(next),
+                  onCompleteSetup: () => ref
+                      .read(appControllerProvider.notifier)
+                      .completeFirstLoginSetup(),
                 )
               : LayoutBuilder(
           key: const ValueKey('login_form'),
