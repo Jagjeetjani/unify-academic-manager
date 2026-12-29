@@ -55,6 +55,16 @@ class _TestAppController extends AppController {
       );
 }
 
+class _BootTestAppController extends _TestAppController {
+  _BootTestAppController(super.initial, this._targetState);
+  final AppState _targetState;
+
+  @override
+  Future<void> bootstrap() async {
+    state = _targetState;
+  }
+}
+
 void main() {
   testWidgets('UnifyLogoMark renders cleanly across animation phases', (tester) async {
     for (final p in [0.0, 0.5, 1.0]) {
@@ -1947,7 +1957,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Boot-to-Home Style A diagonal entrance animates once at 360dp & 393dp without replaying on tab switches', (tester) async {
+  testWidgets('Pass 3M depth-pull cold boot, unified Home plane & GPU-safe two-layer dock settle at 360dp & 393dp', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
@@ -1962,53 +1972,131 @@ void main() {
       tester.view.physicalSize = Size(width, 852);
       tester.view.devicePixelRatio = 1.0;
 
-      await tester.pumpWidget(
-        ProviderScope(
-          key: ValueKey('boot-entrance-$width'),
-          overrides: [
-            homeEntranceSeqProvider.overrideWith((ref) => 1),
-            appControllerProvider.overrideWith(
-              (_) => _TestAppController(
-                AppState(
-                  isInitialized: true,
-                  bundle: PortalBundle.cuimsDefault(),
-                  snapshot: snap,
-                  preferences: const AppPreferences(
-                    portalId: 'cuims_demo',
-                    stayMode: 'boys',
-                  ),
-                ),
-              ),
-            ),
-          ],
-          child: const CuPulseApp(),
+      late WidgetRef capturedRef;
+      final hydrated = AppState(
+        isInitialized: true,
+        bundle: PortalBundle.cuimsDefault(),
+        snapshot: snap,
+        preferences: const AppPreferences(
+          portalId: 'cuims_demo',
+          stayMode: 'boys',
         ),
       );
 
-      // Step through 420ms Beats 1..4 cleanly without hanging
-      await tester.pump(const Duration(milliseconds: 120));
-      // Dock BackdropFilter MUST NOT be wrapped in Opacity/FadeTransition inside MainShell
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('boot-3m-$width'),
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _BootTestAppController(
+                const AppState(isInitialized: false),
+                hydrated,
+              ),
+            ),
+          ],
+          child: Consumer(
+            builder: (_, ref, child) {
+              capturedRef = ref;
+              return child!;
+            },
+            child: const CuPulseApp(),
+          ),
+        ),
+      );
+
+      // Let bootstrap() mount MainShell/DashboardPage underneath UnifyBootScreen
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(MainShell), findsOneWidget);
+      expect(find.byKey(const ValueKey('boot-exit-scale')), findsOneWidget);
+      expect(capturedRef.read(homeEntranceSeqProvider), 0);
+
+      // Advance through UnifyBootScreen (1150ms) to begin 220ms depth-pull exit
+      await tester.pump(const Duration(milliseconds: 1120));
+      // Pump to ~45% of 220ms dissolve (100ms): early overlap must have fired!
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(capturedRef.read(homeEntranceSeqProvider), 1);
+
+      final exitOpacity = tester
+          .widget<Opacity>(find.byKey(const ValueKey('boot-exit-opacity')))
+          .opacity;
+      final exitScale = tester
+          .widget<Transform>(find.byKey(const ValueKey('boot-exit-scale')))
+          .transform
+          .getMaxScaleOnAxis();
+      expect(exitOpacity, lessThan(1.0));
+      expect(exitScale, greaterThan(1.0));
+      expect(exitScale, lessThanOrEqualTo(1.08));
+
+      // Overlay must ignore pointer events immediately during dissolve
+      final bootIgnore = tester.widget<IgnorePointer>(
+        find.ancestor(
+          of: find.byKey(const ValueKey('boot-exit-opacity')),
+          matching: find.byType(IgnorePointer),
+        ).first,
+      );
+      expect(bootIgnore.ignoring, isTrue);
+
+      // Dock BackdropFilter MUST NOT have Opacity/FadeTransition ancestors in MainShell
       final dockTransform = find.byKey(const ValueKey('liquid-dock-transform'));
       expect(dockTransform, findsOneWidget);
-      final dockAncestorsInShellOpacity = find.descendant(
-        of: find.byType(MainShell),
-        matching: find.ancestor(
-          of: dockTransform,
-          matching: find.byType(Opacity),
+      expect(
+        find.descendant(
+          of: find.byType(MainShell),
+          matching: find.ancestor(
+            of: dockTransform,
+            matching: find.byType(Opacity),
+          ),
         ),
+        findsNothing,
       );
-      final dockAncestorsInShellFade = find.descendant(
-        of: find.byType(MainShell),
-        matching: find.ancestor(
-          of: dockTransform,
-          matching: find.byType(FadeTransition),
+      expect(
+        find.descendant(
+          of: find.byType(MainShell),
+          matching: find.ancestor(
+            of: dockTransform,
+            matching: find.byType(FadeTransition),
+          ),
         ),
+        findsNothing,
       );
-      expect(dockAncestorsInShellOpacity, findsNothing);
-      expect(dockAncestorsInShellFade, findsNothing);
-      await tester.pump(const Duration(milliseconds: 160));
+
+      // Finish exit + 280ms unified Home plane + 305ms dock settle
       await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('boot-exit-scale')), findsNothing);
+      expect(find.byKey(const ValueKey('home-unified-plane')), findsOneWidget);
+      expect(
+        tester
+            .widget<Opacity>(find.byKey(const ValueKey('home-plane-opacity')))
+            .opacity,
+        equals(1.0),
+      );
+      expect(
+        tester
+            .widget<Transform>(find.byKey(const ValueKey('home-plane-scale')))
+            .transform
+            .getMaxScaleOnAxis(),
+        equals(1.0),
+      );
+      expect(
+        tester
+            .widget<Transform>(
+                find.byKey(const ValueKey('home-plane-translate')))
+            .transform
+            .getTranslation()
+            .y,
+        equals(0.0),
+      );
+      expect(
+        tester
+            .widget<Transform>(dockTransform)
+            .transform
+            .getTranslation()
+            .y,
+        equals(0.0),
+      );
 
       for (final label in const [
         'Digital ID',
@@ -2025,24 +2113,58 @@ void main() {
       expect(find.byIcon(Icons.qr_code_2_rounded), findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      // Switch away to Attendance and back to Home -> must stay settled (no replay)
+      // Switch away to Attendance and back to Home -> unified plane stays settled (no replay)
       await tester.tap(find.bySemanticsLabel('Attendance').last);
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Home').last);
       await tester.pump(const Duration(milliseconds: 60));
-      final homeTitleOpacity = tester
-          .widgetList<Opacity>(
-            find.ancestor(
-              of: find.text('Home').first,
-              matching: find.byType(Opacity),
-            ),
-          )
-          .map((o) => o.opacity);
-      for (final op in homeTitleOpacity) {
-        expect(op, greaterThanOrEqualTo(0.7));
-      }
+      expect(
+        tester
+            .widget<Opacity>(find.byKey(const ValueKey('home-plane-opacity')))
+            .opacity,
+        equals(1.0),
+      );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
+
+    // Reduced-motion cold boot settles immediately without waiting for dissolve
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('boot-3m-reduced'),
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _BootTestAppController(
+              const AppState(isInitialized: false),
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(
+                  portalId: 'cuims_demo',
+                  stayMode: 'boys',
+                ),
+              ),
+            ),
+          ),
+        ],
+        child: const MediaQuery(
+          data: MediaQueryData(
+            size: Size(393, 852),
+            disableAnimations: true,
+          ),
+          child: CuPulseApp(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('boot-exit-scale')), findsNothing);
+    expect(
+      tester
+          .widget<Opacity>(find.byKey(const ValueKey('home-plane-opacity')))
+          .opacity,
+      equals(1.0),
+    );
+    expect(tester.takeException(), isNull);
   });
 }

@@ -73,41 +73,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
     super.dispose();
   }
 
-  Widget _entranceWrap({
-    required Animation<double> anim,
-    required bool reduced,
-    required double startMs,
-    required double endMs,
-    double offsetY = 0.0,
-    double scaleFrom = 1.0,
-    Curve curve = kUnifyGlideCurve,
-    required Widget child,
-  }) {
-    if (reduced) return child;
-    return AnimatedBuilder(
-      animation: anim,
-      child: child,
-      builder: (_, c) {
-        final master = anim.value;
-        final glide = master >= 0.999
-            ? 1.0
-            : entranceBeat(master, startMs, endMs, curve: curve);
-        return Opacity(
-          opacity: glide.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(0, (1.0 - glide) * offsetY),
-            child: scaleFrom == 1.0
-                ? c
-                : Transform.scale(
-                    scale: scaleFrom + (1.0 - scaleFrom) * glide,
-                    child: c,
-                  ),
-          ),
-        );
-      },
-    );
-  }
-
   Color _toneColor(BuildContext context, HomeAccentTone tone) => switch (tone) {
         HomeAccentTone.red => CuPalette.red(context),
         HomeAccentTone.blue => CuPalette.blue(context),
@@ -244,38 +209,17 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
     final entranceAnim =
         _entranceCtrl ?? const AlwaysStoppedAnimation<double>(1.0);
 
-    Widget wrapTile(int row, int col, Widget tile) {
-      // Beat 2 (0.08..0.72 -> 34..302ms): critically damped Style A diagonal ripple
-      final delay = (row + col) * 18.0;
-      return _entranceWrap(
-        anim: entranceAnim,
-        reduced: reduced,
-        startMs: 34.0 + delay,
-        endMs: 230.0 + delay,
-        offsetY: 10.0,
-        scaleFrom: 0.95,
-        child: RepaintBoundary(child: tile),
-      );
-    }
-
-    return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: RefreshIndicator(
-          onRefresh: ctrl.refreshSnapshot,
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
-            children: [
-              // Beat 1 (0.00..0.48) — Header settles downward (-4dp -> 0, fade)
-              _entranceWrap(
-                anim: entranceAnim,
-                reduced: reduced,
-                startMs: 0,
-                endMs: 185,
-                offsetY: -4.0,
-                child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
+    final homeContent = SafeArea(
+      bottom: false,
+      child: RefreshIndicator(
+        onRefresh: ctrl.refreshSnapshot,
+        child: ListView(
+          padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
+          children: [
+            // Header: Date + Sync kicker, Home title, and exactly 2 System Blue icons
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -324,68 +268,51 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                     ),
                   ),
                 ],
-                ),
               ),
               const SizedBox(height: 12),
 
               if (state.isDemoMode) ...[
-                _entranceWrap(
-                  anim: entranceAnim,
-                  reduced: reduced,
-                  startMs: 25,
-                  endMs: 205,
-                  offsetY: 10.0,
-                  scaleFrom: 0.98,
-                  child: CuGroupedCard(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 13,
-                      vertical: 9,
-                    ),
-                    color: CuPalette.blue(context)
-                        .withValues(alpha: isDark ? 0.18 : 0.10),
-                    borderColor: Colors.transparent,
-                    radius: 12,
-                    onTap: () => context.push('/login'),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.science_outlined,
-                          size: 15,
-                          color: CuPalette.blue(context),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Demo Mode · Sign in to CUIMS',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: CuPalette.blue(context),
-                            ),
+                CuGroupedCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 9,
+                  ),
+                  color: CuPalette.blue(context)
+                      .withValues(alpha: isDark ? 0.18 : 0.10),
+                  borderColor: Colors.transparent,
+                  radius: 12,
+                  onTap: () => context.push('/login'),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.science_outlined,
+                        size: 15,
+                        color: CuPalette.blue(context),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Demo Mode · Sign in to CUIMS',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: CuPalette.blue(context),
                           ),
                         ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 17,
-                          color: CuPalette.blue(context),
-                        ),
-                      ],
-                    ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 17,
+                        color: CuPalette.blue(context),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 12),
               ],
 
-              // Beat 1 (0.00..0.48) — Hero Card glides up (+12dp -> 0, scale 0.98 -> 1.0, fade)
-              _entranceWrap(
-                anim: entranceAnim,
-                reduced: reduced,
-                startMs: 16,
-                endMs: 202,
-                offsetY: 12.0,
-                scaleFrom: 0.98,
-                child: RepaintBoundary(
-                  child: heroCards.length == 1
+              // ZONE 1 — Adaptive "Now" Hero Card (swipeable when > 1 context exists)
+              heroCards.length == 1
                     ? _HeroContextCard(
                         data: heroCards.first,
                         hideValues: hideValues,
@@ -489,63 +416,45 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                           ),
                         ],
                       ),
-                ),
-              ),
               const SizedBox(height: 14),
 
-              // Beat 2 — 2×4 Quick Access Grid (Style A Diagonal Ripple)
+              // ZONE 2 — Balanced 2×4 Quick Access Grid (unified Home plane)
               Row(
                 children: [
                   Expanded(
-                    child: wrapTile(
-                      0,
-                      0,
-                      _QuickTile(
-                        icon: Icons.badge_rounded,
-                        color: CuPalette.blue(context),
-                        label: 'Digital ID',
-                        onTap: () => context.push('/profile'),
-                      ),
+                    child: _QuickTile(
+                      icon: Icons.badge_rounded,
+                      color: CuPalette.blue(context),
+                      label: 'Digital ID',
+                      onTap: () => context.push('/profile'),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: wrapTile(
-                      0,
-                      1,
-                      _QuickTile(
-                        icon: Icons.event_available_rounded,
-                        color: CuPalette.orange(context),
-                        label: 'Datesheet',
-                        onTap: () => context.push('/datesheet'),
-                      ),
+                    child: _QuickTile(
+                      icon: Icons.event_available_rounded,
+                      color: CuPalette.orange(context),
+                      label: 'Datesheet',
+                      onTap: () => context.push('/datesheet'),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: wrapTile(
-                      0,
-                      2,
-                      _QuickTile(
-                        icon: Icons.notifications_rounded,
-                        color: CuPalette.red(context),
-                        label: 'Notices',
-                        showDot: unreadNotices > 0,
-                        onTap: () => context.push('/notices'),
-                      ),
+                    child: _QuickTile(
+                      icon: Icons.notifications_rounded,
+                      color: CuPalette.red(context),
+                      label: 'Notices',
+                      showDot: unreadNotices > 0,
+                      onTap: () => context.push('/notices'),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: wrapTile(
-                      0,
-                      3,
-                      _QuickTile(
-                        icon: Icons.event_note_rounded,
-                        color: CuPalette.teal(context),
-                        label: 'Leaves',
-                        onTap: () => context.push('/leaves'),
-                      ),
+                    child: _QuickTile(
+                      icon: Icons.event_note_rounded,
+                      color: CuPalette.teal(context),
+                      label: 'Leaves',
+                      onTap: () => context.push('/leaves'),
                     ),
                   ),
                 ],
@@ -554,74 +463,51 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
               Row(
                 children: [
                   Expanded(
-                    child: wrapTile(
-                      1,
-                      0,
-                      _QuickTile(
-                        icon: Icons.bar_chart_rounded,
-                        color: CuPalette.indigoColor(context),
-                        label: 'Marks',
-                        onTap: () => context.go(
-                          '/academics?tab=marks&t=${DateTime.now().microsecondsSinceEpoch}',
-                        ),
+                    child: _QuickTile(
+                      icon: Icons.bar_chart_rounded,
+                      color: CuPalette.indigoColor(context),
+                      label: 'Marks',
+                      onTap: () => context.go(
+                        '/academics?tab=marks&t=${DateTime.now().microsecondsSinceEpoch}',
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: wrapTile(
-                      1,
-                      1,
-                      _QuickTile(
-                        icon: Icons.workspace_premium_rounded,
-                        color: CuPalette.green(context),
-                        label: 'Results',
-                        onTap: () => context.go(
-                          '/academics?tab=results&t=${DateTime.now().microsecondsSinceEpoch}',
-                        ),
+                    child: _QuickTile(
+                      icon: Icons.workspace_premium_rounded,
+                      color: CuPalette.green(context),
+                      label: 'Results',
+                      onTap: () => context.go(
+                        '/academics?tab=results&t=${DateTime.now().microsecondsSinceEpoch}',
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: wrapTile(
-                      1,
-                      2,
-                      _QuickTile(
-                        icon: Icons.receipt_long_rounded,
-                        color: CuPalette.orange(context),
-                        label: 'Fees',
-                        onTap: () => context.push('/fees'),
-                      ),
+                    child: _QuickTile(
+                      icon: Icons.receipt_long_rounded,
+                      color: CuPalette.orange(context),
+                      label: 'Fees',
+                      onTap: () => context.push('/fees'),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: wrapTile(
-                      1,
-                      3,
-                      _QuickTile(
-                        icon: Icons.settings_rounded,
-                        color: const Color(0xFF8E8E93),
-                        label: 'Settings',
-                        onTap: () => context.push('/settings'),
-                      ),
+                    child: _QuickTile(
+                      icon: Icons.settings_rounded,
+                      color: const Color(0xFF8E8E93),
+                      label: 'Settings',
+                      onTap: () => context.push('/settings'),
                     ),
                   ),
                 ],
               ),
 
-              // Beat 3 (0.24..0.85 -> 101..322ms) — Subject Risk Watch
-              _entranceWrap(
-                anim: entranceAnim,
-                reduced: reduced,
-                startMs: 101,
-                endMs: 322,
-                offsetY: 14.0,
-                child: RepaintBoundary(
-                  child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+              // ZONE 3 — Subject Risk Watch
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                     const CuSectionHeader(
                       title: 'Subject Risk Watch',
                       padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
@@ -708,21 +594,12 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                         ],
                       ),
                   ],
-                  ),
                 ),
-              ),
 
-              // Beat 3 (0.24..0.85 -> 136..357ms, 35ms after Risk Watch) — What Changed
-              _entranceWrap(
-                anim: entranceAnim,
-                reduced: reduced,
-                startMs: 136,
-                endMs: 357,
-                offsetY: 14.0,
-                child: RepaintBoundary(
-                  child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
+              // ZONE 4 — What Changed
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                     CuSectionHeader(
                       title: 'What Changed',
                       padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
@@ -834,12 +711,38 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                         ],
                       ),
                   ],
-                  ),
                 ),
-              ),
-            ],
-          ),
+          ],
         ),
+      ),
+    );
+
+    return Scaffold(
+      body: AnimatedBuilder(
+        animation: entranceAnim,
+        child: RepaintBoundary(
+          key: const ValueKey('home-unified-plane'),
+          child: homeContent,
+        ),
+        builder: (_, cached) {
+          final glide = reduced || entranceAnim.value >= 0.999
+              ? 1.0
+              : kUnifyGlideCurve.transform(entranceAnim.value);
+          // Constant tree depth across all frames (no element remount at 1.0).
+          return Opacity(
+            key: const ValueKey('home-plane-opacity'),
+            opacity: glide.clamp(0.0, 1.0),
+            child: Transform.translate(
+              key: const ValueKey('home-plane-translate'),
+              offset: Offset(0, (1.0 - glide) * 6.0),
+              child: Transform.scale(
+                key: const ValueKey('home-plane-scale'),
+                scale: 0.975 + 0.025 * glide,
+                child: cached,
+              ),
+            ),
+          );
+        },
       ),
     );
   }

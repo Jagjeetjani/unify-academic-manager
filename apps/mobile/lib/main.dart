@@ -68,26 +68,28 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
       setState(() => _bootDismissed = true);
       return;
     }
-    _bootFadeCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 260),
-    )
-      ..addListener(() {
-        final ctrl = _bootFadeCtrl;
-        if (ctrl == null) return;
-        // Fire Style A entrance right as the boot logo reaches ~60% fade-out
-        // so Home glides open seamlessly underneath the dissolving splash.
-        if (ctrl.value >= 0.60 && !_entranceTriggered) {
-          _triggerHomeEntranceOnce();
-        }
-      })
-      ..addStatusListener((status) {
-        if (status == AnimationStatus.completed && mounted) {
-          _triggerHomeEntranceOnce();
-          setState(() => _bootDismissed = true);
-        }
-      })
-      ..forward();
+    setState(() {
+      _bootFadeCtrl = AnimationController(
+        vsync: this,
+        duration: Duration(milliseconds: kBootDissolveMs.round()),
+      )
+        ..addListener(() {
+          final ctrl = _bootFadeCtrl;
+          if (ctrl == null) return;
+          // Fire Home reveal early (~38% dissolve) so there is zero dead gap
+          // and zero abrupt cut as the logo pulls forward and fades out.
+          if (ctrl.value >= kBootOverlapProgress && !_entranceTriggered) {
+            _triggerHomeEntranceOnce();
+          }
+        })
+        ..addStatusListener((status) {
+          if (status == AnimationStatus.completed && mounted) {
+            _triggerHomeEntranceOnce();
+            setState(() => _bootDismissed = true);
+          }
+        })
+        ..forward();
+    });
   }
 
   void _onBootAnimComplete() {
@@ -138,13 +140,24 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
                   key: const ValueKey('boot_splash'),
                   onSequenceComplete: _onBootAnimComplete,
                 ),
-                builder: (_, splash) => Opacity(
-                  opacity: fadeCtrl == null
-                      ? 1.0
-                      : (1.0 - Curves.easeOutCubic.transform(fadeAnim.value))
-                          .clamp(0.0, 1.0),
-                  child: splash,
-                ),
+                builder: (_, splash) {
+                  final raw = fadeCtrl == null
+                      ? 0.0
+                      : kUnifyGlideCurve.transform(fadeAnim.value);
+                  // Depth-pull exit: gently push the logo & backdrop forward
+                  // (1.0 -> 1.08) while dissolving cleanly across all themes.
+                  final opacity = (1.0 - raw).clamp(0.0, 1.0);
+                  final scale = 1.0 + 0.08 * raw;
+                  return Opacity(
+                    key: const ValueKey('boot-exit-opacity'),
+                    opacity: opacity,
+                    child: Transform.scale(
+                      key: const ValueKey('boot-exit-scale'),
+                      scale: scale,
+                      child: splash,
+                    ),
+                  );
+                },
               ),
             ),
           ],

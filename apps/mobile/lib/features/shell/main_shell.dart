@@ -49,7 +49,7 @@ class _MainShellState extends ConsumerState<MainShell>
     } else if (_entranceCtrl == null) {
       _entranceCtrl = AnimationController(
         vsync: this,
-        duration: Duration(milliseconds: kHomeEntranceMs.round()),
+        duration: Duration(milliseconds: kDockTotalMs.round()),
         value: seq > 0 && _playedEntranceSeq != seq ? 0.0 : 1.0,
       );
       if (seq > 0 && _playedEntranceSeq != seq) {
@@ -233,7 +233,8 @@ class _MainShellState extends ConsumerState<MainShell>
                             Opacity(opacity: opacity, child: child),
                         child: widget.navigationShell,
                       ),
-                // Authentic iOS 26 Floating Liquid Glass Dock (Beat 4 entrance: 0.10..0.92).
+                // Authentic iOS 26 Floating Liquid Glass Dock (subtle two-layer settle:
+                // starts 45ms after Home plane and glides over 260ms).
                 // CRITICAL iOS GPU rule: never wrap BackdropFilter inside Opacity/FadeTransition;
                 // keep blur geometry inside a static RepaintBoundary and animate Transform only.
                 Positioned(
@@ -267,12 +268,22 @@ class _MainShellState extends ConsumerState<MainShell>
                       animation: entranceAnim,
                       builder: (_, __) {
                         final master = reduced ? 1.0 : entranceAnim.value;
-                        final dockT = entranceBeat(master, 42, 386);
-                        final qrT = entranceBeat(master, 82, 386);
+                        final dockT = entranceBeat(
+                          master,
+                          kDockLagMs,
+                          kDockTotalMs,
+                          totalMs: kDockTotalMs,
+                        );
+                        final qrT = entranceBeat(
+                          master,
+                          kQrLagMs,
+                          kDockTotalMs,
+                          totalMs: kDockTotalMs,
+                        );
 
                         final movedCapsule = Transform.translate(
                           key: const ValueKey('liquid-dock-transform'),
-                          offset: Offset(0, (1.0 - dockT) * 32.0),
+                          offset: Offset(0, (1.0 - dockT) * 14.0),
                           child: staticCapsule,
                         );
 
@@ -289,9 +300,9 @@ class _MainShellState extends ConsumerState<MainShell>
                             Expanded(child: movedCapsule),
                             const SizedBox(width: 8),
                             Transform.translate(
-                              offset: Offset(0, (1.0 - qrT) * 28.0),
+                              offset: Offset(0, (1.0 - qrT) * 14.0),
                               child: Transform.scale(
-                                scale: 0.90 + 0.10 * qrT,
+                                scale: 0.94 + 0.06 * qrT,
                                 child: staticQr,
                               ),
                             ),
