@@ -7,6 +7,7 @@ import 'package:portal_engine/portal_engine.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../../features/campus/datesheet_helpers.dart';
+import 'smart_alert_engine.dart';
 
 /// Formatted exam reminder title/body produced deterministically from Date Sheet
 /// + silent `Important Message` room matching.
@@ -24,7 +25,25 @@ class ExamReminderContent {
   final bool roomConfirmed;
 }
 
-/// Manages local delta-change alerts and upcoming class / exam / homework reminders.
+/// Pure-Dart scheduled exam reminder specification for testing and scheduling.
+class ExamReminderSpec {
+  const ExamReminderSpec({
+    required this.id,
+    required this.scheduledAt,
+    required this.title,
+    required this.body,
+    required this.payload,
+  });
+
+  final int id;
+  final DateTime scheduledAt;
+  final String title;
+  final String body;
+  final String payload;
+}
+
+/// Manages local delta-change alerts, smart diff alerts, deep links, and
+/// upcoming class / exam / homework reminders.
 class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
@@ -35,10 +54,49 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+  void Function(String route)? _routeHandler;
+  String? _pendingLaunchRoute;
 
   void _log(String msg, Object err) {
     if (kDebugMode) {
       debugPrint('[NotificationService] $msg: $err');
+    }
+  }
+
+  /// Resolves a notification payload token into an app GoRouter route.
+  static String? resolveRouteFromPayload(String? payload) {
+    final p = payload?.trim() ?? '';
+    if (p.isEmpty) return null;
+    if (p == 'route:academics_marks') return '/academics?tab=marks';
+    if (p == 'route:academics_results') return '/academics?tab=results';
+    if (p == 'route:attendance') return '/attendance';
+    if (p == 'route:datesheet' || p.startsWith('exam:')) return '/datesheet';
+    if (p == 'route:notices') return '/notices';
+    if (p == 'route:fees') return '/fees';
+    if (p == 'route:timetable' || p.startsWith('class:')) return '/timetable';
+    if (p == 'route:planner' || p.startsWith('task:')) return '/planner';
+    if (p == 'route:contacts') return '/contacts';
+    return null;
+  }
+
+  /// Registers the active navigation handler and flushes any cold-launch tap route.
+  void setNotificationRouteHandler(void Function(String route)? handler) {
+    _routeHandler = handler;
+    if (handler != null && _pendingLaunchRoute != null) {
+      final route = _pendingLaunchRoute!;
+      _pendingLaunchRoute = null;
+      handler(route);
+    }
+  }
+
+  void _dispatchPayload(String? payload) {
+    final route = resolveRouteFromPayload(payload);
+    if (route == null) return;
+    final handler = _routeHandler;
+    if (handler != null) {
+      handler(route);
+    } else {
+      _pendingLaunchRoute = route;
     }
   }
 
@@ -72,7 +130,48 @@ class NotificationService {
       );
       await _plugin.initialize(
         const InitializationSettings(android: androidInit, iOS: darwinInit),
+        onDidReceiveNotificationResponse: (response) {
+          _dispatchPayload(response.payload);
+        },
       );
+
+      // Register dedicated Android notification channels alongside existing IDs.
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      if (androidImpl != null) {
+        await androidImpl.createNotificationChannel(
+          const AndroidNotificationChannel(
+            SmartAlertChannel.academicAlerts,
+            'Academic Alerts',
+            description: 'New marks, semester results, and attendance warnings',
+            importance: Importance.high,
+          ),
+        );
+        await androidImpl.createNotificationChannel(
+          const AndroidNotificationChannel(
+            SmartAlertChannel.examReminders,
+            'Exam Reminders',
+            description:
+                'Evening-before and 1-hour-before reminders for upcoming exams',
+            importance: Importance.high,
+          ),
+        );
+        await androidImpl.createNotificationChannel(
+          const AndroidNotificationChannel(
+            SmartAlertChannel.campusUpdates,
+            'Campus Updates',
+            description: 'New campus notices and pending fee due alerts',
+            importance: Importance.defaultImportance,
+          ),
+        );
+      }
+
+      // Capture cold-launch notification tap so router opens the target screen post-boot.
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true) {
+        _dispatchPayload(launch?.notificationResponse?.payload);
+      }
+
       _initialized = true;
     } catch (e) {
       _log('initialize failed', e);
@@ -123,19 +222,19 @@ class NotificationService {
   }
 
   /// Schedules exam reminders first (highest priority, nearest first) and then
-  /// repeating class reminders within iOS's 60-notification budget so Apple's
-  /// 64-pending cap never silently drops exam or task alerts.
+  /// repeating class reminders within iOS's 60-notification budget.
   Future<void> syncAllReminders({
     required List<TimetableSlot> timetable,
     required List<ExamScheduleEntry> dateSheet,
     required List<String> importantMessages,
     required int minutesBefore,
     required bool enabled,
+    bool examRemindersEnabled = true,
   }) async {
     await scheduleExamReminders(
       dateSheet: dateSheet,
       importantMessages: importantMessages,
-      enabled: enabled,
+      enabled: examRemindersEnabled,
     );
     await scheduleNextClassReminders(
       timetable: timetable,
@@ -163,9 +262,42 @@ class NotificationService {
         ? alerts.first.title
         : 'Unify • Academic Updates';
     try {
-      await _plugin.show(1001, title, summary, details);
+      await _plugin.show(1001, title, summary, details, payload: 'route:notices');
     } catch (e) {
       _log('showDeltaAlerts failed', e);
+    }
+  }
+
+  /// Shows strictly deduplicated smart diff alerts on dedicated channels with
+  /// structured tap-to-navigate payloads.
+  Future<void> showSmartAlerts(List<SmartAlertItem> alerts) async {
+    if (!_initialized || alerts.isEmpty) return;
+    for (final alert in alerts) {
+      final isCampus = alert.channelId == SmartAlertChannel.campusUpdates;
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          alert.channelId,
+          isCampus ? 'Campus Updates' : 'Academic Alerts',
+          channelDescription: isCampus
+              ? 'New campus notices and pending fee due alerts'
+              : 'New marks, semester results, and attendance warnings',
+          importance:
+              isCampus ? Importance.defaultImportance : Importance.high,
+          priority: isCampus ? Priority.defaultPriority : Priority.high,
+        ),
+        iOS: const DarwinNotificationDetails(),
+      );
+      try {
+        await _plugin.show(
+          alert.id,
+          alert.title,
+          alert.body,
+          details,
+          payload: alert.payload,
+        );
+      } catch (e) {
+        _log('showSmartAlerts failed for id=${alert.id}', e);
+      }
     }
   }
 
@@ -176,8 +308,6 @@ class NotificationService {
   }) async {
     if (!_initialized) return;
     try {
-      // Cancel all previously scheduled class reminders (IDs 2000..49999)
-      // keeping exam reminders (50000..99999) and tasks (>= 100000) separate.
       final pending = await _plugin.pendingNotificationRequests();
       var reservedCount = 0;
       for (final req in pending) {
@@ -190,7 +320,8 @@ class NotificationService {
       if (!enabled || minutesBefore <= 0 || timetable.isEmpty) return;
       final isIos = !kIsWeb && Platform.isIOS;
       final classBudget = isIos
-          ? (iosPendingNotificationBudget - reservedCount).clamp(0, iosPendingNotificationBudget)
+          ? (iosPendingNotificationBudget - reservedCount)
+              .clamp(0, iosPendingNotificationBudget)
           : 48000;
       if (classBudget <= 0) return;
 
@@ -250,7 +381,7 @@ class NotificationService {
           details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
-          payload: 'class:${slot.dayOfWeek}:${slot.subjectCode}:${slot.startTime}',
+          payload: 'route:timetable',
         );
         scheduledCount++;
       }
@@ -269,9 +400,8 @@ class NotificationService {
     final stageBadge = parseExamStageBadge(exam.category);
     final stagePrefix =
         stageBadge.stage.isNotEmpty ? '${stageBadge.stage} · ' : '';
-    final qualSuffix = stageBadge.qualifier.isNotEmpty
-        ? ' (${stageBadge.qualifier})'
-        : '';
+    final qualSuffix =
+        stageBadge.qualifier.isNotEmpty ? ' (${stageBadge.qualifier})' : '';
     final titleName = formatExamTitleCase(exam.subjectName);
     final roomConfirmed =
         roomMatch != null && roomMatch.roomChipLabel.isNotEmpty;
@@ -295,9 +425,86 @@ class NotificationService {
     );
   }
 
-  /// Schedules/refreshes local exam reminders (IDs 50000..99999) using the
-  /// silent multi-signal room matcher so confirmed rooms replace `Room: TBA`
-  /// automatically whenever `Important Message` notices update.
+  /// Deterministic exam reminder ID mapped into `[50000, 99999]`.
+  static int examReminderId(String key) {
+    var hash = 0x811c9dc5;
+    for (final unit in key.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0x7fffffff;
+    }
+    return 50000 + (hash % 50000);
+  }
+
+  /// Computes deterministic evening-before (20:00) and 60-min-before exam
+  /// reminders for every upcoming exam in [dateSheet], skipping past events.
+  static List<ExamReminderSpec> computeExamReminderSpecs({
+    required List<ExamScheduleEntry> dateSheet,
+    required List<String> importantMessages,
+    required DateTime now,
+    int maxCount = 50000,
+  }) {
+    if (dateSheet.isEmpty || maxCount <= 0) return const [];
+    final roomMatches = matchExamRooms(dateSheet, importantMessages);
+    final specs = <ExamReminderSpec>[];
+    final usedIds = <int>{};
+
+    int uniqueId(String key) {
+      var id = examReminderId(key);
+      while (usedIds.contains(id)) {
+        id = 50000 + ((id - 50000 + 1) % 50000);
+      }
+      usedIds.add(id);
+      return id;
+    }
+
+    for (final exam in dateSheet) {
+      final start = parseExamStartDateTime(exam);
+      if (start == null || !start.isAfter(now)) continue;
+
+      final matched = roomMatches[examMatchKey(exam)];
+      final titleName = formatExamTitleCase(exam.subjectName);
+      final roomLabel = examRoomDisplayLabel(matched, isCompleted: false);
+      final blockLabel = (matched != null && matched.block.isNotEmpty)
+          ? matched.block
+          : formatExamBlock(exam.room);
+      final slotLabel = examSlotLabel(exam.seatNo);
+      final timeLabel = formatExamTime12Hour(exam.timeSlot);
+      final body = [
+        titleName,
+        if (blockLabel.isNotEmpty) blockLabel,
+        if (slotLabel.isNotEmpty) slotLabel,
+        if (roomLabel.isNotEmpty && roomLabel != 'Room: TBA') roomLabel,
+      ].join(' · ');
+
+      final eveAt = DateTime(start.year, start.month, start.day - 1, 20, 0);
+      if (eveAt.isAfter(now)) {
+        specs.add(ExamReminderSpec(
+          id: uniqueId('${exam.subjectCode}|${exam.date}|${exam.timeSlot}|eve'),
+          scheduledAt: eveAt,
+          title: 'Exam tomorrow · $timeLabel',
+          body: body,
+          payload: 'route:datesheet',
+        ));
+      }
+
+      final hourBeforeAt = start.subtract(const Duration(minutes: 60));
+      if (hourBeforeAt.isAfter(now)) {
+        specs.add(ExamReminderSpec(
+          id: uniqueId('${exam.subjectCode}|${exam.date}|${exam.timeSlot}|1h'),
+          scheduledAt: hourBeforeAt,
+          title: 'Exam in 1 hour',
+          body: body,
+          payload: 'route:datesheet',
+        ));
+      }
+    }
+
+    specs.sort((a, b) => a.scheduledAt.compareTo(b.scheduledAt));
+    return specs.take(maxCount).toList();
+  }
+
+  /// Schedules/refreshes local exam reminders (IDs 50000..99999) using
+  /// evening-before 20:00 and 60-min-before alerts with deterministic IDs.
   Future<void> scheduleExamReminders({
     required List<ExamScheduleEntry> dateSheet,
     required List<String> importantMessages,
@@ -318,71 +525,49 @@ class NotificationService {
 
       final isIos = !kIsWeb && Platform.isIOS;
       final examBudget = isIos
-          ? (iosPendingNotificationBudget - reservedCount).clamp(0, iosPendingNotificationBudget)
+          ? (iosPendingNotificationBudget - reservedCount)
+              .clamp(0, iosPendingNotificationBudget)
           : 50000;
       if (examBudget <= 0) return;
 
-      final roomMatches = matchExamRooms(dateSheet, importantMessages);
       final now = tz.TZDateTime.now(tz.local);
+      final specs = computeExamReminderSpecs(
+        dateSheet: dateSheet,
+        importantMessages: importantMessages,
+        now: DateTime(now.year, now.month, now.day, now.hour, now.minute, now.second),
+        maxCount: examBudget,
+      );
+
       const details = NotificationDetails(
         android: AndroidNotificationDetails(
-          'cupulse_exams',
+          SmartAlertChannel.examReminders,
           'Exam Reminders',
           channelDescription:
-              'Upcoming exam alerts with stage, block, slot, and room updates',
+              'Evening-before and 1-hour-before reminders for upcoming exams',
           importance: Importance.high,
           priority: Priority.high,
         ),
         iOS: DarwinNotificationDetails(),
       );
 
-      final events = <(tz.TZDateTime scheduled, ExamScheduleEntry exam, ExamRoomMatch? matched, String leadLabel)>[];
-      for (final exam in dateSheet) {
-        final start = parseExamStartDateTime(exam);
-        if (start == null) continue;
-        final examTz = tz.TZDateTime(
+      for (final spec in specs) {
+        final scheduled = tz.TZDateTime(
           tz.local,
-          start.year,
-          start.month,
-          start.day,
-          start.hour,
-          start.minute,
-        );
-        if (!examTz.isAfter(now)) continue;
-
-        final matched = roomMatches[examMatchKey(exam)];
-        const leads = <(Duration, String)>[
-          (Duration(hours: 24), 'tomorrow'),
-          (Duration(hours: 2), 'in 2h'),
-        ];
-        for (final (lead, leadLabel) in leads) {
-          final scheduled = examTz.subtract(lead);
-          if (!scheduled.isAfter(now)) continue;
-          events.add((scheduled, exam, matched, leadLabel));
-        }
-      }
-      // Prioritize nearest upcoming exam alerts first under iOS's 60-notification budget.
-      events.sort((a, b) => a.$1.compareTo(b.$1));
-
-      var id = 50000;
-      var scheduledCount = 0;
-      for (final (scheduled, exam, matched, leadLabel) in events) {
-        if (id >= 100000 || scheduledCount >= examBudget) break;
-        final msg = formatExamReminderContent(
-          exam: exam,
-          roomMatch: matched,
-          leadLabel: leadLabel,
+          spec.scheduledAt.year,
+          spec.scheduledAt.month,
+          spec.scheduledAt.day,
+          spec.scheduledAt.hour,
+          spec.scheduledAt.minute,
         );
         await _plugin.zonedSchedule(
-          id++,
-          msg.title,
-          msg.body,
+          spec.id,
+          spec.title,
+          spec.body,
           scheduled,
           details,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          payload: 'exam:${exam.subjectCode}:$leadLabel',
+          payload: spec.payload,
         );
-        scheduledCount++;
       }
     } catch (e) {
       _log('scheduleExamReminders failed', e);
@@ -400,10 +585,12 @@ class NotificationService {
   }
 
   Future<int> _resolveTaskNotificationId(String taskId) async {
-    final payload = 'task:$taskId';
+    final payload = 'route:planner:$taskId';
     final pending = await _plugin.pendingNotificationRequests();
     for (final req in pending) {
-      if (req.payload == payload) return req.id;
+      if (req.payload == payload || req.payload == 'task:$taskId') {
+        return req.id;
+      }
     }
     final used = pending.map((r) => r.id).toSet();
     var candidate = taskBaseNotificationId(taskId);
@@ -416,10 +603,10 @@ class NotificationService {
   Future<void> cancelTaskReminder(String taskId) async {
     if (!_initialized) return;
     try {
-      final payload = 'task:$taskId';
       final pending = await _plugin.pendingNotificationRequests();
       for (final req in pending) {
-        if (req.payload == payload) {
+        if (req.payload == 'task:$taskId' ||
+            req.payload == 'route:planner:$taskId') {
           await _plugin.cancel(req.id);
         }
       }
@@ -465,7 +652,7 @@ class NotificationService {
           iOS: DarwinNotificationDetails(),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        payload: 'task:${task.id}',
+        payload: 'route:planner:${task.id}',
       );
     } catch (e) {
       _log('scheduleTaskReminder failed', e);

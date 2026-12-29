@@ -16,7 +16,10 @@ import '../services/debug_capture_service.dart';
 import '../services/lecture_plan_cache.dart';
 import '../services/notification_service.dart';
 import '../services/secure_credentials.dart';
+import '../services/smart_alert_engine.dart';
 import '../services/widget_sync_service.dart';
+import '../../features/contacts/campus_contacts_models.dart';
+import '../../features/contacts/campus_contacts_service.dart';
 import '../../features/dashboard/sync_diff_engine.dart';
 import '../../features/mess/mess_menu_models.dart';
 import '../../features/mess/mess_menu_service.dart';
@@ -44,6 +47,7 @@ class AppState {
     this.readNoticeIds = const {},
     this.savedUid = '',
     this.messMenu,
+    this.campusContacts,
     this.importantMessages = const [],
   });
 
@@ -73,6 +77,7 @@ class AppState {
   final Set<String> readNoticeIds;
   final String savedUid;
   final WeeklyMessMenu? messMenu;
+  final CampusContactsDirectory? campusContacts;
   /// Persisted CUIMS dashboard `Important Message` strings (zero SQLite migration).
   final List<String> importantMessages;
 
@@ -128,6 +133,8 @@ class AppState {
     String? savedUid,
     WeeklyMessMenu? messMenu,
     bool clearMessMenu = false,
+    CampusContactsDirectory? campusContacts,
+    bool clearCampusContacts = false,
     List<String>? importantMessages,
   }) =>
       AppState(
@@ -152,6 +159,9 @@ class AppState {
         readNoticeIds: readNoticeIds ?? this.readNoticeIds,
         savedUid: savedUid ?? this.savedUid,
         messMenu: clearMessMenu ? null : (messMenu ?? this.messMenu),
+        campusContacts: clearCampusContacts
+            ? null
+            : (campusContacts ?? this.campusContacts),
         importantMessages: importantMessages ?? this.importantMessages,
       );
 }
@@ -185,6 +195,8 @@ class AppController extends StateNotifier<AppState> {
   File? _syncTimestampsFile;
   File? _importantMessagesFile;
   final MessMenuService _messMenuService = const MessMenuService();
+  final CampusContactsService _campusContactsService =
+      const CampusContactsService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
   bool _reloginInvalidCredentialsLatched = false;
@@ -248,8 +260,28 @@ class AppController extends StateNotifier<AppState> {
         importantMessages: state.resolvedImportantMessages,
         minutesBefore: prefs.classReminderMinutes,
         enabled: prefs.classRemindersEnabled,
+        examRemindersEnabled: prefs.examRemindersEnabled,
       ),
     );
+  }
+
+  /// Evaluates strictly deduplicated smart diff alerts and persists updated
+  /// alert-crossing / notice-ID / due-balance baselines into [AppPreferences].
+  AppPreferences _evaluateAndDispatchSmartAlerts({
+    required AcademicSnapshot? previous,
+    required AcademicSnapshot next,
+    required AppPreferences prefs,
+  }) {
+    final result = SmartAlertEngine.evaluate(
+      previous: previous,
+      next: next,
+      prefs: prefs,
+    );
+    _db?.savePreferences(result.updatedPrefs);
+    if (result.alerts.isNotEmpty) {
+      unawaited(NotificationService.instance.showSmartAlerts(result.alerts));
+    }
+    return result.updatedPrefs;
   }
 
   /// Called when the user finishes all 4 interactive setup cards, taps `Skip`,
@@ -577,6 +609,9 @@ class AppController extends StateNotifier<AppState> {
         readNoticeIds: _db!.readNoticeIds(),
         savedUid: savedCreds?.$1 ?? savedSnap?.profile.uid ?? '',
         messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
+        campusContacts: CampusContactsService.tryParseCached(
+          prefs.cachedCampusContactsJson,
+        ),
         importantMessages: savedImpMsgs,
       );
 
@@ -599,6 +634,7 @@ class AppController extends StateNotifier<AppState> {
     final savedSnap = state.snapshot;
     final prefs = state.preferences;
     unawaited(refreshMessMenu());
+    unawaited(refreshCampusContacts());
     if (savedSnap != null) {
       unawaited(_maybeRequestNotificationPermissionOnce());
       _syncRemindersAndWidget(savedSnap, prefsOverride: prefs);
@@ -777,8 +813,13 @@ class AppController extends StateNotifier<AppState> {
       // Preserve every preference the user just tapped during interactive setup!
       final finalPrefs = state.preferences.copyWith(portalId: 'cuims_mohali');
       _db?.savePreferences(finalPrefs);
-      final nextPrefs = _recordSyncDiffForPrefs(finalPrefs, effectivePrevSnap, snap);
-      final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
+      final diffPrefs = _recordSyncDiffForPrefs(finalPrefs, effectivePrevSnap, snap);
+      final nextPrefs = _evaluateAndDispatchSmartAlerts(
+        previous: effectivePrevSnap,
+        next: snap,
+        prefs: diffPrefs,
+      );
+      final _ = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
       final impMsgs = await _saveImportantMessagesFromSnapshot(
         snap,
@@ -800,10 +841,8 @@ class AppController extends StateNotifier<AppState> {
       _firstLoginEnterCompleter = null;
       _firstLoginUserDone = false;
       unawaited(refreshMessMenu());
+      unawaited(refreshCampusContacts());
       _syncRemindersAndWidget(snap, prefsOverride: nextPrefs);
-      if (newAlerts.isNotEmpty) {
-        unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
-      }
       return true;
     } catch (e) {
       state = state.copyWith(
@@ -924,8 +963,13 @@ class AppController extends StateNotifier<AppState> {
       await _persistCookiesIfLive(adapter);
       final snap = res.dataOrNull!;
       final prevSnap = state.snapshot;
-      final nextPrefs = _recordSyncDiff(prevSnap, snap);
-      final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
+      final diffPrefs = _recordSyncDiff(prevSnap, snap);
+      final nextPrefs = _evaluateAndDispatchSmartAlerts(
+        previous: prevSnap,
+        next: snap,
+        prefs: diffPrefs,
+      );
+      final _ = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
       final impMsgs = await _saveImportantMessagesFromSnapshot(snap);
       state = state.copyWith(
@@ -940,10 +984,7 @@ class AppController extends StateNotifier<AppState> {
       );
       _bumpCompletedSeq(const ['full']);
       unawaited(refreshMessMenu());
-      _syncRemindersAndWidget(snap, prefsOverride: state.preferences);
-      if (newAlerts.isNotEmpty) {
-        unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
-      }
+      _syncRemindersAndWidget(snap, prefsOverride: nextPrefs);
       if (state.preferences.portalId == 'cuims_mohali') {
         enqueueBackgroundSync();
       }
@@ -1022,8 +1063,13 @@ class AppController extends StateNotifier<AppState> {
       await _persistCookiesIfLive(adapter);
       final snap = res.dataOrNull!;
       final prevSnap = state.snapshot;
-      final nextPrefs = _recordSyncDiff(prevSnap, snap);
-      final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
+      final diffPrefs = _recordSyncDiff(prevSnap, snap);
+      final nextPrefs = _evaluateAndDispatchSmartAlerts(
+        previous: prevSnap,
+        next: snap,
+        prefs: diffPrefs,
+      );
+      final _ = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
       final impMsgs = await _saveImportantMessagesFromSnapshot(snap);
       state = state.copyWith(
@@ -1037,9 +1083,6 @@ class AppController extends StateNotifier<AppState> {
         importantMessages: impMsgs,
       );
       _syncRemindersAndWidget(snap, prefsOverride: nextPrefs);
-      if (newAlerts.isNotEmpty) {
-        unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
-      }
       return res;
     } catch (e) {
       state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
@@ -1804,13 +1847,13 @@ class AppController extends StateNotifier<AppState> {
         minutesBefore: next.classReminderMinutes,
         enabled: next.classRemindersEnabled,
       );
-      if (prev.classRemindersEnabled != next.classRemindersEnabled) {
-        await NotificationService.instance.scheduleExamReminders(
-          dateSheet: state.snapshot?.dateSheet ?? const [],
-          importantMessages: state.resolvedImportantMessages,
-          enabled: next.classRemindersEnabled,
-        );
-      }
+    }
+    if (prev.examRemindersEnabled != next.examRemindersEnabled) {
+      await NotificationService.instance.scheduleExamReminders(
+        dateSheet: state.snapshot?.dateSheet ?? const [],
+        importantMessages: state.resolvedImportantMessages,
+        enabled: next.examRemindersEnabled,
+      );
     }
   }
 
@@ -2158,6 +2201,9 @@ class AppController extends StateNotifier<AppState> {
       readNoticeIds: _db!.readNoticeIds(),
       savedUid: restoredSnap?.profile.uid ?? state.savedUid,
       messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
+      campusContacts: CampusContactsService.tryParseCached(
+        prefs.cachedCampusContactsJson,
+      ),
       clearError: true,
     );
   }
@@ -2255,6 +2301,31 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  /// Offline-first campus contacts loader mirroring `refreshMessMenu`.
+  Future<void> refreshCampusContacts({bool forceRefresh = false}) async {
+    final prefs = state.preferences;
+    final res = await _campusContactsService.loadContacts(
+      cachedJson: prefs.cachedCampusContactsJson,
+      cachedFetchedAtIso: prefs.campusContactsFetchedAtIso,
+      forceRefresh: forceRefresh,
+    );
+    if (res == null || !mounted) return;
+    if (res.source == 'remote' && res.rawJson != null) {
+      final updated = state.preferences.copyWith(
+        cachedCampusContactsJson: res.rawJson,
+        campusContactsFetchedAtIso:
+            res.fetchedAtIso ?? DateTime.now().toIso8601String(),
+      );
+      _db?.savePreferences(updated);
+      state = state.copyWith(
+        preferences: updated,
+        campusContacts: res.directory,
+      );
+    } else {
+      state = state.copyWith(campusContacts: res.directory);
+    }
+  }
+
   Future<void> signOut({bool wipeLocalData = false}) async {
     _cancelBackgroundQueue();
     completeFirstLoginSetup();
@@ -2280,6 +2351,10 @@ class AppController extends StateNotifier<AppState> {
         : state.preferences.copyWith(
             lastSyncChangesJson: const [],
             lastSyncChangesAtIso: '',
+            alertedLowAttendanceSubjects: const {},
+            alertedNoticeIds: const {},
+            lastAlertedBalanceDue: 0.0,
+            hasEstablishedAlertBaseline: false,
           );
     if (!wipeLocalData) {
       _db?.savePreferences(clearedPrefs);
@@ -2295,6 +2370,7 @@ class AppController extends StateNotifier<AppState> {
       tasks: wipeLocalData ? const [] : state.tasks,
       savedUid: '',
       clearMessMenu: wipeLocalData,
+      clearCampusContacts: wipeLocalData,
       importantMessages: const [],
     );
   }

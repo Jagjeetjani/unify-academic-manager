@@ -242,6 +242,13 @@ class MoreHubPage extends ConsumerWidget {
                       : null,
                   onTap: () => context.push('/moocs'),
                 ),
+                _CampusRow(
+                  icon: Icons.support_agent_rounded,
+                  badgeColor: CuPalette.red(context),
+                  title: 'Campus Contacts',
+                  trailingText: '24×7 SOS',
+                  onTap: () => context.push('/contacts'),
+                ),
               ],
             ),
 

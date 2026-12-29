@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_db/local_db.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/services/notification_service.dart';
 import 'core/state/app_controller.dart';
 import 'core/widgets/cached_student_avatar.dart';
 import 'core/widgets/unify_logo.dart';
@@ -31,6 +32,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
   bool _fading = false;
   bool _postBootStarted = false;
   bool _logoPrecached = false;
+  String? _pendingNotificationRoute;
 
   late final AnimationController _bootFadeCtrl = AnimationController(
     vsync: this,
@@ -62,6 +64,9 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
       Future.microtask(
         () => ref.read(appControllerProvider.notifier).bootstrap(),
       );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _bindNotificationHandler();
+      });
       return;
     }
 
@@ -102,10 +107,42 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
     }
   }
 
+  void _bindNotificationHandler() {
+    NotificationService.instance.setNotificationRouteHandler((route) {
+      if (!mounted) return;
+      if (!_bootDismissed || !ref.read(appControllerProvider).hasSession) {
+        _pendingNotificationRoute = route;
+        return;
+      }
+      _navigateFromNotification(route);
+    });
+  }
+
+  void _navigateFromNotification(String route) {
+    final router = ref.read(routerProvider);
+    final isTab = route == '/home' ||
+        route == '/attendance' ||
+        route == '/timetable' ||
+        route.startsWith('/academics');
+    if (isTab) {
+      router.go(route);
+    } else {
+      router.push(route);
+    }
+  }
+
   void _runPostBootOnce() {
     if (_postBootStarted) return;
     _postBootStarted = true;
     ref.read(appControllerProvider.notifier).runPostBootTasks();
+    _bindNotificationHandler();
+    final pending = _pendingNotificationRoute;
+    if (pending != null && ref.read(appControllerProvider).hasSession) {
+      _pendingNotificationRoute = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _navigateFromNotification(pending);
+      });
+    }
   }
 
   void _startBootFade() {
@@ -128,6 +165,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
 
   @override
   void dispose() {
+    NotificationService.instance.setNotificationRouteHandler(null);
     _bootFadeCtrl.dispose();
     super.dispose();
   }

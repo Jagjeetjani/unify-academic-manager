@@ -856,6 +856,17 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ),
               ),
+            ],
+          ),
+
+          // NOTIFICATIONS
+          const CuSectionHeader(
+            title: 'Notifications',
+            padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+          ),
+          CuInsetGroupedList(
+            dividerIndent: 52,
+            children: [
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 child: SwitchListTile.adaptive(
@@ -953,6 +964,125 @@ class SettingsPage extends ConsumerWidget {
                       ),
                     ),
                   ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: CuAppIconBadge(
+                    icon: Icons.event_available_rounded,
+                    color: CuPalette.indigoColor(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Exam Reminders',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  subtitle: Text(
+                    '8 PM evening before & 1h prior',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                  value: prefs.examRemindersEnabled,
+                  onChanged: (v) async {
+                    if (v) {
+                      await NotificationService.instance.requestPermission();
+                    }
+                    await ctrl.updatePreferences(
+                      prefs.copyWith(examRemindersEnabled: v),
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: CuAppIconBadge(
+                    icon: Icons.assessment_rounded,
+                    color: CuPalette.green(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Marks & Result Alerts',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  value: prefs.marksAlertsEnabled,
+                  onChanged: (v) async {
+                    if (v) {
+                      await NotificationService.instance.requestPermission();
+                    }
+                    await ctrl.updatePreferences(
+                      prefs.copyWith(marksAlertsEnabled: v),
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: CuAppIconBadge(
+                    icon: Icons.warning_amber_rounded,
+                    color: CuPalette.orange(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Attendance Warnings',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  value: prefs.attendanceWarningsEnabled,
+                  onChanged: (v) async {
+                    if (v) {
+                      await NotificationService.instance.requestPermission();
+                    }
+                    await ctrl.updatePreferences(
+                      prefs.copyWith(attendanceWarningsEnabled: v),
+                    );
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: CuAppIconBadge(
+                    icon: Icons.campaign_rounded,
+                    color: CuPalette.blue(context),
+                    size: 28,
+                    iconSize: 16,
+                  ),
+                  title: Text(
+                    'Notices & Fee Alerts',
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 15,
+                      color: CuPalette.label(context),
+                    ),
+                  ),
+                  value: prefs.noticesFeeAlertsEnabled,
+                  onChanged: (v) async {
+                    if (v) {
+                      await NotificationService.instance.requestPermission();
+                    }
+                    await ctrl.updatePreferences(
+                      prefs.copyWith(noticesFeeAlertsEnabled: v),
+                    );
+                  },
                 ),
               ),
             ],

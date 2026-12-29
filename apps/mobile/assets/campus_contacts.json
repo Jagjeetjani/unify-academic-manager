@@ -1,0 +1,214 @@
+{
+  "schemaVersion": 1,
+  "lastVerified": "2026-12",
+  "helplineIvr": [
+    { "digit": "1", "label": "Emergency" },
+    { "digit": "2", "label": "Student Care" },
+    { "digit": "3", "label": "Registrar" },
+    { "digit": "4", "label": "Accounts" },
+    { "digit": "5", "label": "Boys Hostel" },
+    { "digit": "6", "label": "Girls Hostel" },
+    { "digit": "7", "label": "Exams" },
+    { "digit": "8", "label": "Loans" },
+    { "digit": "9", "label": "Transport" }
+  ],
+  "infoDesks": [
+    { "desk": "B3 – DSW", "coverage": "General / International Students" },
+    { "desk": "A2-515", "coverage": "Blocks A1–A3" },
+    { "desk": "B3-204", "coverage": "Blocks B1–B5" },
+    { "desk": "C2-210", "coverage": "Blocks C1–C3" },
+    { "desk": "D4-111", "coverage": "Blocks D1–D8" },
+    { "desk": "DD1-214", "coverage": "Blocks DD1–DD2" },
+    { "desk": "DD3-315", "coverage": "Blocks DD3–DD5" },
+    { "desk": "E1-105", "coverage": "Blocks E1–E2 / North Campus" }
+  ],
+  "contacts": [
+    {
+      "id": "medical_emergency",
+      "title": "Medical Emergency & Ambulance (24/7)",
+      "shortLabel": "Medical",
+      "category": "emergency",
+      "phones": ["+917087989898", "+918146651534", "01603014421"],
+      "emails": ["medical.assistant@cumail.in", "rmo3@cumail.in"],
+      "hours": "24×7",
+      "tags": ["ambulance", "dispensary", "doctor", "hospital", "medical", "sos"]
+    },
+    {
+      "id": "fire_emergency",
+      "title": "Fire Emergency",
+      "shortLabel": "Fire",
+      "category": "emergency",
+      "phones": ["+917087039348"],
+      "emails": [],
+      "hours": "24×7",
+      "tags": ["fire", "sos"]
+    },
+    {
+      "id": "campus_security",
+      "title": "Campus Security",
+      "shortLabel": "Security",
+      "category": "emergency",
+      "phones": ["+917087110581"],
+      "emails": [],
+      "hours": "24×7",
+      "tags": ["security", "guard", "gate", "theft", "sos"]
+    },
+    {
+      "id": "women_cell",
+      "title": "Women Cell Helpline (POSH)",
+      "shortLabel": "Women Cell",
+      "category": "emergency",
+      "phones": ["+919877457238"],
+      "emails": [],
+      "hours": "24×7",
+      "tags": ["women", "safety", "posh", "sos"]
+    },
+    {
+      "id": "anti_ragging",
+      "title": "Anti-Ragging Helpline",
+      "shortLabel": "Anti-Ragging",
+      "category": "emergency",
+      "phones": ["+919501101032"],
+      "emails": ["helpline.antiragging@cumail.in"],
+      "hours": "24×7",
+      "tags": ["ragging", "safety", "sos"]
+    },
+    {
+      "id": "student_wellbeing",
+      "title": "Centre for Student Wellbeing (Counselling)",
+      "category": "support_campus",
+      "phones": ["+918288094321"],
+      "emails": ["counsellingservices.dsw@cumail.in"],
+      "location": "Block C3 Annexe (Opp. Basketball Court)",
+      "hours": "Mon–Sat, 9:00 AM – 5:30 PM",
+      "tags": ["mental health", "counsellor", "stress", "dsw"]
+    },
+    {
+      "id": "central_helpline",
+      "title": "Central University Helpline (Toll-Free)",
+      "category": "support_campus",
+      "phones": ["18002571800", "1800121288800"],
+      "emails": ["studentcare@cumail.in"],
+      "notes": "IVR: 1 Emergency · 2 Student Care · 3 Registrar · 4 Accounts · 5 Boys Hostel · 6 Girls Hostel · 7 Exams · 8 Loans · 9 Transport",
+      "tags": ["helpline", "ivr", "call center", "general"]
+    },
+    {
+      "id": "boys_hostel_care",
+      "title": "Boys Hostel Care",
+      "category": "hostel_transport",
+      "phones": ["+917087456666", "+918146278666", "18002571800"],
+      "emails": ["hostelcareboys@cumail.in"],
+      "notes": "Helpline 1800-257-1800 (Press 5)",
+      "tags": ["hostel", "room", "warden", "mess", "boys"]
+    },
+    {
+      "id": "girls_hostel_care",
+      "title": "Girls Hostel Care",
+      "category": "hostel_transport",
+      "phones": ["+918146651563", "+917087118102", "18002571800"],
+      "emails": ["hostelcaregirls@cumail.in"],
+      "notes": "Helpline 1800-257-1800 (Press 6)",
+      "tags": ["hostel", "room", "warden", "mess", "girls"]
+    },
+    {
+      "id": "transport_services",
+      "title": "Transport Services",
+      "category": "hostel_transport",
+      "phones": ["+917087769303", "+918146651560", "+918146651659", "+917527009682"],
+      "emails": ["transport@cumail.in", "managertransport@cumail.in"],
+      "notes": "Helpline 1800-257-1800 (Press 9)",
+      "tags": ["bus", "route", "pass", "transport"]
+    },
+    {
+      "id": "campus_shuttle",
+      "title": "Campus Shuttle Service",
+      "category": "hostel_transport",
+      "phones": ["+918146651641", "+918146651619"],
+      "emails": [],
+      "tags": ["shuttle", "cab", "ev", "campus"]
+    },
+    {
+      "id": "exam_conduct",
+      "title": "Examination Conduct & MST Queries",
+      "category": "exams_portals",
+      "phones": [],
+      "emails": ["conduct.cuexam@cumail.in", "coe@cumail.in"],
+      "notes": "MST schedules, missed tests, or marks discrepancies",
+      "tags": ["exam", "mst", "marks", "datesheet", "slot"]
+    },
+    {
+      "id": "results_desk",
+      "title": "Results & Marksheets Desk",
+      "category": "exams_portals",
+      "phones": [],
+      "emails": ["ar.result@cumail.in"],
+      "notes": "Pending results, grade queries & marksheets (Helpline Press 7)",
+      "tags": ["result", "sgpa", "cgpa", "grade", "dmc", "degree"]
+    },
+    {
+      "id": "cuims_support",
+      "title": "CUIMS / ERP Technical Support",
+      "category": "exams_portals",
+      "phones": [],
+      "emails": ["erp.support@cumail.in", "studentcare@cumail.in"],
+      "notes": "Attach error screenshot with UID",
+      "tags": ["cuims", "portal", "login", "password", "erp", "bug"]
+    },
+    {
+      "id": "culms_helpdesk",
+      "title": "CULMS / Blackboard Helpdesk",
+      "category": "exams_portals",
+      "phones": [],
+      "emails": ["culms.help@cumail.in", "culms@cumail.in"],
+      "notes": "LMS login, course access & quiz issues",
+      "tags": ["lms", "culms", "blackboard", "assignment", "password"]
+    },
+    {
+      "id": "registrar_office",
+      "title": "Registrar & Document Attestation",
+      "category": "academics_admin",
+      "phones": [],
+      "emails": ["ar.registration@cumail.in", "registrar@cumail.in", "ar.academics@cumail.in", "post@cumail.in"],
+      "location": "Block B1, Room 207",
+      "notes": "Pending documents, attestation & academic requests",
+      "tags": ["registrar", "documents", "bonafide", "attestation", "registration", "courier"]
+    },
+    {
+      "id": "accounts_fees",
+      "title": "Accounts, Fees & Refunds",
+      "category": "academics_admin",
+      "phones": [],
+      "emails": ["refund@cumail.in", "refund.accounts@cumail.in"],
+      "location": "Accounts Office: Block B3 · Loans: Block A1, Counter 15",
+      "notes": "Helpline 1800-257-1800 (Press 4 Accounts / Press 8 Loans)",
+      "tags": ["fee", "receipt", "refund", "noc", "dues", "loan", "accounts"]
+    },
+    {
+      "id": "scholarship_branch",
+      "title": "Scholarship Branch",
+      "category": "academics_admin",
+      "phones": ["01603014412", "01603014403"],
+      "emails": ["scholarships@cumail.in"],
+      "location": "Block B1, Room 204",
+      "tags": ["scholarship", "cucet", "fee waiver", "aid"]
+    },
+    {
+      "id": "crc_placements",
+      "title": "Corporate Resource Centre (Placements)",
+      "category": "support_campus",
+      "phones": [],
+      "emails": ["crc1@cumail.in", "crc3@cumail.in"],
+      "location": "Block C2",
+      "tags": ["placement", "internship", "crc", "job", "company", "tpp"]
+    },
+    {
+      "id": "student_grievances",
+      "title": "Student Grievances & Uniform Cell",
+      "category": "support_campus",
+      "phones": [],
+      "emails": ["student.grievances@cumail.in", "ad.cfm@cumail.in", "info@cumail.in"],
+      "location": "Uniform Cell: Block B2-301",
+      "tags": ["grievance", "complaint", "uniform", "general"]
+    }
+  ]
+}

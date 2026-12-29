@@ -609,7 +609,11 @@ void main() {
     );
     expect(brightTile.value, isTrue);
 
-    await tester.drag(find.byType(ListView), const Offset(0, -480));
+    await tester.scrollUntilVisible(
+      find.text('Reset Local Data'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     expect(find.text('SYNC & DIAGNOSTICS'), findsOneWidget);
     expect(find.text('BACKUP & DATA'), findsOneWidget);
@@ -2408,6 +2412,13 @@ void main() {
     expect(find.text('15 min before'), findsOneWidget);
 
     // Turning Class Reminders off dims & disables the lead-time row
+    await tester.scrollUntilVisible(
+      find.text('Class Reminders'),
+      -150,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Class Reminders'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Class Reminders'));
     await tester.pumpAndSettle();
     expect(ctrl.state.preferences.classRemindersEnabled, isFalse);

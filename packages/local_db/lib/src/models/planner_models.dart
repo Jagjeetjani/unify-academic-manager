@@ -103,7 +103,17 @@ class AppPreferences {
     this.lastSyncChangesAtIso = '',
     this.cachedMessMenuJson,
     this.messMenuFetchedAtIso = '',
+    this.cachedCampusContactsJson,
+    this.campusContactsFetchedAtIso = '',
     this.stayMode = '',
+    this.examRemindersEnabled = true,
+    this.marksAlertsEnabled = true,
+    this.attendanceWarningsEnabled = true,
+    this.noticesFeeAlertsEnabled = true,
+    this.alertedLowAttendanceSubjects = const {},
+    this.alertedNoticeIds = const {},
+    this.lastAlertedBalanceDue = 0.0,
+    this.hasEstablishedAlertBaseline = false,
   });
 
   final double targetAttendance;
@@ -130,8 +140,24 @@ class AppPreferences {
   final Map<String, dynamic>? cachedMessMenuJson;
   /// ISO-8601 timestamp of the last successful remote mess menu fetch.
   final String messMenuFetchedAtIso;
+  /// Cached remote/bundled campus contacts directory JSON (anonymous, zero PII).
+  final Map<String, dynamic>? cachedCampusContactsJson;
+  /// ISO-8601 timestamp of the last successful remote campus contacts fetch.
+  final String campusContactsFetchedAtIso;
   /// Valid values: `''` (unset / hostel-enabled), `'boys'`, `'girls'`, `'dayScholar'`.
   final String stayMode;
+  final bool examRemindersEnabled;
+  final bool marksAlertsEnabled;
+  final bool attendanceWarningsEnabled;
+  final bool noticesFeeAlertsEnabled;
+  /// Normalized course codes already alerted while below goal / 0 safe bunks.
+  final Set<String> alertedLowAttendanceSubjects;
+  /// Notice IDs already alerted so repeated syncs never re-notify.
+  final Set<String> alertedNoticeIds;
+  /// Last balance-due amount that triggered a fee alert (resets to 0 when paid).
+  final double lastAlertedBalanceDue;
+  /// Guards against firing diff-based alerts on the very first sync after login/reset.
+  final bool hasEstablishedAlertBaseline;
 
   bool get isDayScholar => stayMode == 'dayScholar';
 
@@ -157,7 +183,18 @@ class AppPreferences {
     Map<String, dynamic>? cachedMessMenuJson,
     bool clearCachedMessMenu = false,
     String? messMenuFetchedAtIso,
+    Map<String, dynamic>? cachedCampusContactsJson,
+    bool clearCachedCampusContacts = false,
+    String? campusContactsFetchedAtIso,
     String? stayMode,
+    bool? examRemindersEnabled,
+    bool? marksAlertsEnabled,
+    bool? attendanceWarningsEnabled,
+    bool? noticesFeeAlertsEnabled,
+    Set<String>? alertedLowAttendanceSubjects,
+    Set<String>? alertedNoticeIds,
+    double? lastAlertedBalanceDue,
+    bool? hasEstablishedAlertBaseline,
   }) =>
       AppPreferences(
         targetAttendance: targetAttendance ?? this.targetAttendance,
@@ -183,7 +220,25 @@ class AppPreferences {
             ? null
             : (cachedMessMenuJson ?? this.cachedMessMenuJson),
         messMenuFetchedAtIso: messMenuFetchedAtIso ?? this.messMenuFetchedAtIso,
+        cachedCampusContactsJson: clearCachedCampusContacts
+            ? null
+            : (cachedCampusContactsJson ?? this.cachedCampusContactsJson),
+        campusContactsFetchedAtIso:
+            campusContactsFetchedAtIso ?? this.campusContactsFetchedAtIso,
         stayMode: _normalizeStayMode(stayMode ?? this.stayMode),
+        examRemindersEnabled: examRemindersEnabled ?? this.examRemindersEnabled,
+        marksAlertsEnabled: marksAlertsEnabled ?? this.marksAlertsEnabled,
+        attendanceWarningsEnabled:
+            attendanceWarningsEnabled ?? this.attendanceWarningsEnabled,
+        noticesFeeAlertsEnabled:
+            noticesFeeAlertsEnabled ?? this.noticesFeeAlertsEnabled,
+        alertedLowAttendanceSubjects:
+            alertedLowAttendanceSubjects ?? this.alertedLowAttendanceSubjects,
+        alertedNoticeIds: alertedNoticeIds ?? this.alertedNoticeIds,
+        lastAlertedBalanceDue:
+            lastAlertedBalanceDue ?? this.lastAlertedBalanceDue,
+        hasEstablishedAlertBaseline:
+            hasEstablishedAlertBaseline ?? this.hasEstablishedAlertBaseline,
       );
 
   static String _normalizeStayMode(String raw) => switch (raw.trim().toLowerCase()) {
@@ -214,7 +269,17 @@ class AppPreferences {
         'lastSyncChangesAtIso': lastSyncChangesAtIso,
         'cachedMessMenuJson': cachedMessMenuJson,
         'messMenuFetchedAtIso': messMenuFetchedAtIso,
+        'cachedCampusContactsJson': cachedCampusContactsJson,
+        'campusContactsFetchedAtIso': campusContactsFetchedAtIso,
         'stayMode': _normalizeStayMode(stayMode),
+        'examRemindersEnabled': examRemindersEnabled,
+        'marksAlertsEnabled': marksAlertsEnabled,
+        'attendanceWarningsEnabled': attendanceWarningsEnabled,
+        'noticesFeeAlertsEnabled': noticesFeeAlertsEnabled,
+        'alertedLowAttendanceSubjects': alertedLowAttendanceSubjects.toList(),
+        'alertedNoticeIds': alertedNoticeIds.toList(),
+        'lastAlertedBalanceDue': lastAlertedBalanceDue,
+        'hasEstablishedAlertBaseline': hasEstablishedAlertBaseline,
       };
 
   factory AppPreferences.fromJson(Map<String, dynamic> j) => AppPreferences(
@@ -260,6 +325,34 @@ class AppPreferences {
               )
             : null,
         messMenuFetchedAtIso: j['messMenuFetchedAtIso'] as String? ?? '',
+        cachedCampusContactsJson: j['cachedCampusContactsJson'] is Map
+            ? Map<String, dynamic>.from(
+                (j['cachedCampusContactsJson'] as Map).map(
+                  (k, v) => MapEntry(k.toString(), v),
+                ),
+              )
+            : null,
+        campusContactsFetchedAtIso:
+            j['campusContactsFetchedAtIso'] as String? ?? '',
         stayMode: _normalizeStayMode(j['stayMode'] as String? ?? ''),
+        examRemindersEnabled: j['examRemindersEnabled'] as bool? ?? true,
+        marksAlertsEnabled: j['marksAlertsEnabled'] as bool? ?? true,
+        attendanceWarningsEnabled:
+            j['attendanceWarningsEnabled'] as bool? ?? true,
+        noticesFeeAlertsEnabled: j['noticesFeeAlertsEnabled'] as bool? ?? true,
+        alertedLowAttendanceSubjects:
+            (j['alertedLowAttendanceSubjects'] as List<dynamic>? ?? const [])
+                .map((e) => e.toString().trim().toUpperCase())
+                .where((s) => s.isNotEmpty)
+                .toSet(),
+        alertedNoticeIds:
+            (j['alertedNoticeIds'] as List<dynamic>? ?? const [])
+                .map((e) => e.toString().trim())
+                .where((s) => s.isNotEmpty)
+                .toSet(),
+        lastAlertedBalanceDue:
+            (j['lastAlertedBalanceDue'] as num?)?.toDouble() ?? 0.0,
+        hasEstablishedAlertBaseline:
+            j['hasEstablishedAlertBaseline'] as bool? ?? false,
       );
 }
