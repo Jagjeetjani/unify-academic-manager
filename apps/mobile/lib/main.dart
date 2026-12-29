@@ -6,10 +6,14 @@ import 'package:local_db/local_db.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/services/notification_service.dart';
+import 'core/services/widget_deep_link.dart';
+import 'core/services/widget_sync_service.dart';
 import 'core/state/app_controller.dart';
 import 'core/widgets/cached_student_avatar.dart';
 import 'core/widgets/unify_logo.dart';
 import 'features/auth/boot_splash_page.dart';
+import 'features/mess/mess_pass_sheet.dart';
+import 'features/mess/weekly_mess_menu_sheet.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +37,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
   bool _postBootStarted = false;
   bool _logoPrecached = false;
   String? _pendingNotificationRoute;
+  WidgetDeepLinkTarget? _pendingWidgetTarget;
 
   late final AnimationController _bootFadeCtrl = AnimationController(
     vsync: this,
@@ -65,7 +70,10 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
         () => ref.read(appControllerProvider.notifier).bootstrap(),
       );
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _bindNotificationHandler();
+        if (mounted) {
+          _bindNotificationHandler();
+          _bindWidgetDeepLinkHandler();
+        }
       });
       return;
     }
@@ -118,6 +126,42 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
     });
   }
 
+  void _bindWidgetDeepLinkHandler() {
+    unawaited(
+      WidgetSyncService.setDeepLinkHandler((target) {
+        if (!mounted) return;
+        if (!_bootDismissed || !ref.read(appControllerProvider).hasSession) {
+          _pendingWidgetTarget = target;
+          return;
+        }
+        _navigateFromWidget(target);
+      }),
+    );
+  }
+
+  void _navigateFromWidget(WidgetDeepLinkTarget target) {
+    final router = ref.read(routerProvider);
+    final route = WidgetDeepLink.routeFor(target);
+    if (WidgetDeepLink.opensTab(target)) {
+      router.go(route);
+    } else {
+      router.push(route);
+    }
+    if (target == WidgetDeepLinkTarget.messQr ||
+        target == WidgetDeepLinkTarget.messMenu) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final navCtx = ref.read(rootNavigatorKeyProvider).currentContext ?? context;
+        if (!navCtx.mounted) return;
+        if (target == WidgetDeepLinkTarget.messQr) {
+          showMessPassSheet(navCtx);
+        } else {
+          showWeeklyMessMenuSheet(navCtx);
+        }
+      });
+    }
+  }
+
   void _navigateFromNotification(String route) {
     final router = ref.read(routerProvider);
     final isTab = route == '/home' ||
@@ -136,11 +180,19 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
     _postBootStarted = true;
     ref.read(appControllerProvider.notifier).runPostBootTasks();
     _bindNotificationHandler();
+    _bindWidgetDeepLinkHandler();
     final pending = _pendingNotificationRoute;
     if (pending != null && ref.read(appControllerProvider).hasSession) {
       _pendingNotificationRoute = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _navigateFromNotification(pending);
+      });
+    }
+    final pendingWidget = _pendingWidgetTarget;
+    if (pendingWidget != null && ref.read(appControllerProvider).hasSession) {
+      _pendingWidgetTarget = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _navigateFromWidget(pendingWidget);
       });
     }
   }
@@ -166,6 +218,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
   @override
   void dispose() {
     NotificationService.instance.setNotificationRouteHandler(null);
+    unawaited(WidgetSyncService.setDeepLinkHandler(null));
     _bootFadeCtrl.dispose();
     super.dispose();
   }

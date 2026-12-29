@@ -251,7 +251,14 @@ class AppController extends StateNotifier<AppState> {
   }) {
     final prefs = prefsOverride ?? state.preferences;
     if (pushWidget) {
-      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
+      unawaited(
+        WidgetSyncService.syncSnapshot(
+          snapshot: snap,
+          prefs: prefs,
+          messMenu: state.messMenu,
+          importantMessages: state.resolvedImportantMessages,
+        ),
+      );
     }
     unawaited(
       NotificationService.instance.syncAllReminders(
@@ -264,6 +271,15 @@ class AppController extends StateNotifier<AppState> {
       ),
     );
   }
+
+  bool _widgetPrefsChanged(AppPreferences prev, AppPreferences next) =>
+      prev.stayMode != next.stayMode ||
+      prev.isDayScholar != next.isDayScholar ||
+      prev.targetAttendance != next.targetAttendance ||
+      prev.use24HourTime != next.use24HourTime ||
+      prev.hideCgpa != next.hideCgpa ||
+      !setEquals(prev.hiddenSubjectCodes, next.hiddenSubjectCodes) ||
+      !mapEquals(prev.subjectGoals, next.subjectGoals);
 
   /// Evaluates strictly deduplicated smart diff alerts and persists updated
   /// alert-crossing / notice-ID / due-balance baselines into [AppPreferences].
@@ -1187,7 +1203,14 @@ class AppController extends StateNotifier<AppState> {
         syncWarnings: data.snapshot.syncWarnings,
         syncProgress: 1.0,
       );
-      unawaited(WidgetSyncService.pushTimetable(data.snapshot.timetable));
+      unawaited(
+        WidgetSyncService.syncSnapshot(
+          snapshot: data.snapshot,
+          prefs: state.preferences,
+          messMenu: state.messMenu,
+          importantMessages: state.resolvedImportantMessages,
+        ),
+      );
       unawaited(refreshMessMenu());
       return res;
     } catch (e) {
@@ -1514,9 +1537,6 @@ class AppController extends StateNotifier<AppState> {
       final merged = _mergeSingleSection(latest, fetched, section);
       await _db?.saveSnapshot(merged);
       await _markSectionsSynced([section]);
-      if (section == 'timetable') {
-        unawaited(WidgetSyncService.pushTimetable(merged.timetable));
-      }
       final nextImpMsgs = section == 'notices'
           ? await _saveImportantMessagesFromSnapshot(merged)
           : state.importantMessages;
@@ -1525,10 +1545,23 @@ class AppController extends StateNotifier<AppState> {
         alerts: await _db?.listAlerts() ?? state.alerts,
         importantMessages: nextImpMsgs,
       );
+      if (section == 'timetable' ||
+          section == 'attendance' ||
+          section == 'notices' ||
+          section == 'dateSheet') {
+        unawaited(
+          WidgetSyncService.syncSnapshot(
+            snapshot: merged,
+            prefs: state.preferences,
+            messMenu: state.messMenu,
+            importantMessages: state.resolvedImportantMessages,
+          ),
+        );
+      }
       if (section == 'timetable' || section == 'notices' || section == 'dateSheet') {
         _syncRemindersAndWidget(
           merged,
-          pushWidget: section == 'timetable',
+          pushWidget: false,
         );
       }
       _bumpCompletedSeq([section]);
@@ -1674,10 +1707,13 @@ class AppController extends StateNotifier<AppState> {
         alerts: await _db?.listAlerts() ?? state.alerts,
         importantMessages: nextImpMsgs,
       );
-      if (section == 'timetable' || section == 'notices' || section == 'dateSheet') {
+      if (section == 'timetable' ||
+          section == 'attendance' ||
+          section == 'notices' ||
+          section == 'dateSheet') {
         _syncRemindersAndWidget(
           updated,
-          pushWidget: section == 'timetable',
+          pushWidget: true,
         );
       }
       _bumpCompletedSeq([section]);
@@ -1717,7 +1753,14 @@ class AppController extends StateNotifier<AppState> {
             timetable: res.dataOrNull!,
             fetchedAt: DateTime.now(),
           );
-          unawaited(WidgetSyncService.pushTimetable(next.timetable));
+          unawaited(
+            WidgetSyncService.syncSnapshot(
+              snapshot: next,
+              prefs: state.preferences,
+              messMenu: state.messMenu,
+              importantMessages: state.resolvedImportantMessages,
+            ),
+          );
           unawaited(
             NotificationService.instance.scheduleNextClassReminders(
               timetable: next.timetable,
@@ -1853,6 +1896,16 @@ class AppController extends StateNotifier<AppState> {
         dateSheet: state.snapshot?.dateSheet ?? const [],
         importantMessages: state.resolvedImportantMessages,
         enabled: next.examRemindersEnabled,
+      );
+    }
+    if (state.snapshot != null && _widgetPrefsChanged(prev, next)) {
+      unawaited(
+        WidgetSyncService.syncSnapshot(
+          snapshot: state.snapshot,
+          prefs: next,
+          messMenu: state.messMenu,
+          importantMessages: state.resolvedImportantMessages,
+        ),
       );
     }
   }
@@ -2299,6 +2352,16 @@ class AppController extends StateNotifier<AppState> {
     } else {
       state = state.copyWith(messMenu: res.menu);
     }
+    if (state.snapshot != null) {
+      unawaited(
+        WidgetSyncService.syncSnapshot(
+          snapshot: state.snapshot,
+          prefs: state.preferences,
+          messMenu: res.menu,
+          importantMessages: state.resolvedImportantMessages,
+        ),
+      );
+    }
   }
 
   /// Offline-first campus contacts loader mirroring `refreshMessMenu`.
@@ -2341,7 +2404,7 @@ class AppController extends StateNotifier<AppState> {
       includeTasks: wipeLocalData,
     );
     await BackgroundSyncService.schedule(0);
-    await WidgetSyncService.pushTimetable(const []);
+    await WidgetSyncService.clearSnapshot();
     _lastRefreshByScope.clear();
     if (wipeLocalData) {
       _db?.wipeAll();

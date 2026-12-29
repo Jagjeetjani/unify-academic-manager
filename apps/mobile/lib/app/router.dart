@@ -25,7 +25,12 @@ import '../features/settings/settings_page.dart';
 import '../features/shell/main_shell.dart';
 import '../features/timetable/timetable_page.dart';
 
+final rootNavigatorKeyProvider = Provider<GlobalKey<NavigatorState>>(
+  (ref) => GlobalKey<NavigatorState>(),
+);
+
 final routerProvider = Provider<GoRouter>((ref) {
+  final navKey = ref.watch(rootNavigatorKeyProvider);
   final hasSession = ref.watch(appControllerProvider.select((s) => s.hasSession));
   final isFirstLoginSync = ref.watch(
     appControllerProvider.select((s) => s.isFirstLoginSync),
@@ -33,6 +38,7 @@ final routerProvider = Provider<GoRouter>((ref) {
   final isInit = ref.watch(appControllerProvider.select((s) => s.isInitialized));
 
   return GoRouter(
+    navigatorKey: navKey,
     initialLocation: hasSession && !isFirstLoginSync ? '/home' : '/login',
     redirect: (context, state) {
       if (!isInit) return null;

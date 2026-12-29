@@ -211,17 +211,13 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    tooltip: hideValues ? 'Show values' : 'Hide values',
+                    tooltip: 'Campus Contacts',
                     onPressed: () {
                       HapticFeedback.selectionClick();
-                      ctrl.updatePreferences(
-                        prefs.copyWith(hideCgpa: !hideValues),
-                      );
+                      context.push('/contacts');
                     },
                     icon: Icon(
-                      hideValues
-                          ? Icons.visibility_off_outlined
-                          : Icons.visibility_outlined,
+                      Icons.support_agent_rounded,
                       color: CuPalette.blue(context),
                     ),
                   ),

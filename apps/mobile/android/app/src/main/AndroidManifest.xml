@@ -32,24 +32,66 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="unify" />
+            </intent-filter>
         </activity>
 
-        <!-- Native resizable Today's Timetable Home Screen Widget -->
+        <!-- Smart Schedule 4x2 Widget (Normal Class + Contextual Exam Week Mode) -->
         <receiver
             android:name=".widget.CuPulseTimetableWidget"
-            android:exported="true">
+            android:exported="true"
+            android:label="@string/widget_schedule_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.cupulse.academics.widget.ACTION_REFRESH" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_timetable_info" />
         </receiver>
 
-        <service
-            android:name=".widget.TimetableWidgetService"
-            android:permission="android.permission.BIND_REMOTEVIEWS"
-            android:exported="false" />
+        <!-- Mess Menu + Quick QR 4x2 Widget -->
+        <receiver
+            android:name=".widget.UnifyMessWidget"
+            android:exported="true"
+            android:label="@string/widget_mess_medium_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_mess_medium_info" />
+        </receiver>
+
+        <!-- Mess Today 2x2 Widget -->
+        <receiver
+            android:name=".widget.UnifyMessSmallWidget"
+            android:exported="true"
+            android:label="@string/widget_mess_small_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_mess_small_info" />
+        </receiver>
+
+        <!-- Attendance Health 2x2 Widget -->
+        <receiver
+            android:name=".widget.UnifyAttendanceWidget"
+            android:exported="true"
+            android:label="@string/widget_attendance_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_attendance_small_info" />
+        </receiver>
 
         <meta-data
             android:name="flutterEmbedding"

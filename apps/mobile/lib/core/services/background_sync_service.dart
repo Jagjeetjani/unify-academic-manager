@@ -1,12 +1,15 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:local_db/local_db.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:workmanager/workmanager.dart';
+import '../../features/mess/mess_menu_service.dart';
 import 'secure_credentials.dart';
+import 'widget_snapshot_builder.dart';
 import 'widget_sync_service.dart';
 
 const String kPeriodicSyncTask = 'cu_pulse_periodic_sync';
@@ -57,8 +60,19 @@ void cuPulseCallbackDispatcher() {
       // Only refresh the offline widget timetable and perform a lightweight
       // WebMethod session heartbeat (zero full .aspx bursts).
       final cachedSnap = await db.loadSnapshot(prefs.portalId);
-      if (cachedSnap != null) {
-        await WidgetSyncService.pushTimetable(cachedSnap.timetable);
+      if (cachedSnap != null && Platform.isAndroid) {
+        final payload = WidgetSnapshotBuilder.buildJson(
+          snapshot: cachedSnap,
+          prefs: prefs,
+          messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
+        );
+        await HomeWidget.saveWidgetData<String>(
+          WidgetSyncService.snapshotKey,
+          payload,
+        );
+        for (final name in WidgetSyncService.allAndroidWidgetNames) {
+          await HomeWidget.updateWidget(androidName: name);
+        }
       }
       final savedCookies = await creds.readSessionCookies();
       if (savedCookies == null || savedCookies.isEmpty) {

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_schedule_label">Unify Schedule</string>
+    <string name="widget_schedule_desc">Next class, tomorrow preview, and automatic Exam Week mode.</string>
+    <string name="widget_mess_medium_label">Unify Mess &amp; Quick QR</string>
+    <string name="widget_mess_medium_desc">Live meal menu with one-tap Mess QR pass launcher.</string>
+    <string name="widget_mess_small_label">Unify Mess Today</string>
+    <string name="widget_mess_small_desc">Compact current meal card that opens your Mess QR pass.</string>
+    <string name="widget_attendance_label">Unify Attendance</string>
+    <string name="widget_attendance_desc">Overall attendance ring gauge with safe/short status.</string>
+</resources>

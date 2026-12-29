@@ -53,6 +53,9 @@ jobs:
           rm -rf build/ios_ipa Payload
           mkdir -p Payload build/ios_ipa
           cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          echo "--- Checking embedded app extensions ---"
+          ls -la Payload/Runner.app/PlugIns || true
+          test -d Payload/Runner.app/PlugIns/UnifyWidgets.appex
           zip -r -y build/ios_ipa/Unify-unsigned.ipa Payload
           ls -lh build/ios_ipa/Unify-unsigned.ipa
 
