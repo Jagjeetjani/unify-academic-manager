@@ -239,19 +239,28 @@ class AppController extends StateNotifier<AppState> {
         low.contains('cooldown');
   }
 
-  bool _checkCooldown(String scope, {bool silent = false}) {
+  /// Never surfaces red cooldown banners — silently returns `false` when
+  /// inside the manual cooldown window so CUIMS is protected under the hood.
+  bool _checkCooldown(String scope) {
     final last = _lastRefreshByScope[scope];
     if (last == null) return true;
-    final elapsed = DateTime.now().difference(last);
-    if (elapsed >= kManualRefreshCooldown) return true;
-    if (!silent) {
-      final waitSecs = (kManualRefreshCooldown - elapsed).inSeconds.clamp(1, 60);
-      state = state.copyWith(
-        errorMessage:
-            'Recently synced. Please wait ${waitSecs}s before refreshing again.',
-      );
-    }
-    return false;
+    return DateTime.now().difference(last) >= kManualRefreshCooldown;
+  }
+
+  /// Brief spin + green checkmark settle when a manual refresh is tapped while
+  /// already up to date inside the cooldown window. Zero red error banner.
+  Future<void> _settleUpToDate(List<String> sections) async {
+    final tracked = sections.isEmpty ? const ['full'] : sections;
+    _loadingSections.addAll(tracked);
+    _syncActiveSectionsState();
+    state = state.copyWith(
+      clearError: _isRateLimitMessage(state.errorMessage),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    if (!mounted) return;
+    _loadingSections.removeAll(tracked);
+    _syncActiveSectionsState();
+    _bumpCompletedSeq(tracked);
   }
 
   Future<void> _persistCookiesIfLive(PortalAdapter adapter) async {
@@ -702,7 +711,10 @@ class AppController extends StateNotifier<AppState> {
     double progressBase = 0.05,
     double progressSpan = 0.90,
   }) async {
-    if (!bypassCooldown && !_checkCooldown('full', silent: silent)) return;
+    if (!bypassCooldown && !_checkCooldown('full')) {
+      if (!silent) await _settleUpToDate(const ['full']);
+      return;
+    }
     _lastRefreshByScope['full'] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -796,6 +808,7 @@ class AppController extends StateNotifier<AppState> {
         alerts: alerts,
         syncWarnings: silent ? state.syncWarnings : snap.syncWarnings,
       );
+      _bumpCompletedSeq(const ['full']);
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
       unawaited(refreshMessMenu());
       unawaited(
@@ -827,10 +840,11 @@ class AppController extends StateNotifier<AppState> {
     bool resetDebugProbe = false,
   }) async {
     if (!bypassCooldown && !_checkCooldown('full_all')) {
+      await _settleUpToDate(const ['full']);
       return PortalErr(
-        PortalFailure(
+        const PortalFailure(
           code: PortalErrorCode.cancelled,
-          message: state.errorMessage ?? 'Please wait before syncing again.',
+          message: 'Up to date',
         ),
       );
     }
@@ -1387,7 +1401,10 @@ class AppController extends StateNotifier<AppState> {
   }) async {
     final current = state.snapshot;
     if (current == null) return;
-    if (!bypassCooldown && !_checkCooldown(section, silent: silent)) return;
+    if (!bypassCooldown && !_checkCooldown(section)) {
+      if (!silent) await _settleUpToDate([section]);
+      return;
+    }
     _lastRefreshByScope[section] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -1522,7 +1539,11 @@ class AppController extends StateNotifier<AppState> {
   }) async {
     final current = state.snapshot;
     if (current == null) return refreshSnapshot();
-    if (!bypassCooldown && !_checkCooldown(scope)) return;
+    final tracked = trackSections.isEmpty ? [scope] : trackSections;
+    if (!bypassCooldown && !_checkCooldown(scope)) {
+      await _settleUpToDate(tracked);
+      return;
+    }
     _lastRefreshByScope[scope] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -1531,7 +1552,6 @@ class AppController extends StateNotifier<AppState> {
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
 
-    final tracked = trackSections.isEmpty ? [scope] : trackSections;
     _loadingSections.addAll(tracked);
     _syncActiveSectionsState();
     state = state.copyWith(

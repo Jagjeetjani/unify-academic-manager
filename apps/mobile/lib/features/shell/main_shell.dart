@@ -57,6 +57,15 @@ class _MainShellState extends ConsumerState<MainShell>
     }
   }
 
+  static bool _isSilentCooldownMessage(String? msg) {
+    if (msg == null || msg.isEmpty) return false;
+    final low = msg.toLowerCase();
+    return low.contains('recently synced') ||
+        low.contains('please wait') ||
+        low.contains('rate limit') ||
+        low.contains('cooldown');
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
@@ -72,11 +81,13 @@ class _MainShellState extends ConsumerState<MainShell>
       _tabFadeKey += 1;
     }
     final reduced = isReducedMotion(context);
+    final visibleError =
+        _isSilentCooldownMessage(state.errorMessage) ? null : state.errorMessage;
 
     return Scaffold(
       body: Column(
         children: [
-          if (!state.isSyncing && state.errorMessage != null)
+          if (!state.isSyncing && visibleError != null)
             SafeArea(
               bottom: false,
               child: Container(
@@ -93,7 +104,7 @@ class _MainShellState extends ConsumerState<MainShell>
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        state.errorMessage!,
+                        visibleError,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -103,9 +114,7 @@ class _MainShellState extends ConsumerState<MainShell>
                         ),
                       ),
                     ),
-                    if (state.errorMessage!
-                        .toLowerCase()
-                        .contains('session expired'))
+                    if (visibleError.toLowerCase().contains('session expired'))
                       TextButton(
                         style: TextButton.styleFrom(
                           foregroundColor: CuPalette.red(context),
@@ -131,7 +140,7 @@ class _MainShellState extends ConsumerState<MainShell>
               ),
             ),
           if (!state.isSyncing &&
-              state.errorMessage == null &&
+              visibleError == null &&
               state.syncWarnings.isNotEmpty)
             SafeArea(
               bottom: false,

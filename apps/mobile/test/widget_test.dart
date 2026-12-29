@@ -1352,4 +1352,46 @@ void main() {
     expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('MainShell suppresses red cooldown banner while keeping manual refresh smooth', (tester) async {
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    final testCtrl = _TestAppController(
+      AppState(
+        isInitialized: true,
+        bundle: PortalBundle.cuimsDefault(),
+        snapshot: snap,
+        preferences: const AppPreferences(portalId: 'cuims_demo'),
+        errorMessage: 'Recently synced. Please wait 45s before refreshing again.',
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith((_) => testCtrl),
+        ],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Recently synced. Please wait'),
+      findsNothing,
+    );
+    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+
+    // Calling refreshSnapshot twice within cooldown settles cleanly with zero red error.
+    await tester.runAsync(() async {
+      await testCtrl.refreshSnapshot();
+      await testCtrl.refreshSnapshot();
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(testCtrl.state.errorMessage, isNull);
+    expect(find.textContaining('Recently synced. Please wait'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
