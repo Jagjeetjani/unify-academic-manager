@@ -76,33 +76,6 @@ class _MainShellState extends ConsumerState<MainShell>
     return Scaffold(
       body: Column(
         children: [
-          if (state.isSyncing) ...[
-            SafeArea(
-              bottom: false,
-              child: LinearProgressIndicator(
-                minHeight: 2.5,
-                value: state.syncProgress > 0 && state.syncProgress < 1
-                    ? state.syncProgress
-                    : null,
-              ),
-            ),
-            if (state.syncStage.isNotEmpty)
-              Container(
-                width: double.infinity,
-                color: CuPalette.secondaryFill(context),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                child: Text(
-                  state.syncStage,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: CuPalette.secondaryLabel(context),
-                  ),
-                ),
-              ),
-          ],
           if (!state.isSyncing && state.errorMessage != null)
             SafeArea(
               bottom: false,
@@ -217,8 +190,8 @@ class _MainShellState extends ConsumerState<MainShell>
                       ),
                 // Authentic iOS 26 Floating Liquid Glass Dock + Detached Mess QR button
                 Positioned(
-                  left: 16,
-                  right: 16,
+                  left: 14,
+                  right: 14,
                   bottom: 12 + bottomInset,
                   child: Row(
                     children: [
@@ -236,7 +209,7 @@ class _MainShellState extends ConsumerState<MainShell>
                           },
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       _LiquidGlassQrButton(
                         onTap: () => showMessPassSheet(context),
                       ),
@@ -305,7 +278,7 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
           filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Container(
             height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
             decoration: BoxDecoration(
               color: fill,
               borderRadius: BorderRadius.circular(32),
@@ -326,10 +299,13 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                   child: FractionallySizedBox(
                     widthFactor: 1 / _items.length,
                     heightFactor: 1,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: activePill,
-                        borderRadius: BorderRadius.circular(26),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 1),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: activePill,
+                          borderRadius: BorderRadius.circular(25),
+                        ),
                       ),
                     ),
                   ),
@@ -418,19 +394,28 @@ class _GlassTabItem extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 2),
-          AnimatedDefaultTextStyle(
-            duration: reduced ? Duration.zero : const Duration(milliseconds: 180),
-            style: TextStyle(
-              fontSize: 9.8,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: fg,
-              letterSpacing: -0.1,
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.fade,
-              softWrap: false,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: AnimatedDefaultTextStyle(
+                duration: reduced
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: fg,
+                  letterSpacing: -0.15,
+                  height: 1.05,
+                ),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                ),
+              ),
             ),
           ),
         ],
@@ -472,8 +457,8 @@ class _LiquidGlassQrButton extends StatelessWidget {
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Container(
-              width: 54,
-              height: 54,
+              width: 52,
+              height: 52,
               decoration: BoxDecoration(
                 color: fill,
                 shape: BoxShape.circle,
@@ -481,7 +466,7 @@ class _LiquidGlassQrButton extends StatelessWidget {
               ),
               child: Icon(
                 Icons.qr_code_2_rounded,
-                size: 25,
+                size: 24,
                 color: CuPalette.label(context),
               ),
             ),

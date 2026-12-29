@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/unify_logo.dart';
 
-/// 60fps launch splash playing the converging 'U' animation (`900ms`)
-/// followed by a crisp staggered fade + upward slide (`300ms`) for `Unify`
+/// 60fps launch splash playing the converging 'U' animation (`~860ms`)
+/// followed by a crisp staggered fade + upward slide (`~290ms`) for `Unify`
 /// and `Unified Campus Hub`.
 class UnifyBootScreen extends StatefulWidget {
   const UnifyBootScreen({
@@ -21,7 +21,7 @@ class _UnifyBootScreenState extends State<UnifyBootScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1200),
+    duration: const Duration(milliseconds: 1150),
   );
   bool _reported = false;
 
@@ -66,12 +66,12 @@ class _UnifyBootScreenState extends State<UnifyBootScreen>
         child: AnimatedBuilder(
           animation: _ctrl,
           builder: (_, __) {
-            final logoT = (_ctrl.value / 0.75).clamp(0.0, 1.0); // 0..900ms
+            final logoT = (_ctrl.value / 0.75).clamp(0.0, 1.0); // 0..862ms
             final titleT = Curves.easeOutCubic.transform(
-              ((_ctrl.value - 0.72) / 0.25).clamp(0.0, 1.0),
+              ((_ctrl.value - 0.70) / 0.25).clamp(0.0, 1.0),
             );
             final subT = Curves.easeOutCubic.transform(
-              ((_ctrl.value - 0.79) / 0.21).clamp(0.0, 1.0),
+              ((_ctrl.value - 0.77) / 0.23).clamp(0.0, 1.0),
             );
 
             return Column(

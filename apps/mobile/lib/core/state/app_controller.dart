@@ -130,11 +130,25 @@ class AppController extends StateNotifier<AppState> {
   PortalAdapter? _activeAdapter;
   final Map<String, DateTime> _lastRefreshByScope = {};
   final Set<String> _loadingSections = {};
+  final List<String> _bgQueue = [];
+  bool _bgQueueRunning = false;
+  bool _bgQueueCancelled = false;
+  DateTime? _lastBgFetchAt;
   final MessMenuService _messMenuService = const MessMenuService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
 
   static const Duration kManualRefreshCooldown = Duration(seconds: 60);
+  static const Duration kBackgroundQueueSpacing = Duration(milliseconds: 4500);
+  static const List<String> _kBackgroundQueueOrder = [
+    'marks',
+    'results',
+    'fees',
+    'dateSheet',
+    'notices',
+    'leaves',
+    'moocs',
+  ];
 
   /// Optional Cloudflare Pages Ed25519 public key (Base64) & detached signature URL.
   /// Leave empty until remote bundle hosting + keypair provisioning is live.
@@ -178,15 +192,27 @@ class AppController extends StateNotifier<AppState> {
     );
   }
 
-  bool _checkCooldown(String scope) {
+  static bool _isRateLimitMessage(String? message) {
+    if (message == null || message.isEmpty) return false;
+    final low = message.toLowerCase();
+    return low.contains('wait ') ||
+        low.contains('recently synced') ||
+        low.contains('rate limit') ||
+        low.contains('cooldown');
+  }
+
+  bool _checkCooldown(String scope, {bool silent = false}) {
     final last = _lastRefreshByScope[scope];
     if (last == null) return true;
     final elapsed = DateTime.now().difference(last);
     if (elapsed >= kManualRefreshCooldown) return true;
-    final waitSecs = (kManualRefreshCooldown - elapsed).inSeconds.clamp(1, 60);
-    state = state.copyWith(
-      errorMessage: 'Recently synced. Please wait ${waitSecs}s before refreshing again.',
-    );
+    if (!silent) {
+      final waitSecs = (kManualRefreshCooldown - elapsed).inSeconds.clamp(1, 60);
+      state = state.copyWith(
+        errorMessage:
+            'Recently synced. Please wait ${waitSecs}s before refreshing again.',
+      );
+    }
     return false;
   }
 
@@ -242,10 +268,11 @@ class AppController extends StateNotifier<AppState> {
     }
   }
   /// Performs at most one silent re-login using Keystore-saved credentials and
-  /// our pure-Dart Offline Hybrid OCR (`max 2 attempts`, confidence `>= 0.72`).
+  /// our pure-Dart Offline Hybrid OCR (`max 3 attempts`, confidence `>= 0.72`).
   /// Clears stale cookies first and fails cleanly if credentials/OCR fail.
   Future<PortalResult<CuimsMohaliAdapter>> _silentReloginOnce({
     String stageLabel = 'Renewing CUIMS session...',
+    bool silent = false,
   }) async {
     if (_reloginInProgress) {
       return const PortalErr(
@@ -277,7 +304,9 @@ class AppController extends StateNotifier<AppState> {
 
     _reloginInProgress = true;
     try {
-      state = state.copyWith(syncStage: stageLabel);
+      if (!silent) {
+        state = state.copyWith(syncStage: stageLabel);
+      }
       await _activeAdapter?.logout();
       await _creds.clearSessionCookies();
       final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -320,9 +349,21 @@ class AppController extends StateNotifier<AppState> {
       final rawBundle = await rootBundle.loadString('assets/cuims_bundle.json');
       var bundle = PortalBundle.fromJsonString(rawBundle);
 
+      final dir = await getApplicationDocumentsDirectory();
+      // iOS preserves Keychain entries across app uninstall/reinstall while
+      // wiping the Documents sandbox. Detect fresh installs with a zero-plugin
+      // marker file and purge stale Keychain credentials/cookies before boot.
+      if (!kIsWeb && Platform.isIOS) {
+        final marker = File(p.join(dir.path, '.unify_first_run_v1'));
+        if (!await marker.exists()) {
+          await _creds.clearCuimsCredentials();
+          await _creds.clearSessionCookies();
+          await marker.writeAsString('1', flush: true);
+        }
+      }
+
       if (_db == null) {
         final key = await _creds.getOrCreateDatabaseKey();
-        final dir = await getApplicationDocumentsDirectory();
         _db = AcademicDatabase.openFile(
           p.join(dir.path, 'cu_pulse_v1.db'),
           FieldCipher(key),
@@ -373,6 +414,9 @@ class AppController extends StateNotifier<AppState> {
       if (savedSnap != null) {
         unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
         unawaited(_maybeRequestNotificationPermissionOnce());
+        if (prefs.portalId == 'cuims_mohali') {
+          enqueueBackgroundSync();
+        }
       }
     } catch (e) {
       state = state.copyWith(
@@ -467,7 +511,10 @@ class AppController extends StateNotifier<AppState> {
       PortalCredentials(uid: uid, password: password),
       captchaSolver: _StageUpdatingCaptchaSolver(
         delegate: captchaSolver,
-        onSolving: () => state = state.copyWith(syncStage: 'Solving CAPTCHA...'),
+        onSolving: () => state = state.copyWith(
+          syncStage: 'Verifying session...',
+          syncProgress: 0.28,
+        ),
       ),
     );
     if (loginRes.isErr) {
@@ -493,18 +540,30 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(
       preferences: updatedPrefs,
       savedUid: uid.trim(),
-      syncStage: 'Loading classes...',
-      syncProgress: 0.45,
+      syncStage: "Loading today's classes & attendance...",
+      syncProgress: 0.42,
     );
 
-    await refreshSnapshot(bypassCooldown: true);
+    // Phase 1 critical path (Profile + Attendance + Timetable), then enter Home
+    // immediately and hydrate secondary sections silently in the background.
+    await refreshSnapshot(
+      bypassCooldown: true,
+      progressBase: 0.45,
+      progressSpan: 0.50,
+    );
     await BackgroundSyncService.schedule(updatedPrefs.backgroundSyncHours);
     unawaited(_maybeRequestNotificationPermissionOnce());
+    enqueueBackgroundSync();
     return const PortalOk(null);
   }
 
-  Future<void> refreshSnapshot({bool bypassCooldown = false}) async {
-    if (!bypassCooldown && !_checkCooldown('full')) return;
+  Future<void> refreshSnapshot({
+    bool bypassCooldown = false,
+    bool silent = false,
+    double progressBase = 0.05,
+    double progressSpan = 0.90,
+  }) async {
+    if (!bypassCooldown && !_checkCooldown('full', silent: silent)) return;
     _lastRefreshByScope['full'] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -513,45 +572,60 @@ class AppController extends StateNotifier<AppState> {
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
 
-    state = state.copyWith(
-      isSyncing: true,
-      syncStage: 'Refreshing academic data...',
-      syncProgress: 0.05,
-      clearError: true,
-      syncWarnings: const [],
-    );
+    if (!silent) {
+      state = state.copyWith(
+        isSyncing: true,
+        syncStage: progressBase > 0.2
+            ? "Loading today's classes & attendance..."
+            : 'Refreshing academic data...',
+        syncProgress: progressBase,
+        clearError: true,
+        syncWarnings: const [],
+      );
+    }
+
+    double mapProgress(int completed, int total) {
+      if (total <= 0) return progressBase;
+      return (progressBase + (completed / total) * progressSpan).clamp(0.0, 1.0);
+    }
 
     try {
       var res = adapter is CuimsMohaliAdapter
           ? await adapter.fetchCoreSnapshot(
               previousSnapshot: state.snapshot,
               onProgress: (stage, completed, total) {
-                state = state.copyWith(
-                  syncStage: stage,
-                  syncProgress: total > 0 ? completed / total : 0,
-                );
+                if (!silent) {
+                  state = state.copyWith(
+                    syncStage: stage,
+                    syncProgress: mapProgress(completed, total),
+                  );
+                }
               },
             )
           : await adapter.fetchFullSnapshot(
               previousSnapshot: state.snapshot,
               onProgress: (stage, completed, total) {
-                state = state.copyWith(
-                  syncStage: stage,
-                  syncProgress: total > 0 ? completed / total : 0,
-                );
+                if (!silent) {
+                  state = state.copyWith(
+                    syncStage: stage,
+                    syncProgress: mapProgress(completed, total),
+                  );
+                }
               },
             );
       if (_shouldAttemptSilentRelogin(res.failureOrNull, adapter) && res.isErr) {
-        final renewed = await _silentReloginOnce();
+        final renewed = await _silentReloginOnce(silent: silent);
         if (renewed.isOk) {
           adapter = renewed.dataOrNull!;
           res = await renewed.dataOrNull!.fetchCoreSnapshot(
             previousSnapshot: state.snapshot,
             onProgress: (stage, completed, total) {
-              state = state.copyWith(
-                syncStage: stage,
-                syncProgress: total > 0 ? completed / total : 0,
-              );
+              if (!silent) {
+                state = state.copyWith(
+                  syncStage: stage,
+                  syncProgress: mapProgress(completed, total),
+                );
+              }
             },
           );
         } else {
@@ -559,10 +633,12 @@ class AppController extends StateNotifier<AppState> {
         }
       }
       if (res.isErr) {
+        final errMsg = res.failureOrNull?.message;
         state = state.copyWith(
           isSyncing: false,
           syncStage: '',
-          errorMessage: res.failureOrNull?.message,
+          errorMessage:
+              silent || _isRateLimitMessage(errMsg) ? null : errMsg,
         );
         return;
       }
@@ -579,7 +655,7 @@ class AppController extends StateNotifier<AppState> {
         syncStage: '',
         syncProgress: 1.0,
         alerts: alerts,
-        syncWarnings: snap.syncWarnings,
+        syncWarnings: silent ? state.syncWarnings : snap.syncWarnings,
       );
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
       unawaited(refreshMessMenu());
@@ -593,11 +669,14 @@ class AppController extends StateNotifier<AppState> {
       if (newAlerts.isNotEmpty) {
         unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
       }
+      if (state.preferences.portalId == 'cuims_mohali') {
+        enqueueBackgroundSync();
+      }
     } catch (e) {
       state = state.copyWith(
         isSyncing: false,
         syncStage: '',
-        errorMessage: '$e',
+        errorMessage: silent || _isRateLimitMessage('$e') ? null : '$e',
       );
     }
   }
@@ -804,26 +883,237 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  bool _hasSectionData(AcademicSnapshot snap, String section) =>
+      switch (section) {
+        'marks' => snap.marks.isNotEmpty,
+        'results' => snap.results.isNotEmpty,
+        'dateSheet' => snap.dateSheet.isNotEmpty,
+        'courses' => snap.courses.isNotEmpty,
+        'fees' => snap.feeSummary != null,
+        'hostel' => snap.hostel != null,
+        'leaves' => snap.leaves.isNotEmpty,
+        'notices' => snap.notices.isNotEmpty,
+        'moocs' => snap.moocCoordinators.isNotEmpty,
+        _ => true,
+      };
+
+  /// Enqueues secondary CUIMS sections (`Marks -> Results -> Fees -> Datesheet ->
+  /// Notices -> Leaves -> MOOCs`) for silent background hydration spaced at
+  /// least 4.5s apart so `AspxPageRateLimiter` is never tripped.
+  void enqueueBackgroundSync({
+    List<String> sections = _kBackgroundQueueOrder,
+    bool force = false,
+  }) {
+    final snap = state.snapshot;
+    if (snap == null || state.isDemoMode) return;
+    if (state.preferences.portalId != 'cuims_mohali') return;
+
+    var added = false;
+    for (final section in sections) {
+      if (!force && _hasSectionData(snap, section)) continue;
+      if (_loadingSections.contains(section) || _bgQueue.contains(section)) {
+        continue;
+      }
+      _bgQueue.add(section);
+      added = true;
+    }
+    if ((added || _bgQueue.isNotEmpty) && !_bgQueueRunning) {
+      unawaited(_drainBackgroundQueue());
+    }
+  }
+
+  void _cancelBackgroundQueue() {
+    _bgQueueCancelled = true;
+    _bgQueue.clear();
+  }
+
+  Future<void> _drainBackgroundQueue() async {
+    if (_bgQueueRunning) return;
+    _bgQueueRunning = true;
+    _bgQueueCancelled = false;
+    try {
+      while (_bgQueue.isNotEmpty && !_bgQueueCancelled && mounted) {
+        // Yield cleanly whenever foreground sync, probe, or relogin is active.
+        if (state.isSyncing || state.isProbeRunning || _reloginInProgress) {
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          continue;
+        }
+        final last = _lastBgFetchAt;
+        if (last != null) {
+          final elapsed = DateTime.now().difference(last);
+          if (elapsed < kBackgroundQueueSpacing) {
+            await Future<void>.delayed(kBackgroundQueueSpacing - elapsed);
+            continue;
+          }
+        }
+        if (_bgQueueCancelled || !mounted || state.snapshot == null || state.isDemoMode) {
+          break;
+        }
+        final section = _bgQueue.removeAt(0);
+        if (_loadingSections.contains(section)) continue;
+        _loadingSections.add(section);
+        try {
+          final keepGoing = await _fetchSectionSilently(section);
+          _lastBgFetchAt = DateTime.now();
+          if (!keepGoing) break;
+        } finally {
+          _loadingSections.remove(section);
+        }
+      }
+    } finally {
+      _bgQueueRunning = false;
+    }
+  }
+
+  Future<PortalResult<AcademicSnapshot>> _executeSectionFetch(
+    PortalAdapter a,
+    AcademicSnapshot current,
+    String section,
+  ) =>
+      switch (section) {
+        'marks' => () async {
+            final r = await a.fetchMarks();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(marks: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'results' => () async {
+            final r = await a.fetchResults();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(results: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'dateSheet' => () async {
+            final r = await a.fetchDateSheet();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(dateSheet: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'courses' => () async {
+            final r = await a.fetchCourses();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(courses: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'fees' => () async {
+            final r = await a.fetchFeeStatements();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(feeSummary: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'hostel' => () async {
+            final r = await a.fetchHostelDetails();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(hostel: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'leaves' => () async {
+            final r = await a.fetchLeaves();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(leaves: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'notices' => () async {
+            final r = await a.fetchNotices();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(notices: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'moocs' => () async {
+            final r = await a.fetchMoocCoordinators();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(moocCoordinators: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        _ => Future.value(PortalOk(current)),
+      };
+
+  /// Fetches a single section silently in the background into encrypted SQLite.
+  /// Never flips `isSyncing`, never shows red cooldown/error banners. Returns
+  /// `false` if authentication failed fatally so the queue stops cleanly.
+  Future<bool> _fetchSectionSilently(String section) async {
+    final current = state.snapshot;
+    if (current == null || state.isDemoMode) return false;
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    var adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    await _hydrateCookiesIfLive(adapter);
+    try {
+      var res = await _executeSectionFetch(adapter, current, section);
+      if (res.isErr && _shouldAttemptSilentRelogin(res.failureOrNull, adapter)) {
+        final renewed = await _silentReloginOnce(silent: true);
+        if (renewed.isOk) {
+          adapter = renewed.dataOrNull!;
+          res = await _executeSectionFetch(adapter, current, section);
+        } else {
+          // Stop queue cleanly if OCR failed 3x or password was rejected.
+          if (renewed.failureOrNull?.code ==
+              PortalErrorCode.invalidCredentials) {
+            state = state.copyWith(
+              errorMessage: renewed.failureOrNull?.message,
+            );
+          }
+          return false;
+        }
+      }
+      if (res.isErr || !mounted) return true;
+      await _persistCookiesIfLive(adapter);
+      final latest = state.snapshot;
+      if (latest == null) return false;
+      final fetched = res.dataOrNull!;
+      final merged = _mergeSingleSection(latest, fetched, section);
+      await _db?.saveSnapshot(merged);
+      state = state.copyWith(
+        snapshot: merged,
+        alerts: await _db?.listAlerts() ?? state.alerts,
+      );
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  AcademicSnapshot _mergeSingleSection(
+    AcademicSnapshot latest,
+    AcademicSnapshot fetched,
+    String section,
+  ) =>
+      switch (section) {
+        'marks' => latest.copyWith(marks: fetched.marks, fetchedAt: DateTime.now()),
+        'results' => latest.copyWith(results: fetched.results, fetchedAt: DateTime.now()),
+        'dateSheet' => latest.copyWith(dateSheet: fetched.dateSheet, fetchedAt: DateTime.now()),
+        'courses' => latest.copyWith(courses: fetched.courses, fetchedAt: DateTime.now()),
+        'fees' => latest.copyWith(feeSummary: fetched.feeSummary, fetchedAt: DateTime.now()),
+        'hostel' => latest.copyWith(hostel: fetched.hostel, fetchedAt: DateTime.now()),
+        'leaves' => latest.copyWith(leaves: fetched.leaves, fetchedAt: DateTime.now()),
+        'notices' => latest.copyWith(notices: fetched.notices, fetchedAt: DateTime.now()),
+        'moocs' => latest.copyWith(moocCoordinators: fetched.moocCoordinators, fetchedAt: DateTime.now()),
+        _ => latest,
+      };
+
   /// Lazily loads a single tab on first visit if not yet cached in live mode.
+  /// If the tab is already queued for silent background hydration, prioritizes
+  /// it to the front of the queue without launching a duplicate request.
   Future<void> ensureSectionLoaded(String section) async {
     final snap = state.snapshot;
-    if (snap == null || state.isDemoMode || state.isSyncing) return;
+    if (snap == null || state.isDemoMode) return;
+    if (_hasSectionData(snap, section)) return;
     if (_loadingSections.contains(section)) return;
-    final alreadyHasData = switch (section) {
-      'marks' => snap.marks.isNotEmpty,
-      'results' => snap.results.isNotEmpty,
-      'dateSheet' => snap.dateSheet.isNotEmpty,
-      'courses' => snap.courses.isNotEmpty,
-      'fees' => snap.feeSummary != null,
-      'hostel' => snap.hostel != null,
-      'leaves' => snap.leaves.isNotEmpty,
-      'moocs' => snap.moocCoordinators.isNotEmpty,
-      _ => true,
-    };
-    if (alreadyHasData) return;
+
+    if (_bgQueueRunning || _bgQueue.contains(section)) {
+      _bgQueue.remove(section);
+      _bgQueue.insert(0, section);
+      if (!_bgQueueRunning) {
+        unawaited(_drainBackgroundQueue());
+      }
+      return;
+    }
+    if (state.isSyncing) return;
+
     _loadingSections.add(section);
     try {
-      await refreshSectionNow(section, bypassCooldown: true);
+      await refreshSectionNow(section, bypassCooldown: true, silent: true);
     } finally {
       _loadingSections.remove(section);
     }
@@ -832,10 +1122,11 @@ class AppController extends StateNotifier<AppState> {
   Future<void> refreshSectionNow(
     String section, {
     bool bypassCooldown = false,
+    bool silent = false,
   }) async {
     final current = state.snapshot;
     if (current == null) return;
-    if (!bypassCooldown && !_checkCooldown(section)) return;
+    if (!bypassCooldown && !_checkCooldown(section, silent: silent)) return;
     _lastRefreshByScope[section] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -844,81 +1135,33 @@ class AppController extends StateNotifier<AppState> {
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
 
-    state = state.copyWith(
-      isSyncing: true,
-      syncStage: 'Syncing $section...',
-      syncProgress: 0.4,
-      clearError: true,
-    );
-    Future<PortalResult<AcademicSnapshot>> exec(PortalAdapter a) =>
-        switch (section) {
-          'marks' => () async {
-              final r = await a.fetchMarks();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(marks: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          'results' => () async {
-              final r = await a.fetchResults();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(results: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          'dateSheet' => () async {
-              final r = await a.fetchDateSheet();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(dateSheet: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          'courses' => () async {
-              final r = await a.fetchCourses();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(courses: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          'fees' => () async {
-              final r = await a.fetchFeeStatements();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(feeSummary: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          'hostel' => () async {
-              final r = await a.fetchHostelDetails();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(hostel: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          'leaves' => () async {
-              final r = await a.fetchLeaves();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(leaves: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          'moocs' => () async {
-              final r = await a.fetchMoocCoordinators();
-              return r.isErr
-                  ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                  : PortalOk(current.copyWith(moocCoordinators: r.dataOrNull!, fetchedAt: DateTime.now()));
-            }(),
-          _ => Future.value(PortalOk(current)),
-        };
+    if (!silent) {
+      state = state.copyWith(
+        isSyncing: true,
+        syncStage: 'Syncing $section...',
+        syncProgress: 0.4,
+        clearError: true,
+      );
+    }
     try {
-      var res = await exec(adapter);
+      var res = await _executeSectionFetch(adapter, current, section);
       if (res.isErr && _shouldAttemptSilentRelogin(res.failureOrNull, adapter)) {
-        final renewed = await _silentReloginOnce();
+        final renewed = await _silentReloginOnce(silent: silent);
         if (renewed.isOk) {
           adapter = renewed.dataOrNull!;
-          res = await exec(adapter);
+          res = await _executeSectionFetch(adapter, current, section);
         } else {
           res = PortalErr(renewed.failureOrNull!);
         }
       }
 
       if (res.isErr) {
+        final errMsg = res.failureOrNull?.message;
         state = state.copyWith(
           isSyncing: false,
           syncStage: '',
-          errorMessage: res.failureOrNull?.message,
+          errorMessage:
+              silent || _isRateLimitMessage(errMsg) ? null : errMsg,
         );
         return;
       }
@@ -933,7 +1176,11 @@ class AppController extends StateNotifier<AppState> {
         alerts: await _db?.listAlerts() ?? state.alerts,
       );
     } catch (e) {
-      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
+      state = state.copyWith(
+        isSyncing: false,
+        syncStage: '',
+        errorMessage: silent || _isRateLimitMessage('$e') ? null : '$e',
+      );
     }
   }
 
@@ -1485,6 +1732,7 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> signOut({bool wipeLocalData = false}) async {
+    _cancelBackgroundQueue();
     await _activeAdapter?.logout();
     await _creds.clearCuimsCredentials();
     await _creds.clearSessionCookies();
@@ -1522,6 +1770,7 @@ class AppController extends StateNotifier<AppState> {
 
   @override
   void dispose() {
+    _cancelBackgroundQueue();
     _db?.close();
     super.dispose();
   }
@@ -1548,14 +1797,14 @@ class _StageUpdatingCaptchaSolver implements CaptchaSolver {
 }
 
 /// Headless pure-Dart offline OCR solver used exclusively for one-shot silent
-/// session renewal (max 2 attempts, confidence >= 0.72). Returns `null` if OCR
+/// session renewal (max 3 attempts, confidence >= 0.72). Returns `null` if OCR
 /// cannot meet the threshold so the user is prompted cleanly with zero UI freeze.
 class _SilentOcrCaptchaSolver implements CaptchaSolver {
   const _SilentOcrCaptchaSolver();
 
   static const double _autoSubmitThreshold =
       CuimsCaptchaOcr.defaultAutoSubmitThreshold;
-  static const int _maxSilentAttempts = 2;
+  static const int _maxSilentAttempts = 3;
 
   @override
   Future<String?> solve(CaptchaChallenge challenge) async {

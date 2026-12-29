@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_db/local_db.dart';
@@ -19,8 +20,8 @@ class CuPulseApp extends ConsumerStatefulWidget {
 }
 
 class _CuPulseAppState extends ConsumerState<CuPulseApp> {
+  final Completer<void> _minAnimDone = Completer<void>();
   bool _showBootSplash = true;
-  bool _bootAnimDone = false;
 
   @override
   void initState() {
@@ -28,9 +29,28 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
     // Skip boot splash automatically when state is already hydrated (e.g. widget tests).
     if (ref.read(appControllerProvider).isInitialized) {
       _showBootSplash = false;
-      _bootAnimDone = true;
+      _minAnimDone.complete();
+      Future.microtask(
+        () => ref.read(appControllerProvider.notifier).bootstrap(),
+      );
+      return;
     }
-    Future.microtask(() => ref.read(appControllerProvider.notifier).bootstrap());
+
+    // Run AppController.bootstrap() and the 1150ms UnifyBootScreen in parallel
+    // so neither cuts the other off before smoothly cross-fading into the app.
+    Future.microtask(() async {
+      final bootstrapFuture =
+          ref.read(appControllerProvider.notifier).bootstrap();
+      await Future.wait([bootstrapFuture, _minAnimDone.future]);
+      if (!mounted) return;
+      setState(() => _showBootSplash = false);
+    });
+  }
+
+  void _onBootAnimComplete() {
+    if (!_minAnimDone.isCompleted) {
+      _minAnimDone.complete();
+    }
   }
 
   @override
@@ -42,28 +62,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
         choice == AppThemeChoice.amoled ? CuTheme.amoled() : CuTheme.dark();
     final themeMode = CuTheme.themeModeFor(choice);
 
-    final showSplash = _showBootSplash && (!_bootAnimDone || !state.isInitialized);
-
-    if (showSplash) {
-      return MaterialApp(
-        title: 'Unify',
-        debugShowCheckedModeBanner: false,
-        theme: CuTheme.light(),
-        darkTheme: darkTheme,
-        themeMode: themeMode,
-        home: UnifyBootScreen(
-          onSequenceComplete: () {
-            if (!mounted) return;
-            setState(() {
-              _bootAnimDone = true;
-              if (ref.read(appControllerProvider).isInitialized) {
-                _showBootSplash = false;
-              }
-            });
-          },
-        ),
-      );
-    }
+    final showSplash = _showBootSplash;
 
     return MaterialApp.router(
       title: 'Unify',
@@ -72,6 +71,43 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
       darkTheme: darkTheme,
       themeMode: themeMode,
       routerConfig: router,
+      builder: (context, child) {
+        final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+        final appChild = child ?? const SizedBox.shrink();
+        return AnimatedSwitcher(
+          duration:
+              reduced ? Duration.zero : const Duration(milliseconds: 320),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeOutCubic,
+          transitionBuilder: (widget, animation) {
+            final isIncomingApp = widget.key == const ValueKey('app_shell');
+            if (!isIncomingApp || reduced) {
+              return FadeTransition(opacity: animation, child: widget);
+            }
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.985, end: 1.0).animate(
+                  CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                  ),
+                ),
+                child: widget,
+              ),
+            );
+          },
+          child: showSplash
+              ? UnifyBootScreen(
+                  key: const ValueKey('boot_splash'),
+                  onSequenceComplete: _onBootAnimComplete,
+                )
+              : KeyedSubtree(
+                  key: const ValueKey('app_shell'),
+                  child: appChild,
+                ),
+        );
+      },
     );
   }
 }

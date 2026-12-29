@@ -13,6 +13,7 @@ import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
 import 'package:cu_pulse/features/mess/mess_menu_models.dart';
 import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
 import 'package:cu_pulse/features/mess/weekly_mess_menu_sheet.dart';
+import 'package:cu_pulse/features/onboarding/first_login_sync_view.dart';
 import 'package:cu_pulse/features/settings/settings_page.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
@@ -1155,6 +1156,114 @@ void main() {
       expect(find.text('Week'), findsOneWidget);
       expect(find.text('Boys'), isSplit ? findsOneWidget : findsNothing);
       expect(find.text('Girls'), isSplit ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('FirstLoginSyncView renders cleanly at 360dp and 393dp (zero overflow)', (tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    for (final width in [360.0, 393.0]) {
+      tester.view.physicalSize = Size(width, 852);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CuTheme.light(),
+          home: const MediaQuery(
+            data: MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: FirstLoginSyncView(
+                stage: 'Verifying session...',
+                progress: 0.30,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Setting up Unify'), findsOneWidget);
+      expect(find.text('Connecting to CUIMS'), findsOneWidget);
+      expect(find.text('Verifying session'), findsOneWidget);
+      expect(find.text("Loading today's classes & attendance"), findsOneWidget);
+      expect(find.text('TIP'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('Home omits top full-width sync bar, shows concise safe text, and dock fits at 360dp & 393dp', (tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final baseSnap = demoRes!.dataOrNull!;
+    // Ensure every subject meets its attendance goal so the safe card renders.
+    final safeAttendance = [
+      for (final a in baseSnap.attendance)
+        SubjectAttendance(
+          subjectCode: a.subjectCode,
+          subjectName: a.subjectName,
+          delivered: 22,
+          attended: 20,
+          dutyLeave: a.dutyLeave,
+          medicalLeave: a.medicalLeave,
+          teacherName: a.teacherName,
+          type: a.type,
+          credits: a.credits,
+          lastMarkedDate: a.lastMarkedDate,
+          encryptCode: a.encryptCode,
+        ),
+    ];
+    final safeSnap = baseSnap.copyWith(attendance: safeAttendance);
+
+    for (final width in [360.0, 393.0]) {
+      tester.view.physicalSize = Size(width, 852);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('dock-home-$width'),
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _TestAppController(
+                AppState(
+                  isInitialized: true,
+                  isSyncing: true,
+                  syncStage: 'Syncing marks...',
+                  syncProgress: 0.45,
+                  bundle: PortalBundle.cuimsDefault(),
+                  snapshot: safeSnap,
+                  preferences: const AppPreferences(portalId: 'cuims_demo'),
+                ),
+              ),
+            ),
+          ],
+          child: const CuPulseApp(),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // No clunky top full-width LinearProgressIndicator or Syncing marks... banner.
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.text('Syncing marks...'), findsNothing);
+      // Sync status lives subtly inside the Home kicker.
+      expect(find.textContaining('SYNCING'), findsOneWidget);
+      // Concise safe risk-watch copy without truncation.
+      expect(find.text('All subjects on track'), findsOneWidget);
+      expect(find.text('All subjects meet attendance goals'), findsNothing);
+      expect(find.text('All Safe'), findsOneWidget);
+      // All 5 Liquid Glass dock labels present with zero overflow.
+      for (final label in ['Home', 'Attendance', 'Timetable', 'Academics', 'More']) {
+        expect(find.text(label), findsWidgets);
+      }
       expect(tester.takeException(), isNull);
     }
   });

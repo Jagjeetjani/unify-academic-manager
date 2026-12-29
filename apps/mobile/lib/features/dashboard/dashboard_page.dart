@@ -508,7 +508,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'All subjects meet attendance goals',
+                          'All subjects on track',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(

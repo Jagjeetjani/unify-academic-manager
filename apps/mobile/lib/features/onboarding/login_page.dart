@@ -9,6 +9,8 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../../core/widgets/unify_logo.dart';
+import '../../core/widgets/unify_motion.dart';
+import 'first_login_sync_view.dart';
 
 /// Minimal Apple iOS 26 direct login screen for **Unify**.
 /// Supports live CUIMS auth, auto-OCR CAPTCHA with smooth inline manual fallback,
@@ -28,6 +30,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _captchaFocus = FocusNode();
 
   bool _obscure = true;
+  bool _isCuimsSigningIn = false;
   String? _localError;
   String? _captchaCollectStatus;
 
@@ -128,29 +131,38 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       setState(() => _localError = 'Enter your password.');
       return;
     }
-    setState(() => _localError = null);
+    setState(() {
+      _localError = null;
+      _isCuimsSigningIn = true;
+    });
     FocusScope.of(context).unfocus();
 
     final state = ref.read(appControllerProvider);
     final ocrAllowed = state.preferences.autoSolveCaptcha &&
         (state.bundle?.ocrEnabled ?? true);
 
-    final res = await ref.read(appControllerProvider.notifier).signInCuims(
-          uid: uid,
-          password: password,
-          captchaSolver: _InlineHybridCaptchaSolver(
-            ocrEnabled: ocrAllowed,
-            onManualRequired: (ch, guess, hint) => _requestInlineCaptcha(
-              ch,
-              initialText: guess,
-              hint: hint,
+    try {
+      final res = await ref.read(appControllerProvider.notifier).signInCuims(
+            uid: uid,
+            password: password,
+            captchaSolver: _InlineHybridCaptchaSolver(
+              ocrEnabled: ocrAllowed,
+              onManualRequired: (ch, guess, hint) => _requestInlineCaptcha(
+                ch,
+                initialText: guess,
+                hint: hint,
+              ),
             ),
-          ),
-        );
-    _cancelPendingCaptcha();
-    if (!mounted) return;
-    if (res.isOk) {
-      context.go('/home');
+          );
+      _cancelPendingCaptcha();
+      if (!mounted) return;
+      if (res.isOk) {
+        context.go('/home');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isCuimsSigningIn = false);
+      }
     }
   }
 
@@ -304,11 +316,25 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final errorText = _localError ?? state.errorMessage;
     final showCaptcha = _pendingCaptcha != null;
     final busy = state.isSyncing && !showCaptcha;
+    final showSetupView = _isCuimsSigningIn && state.isSyncing && !showCaptcha;
+    final reduced = isReducedMotion(context);
 
     return Scaffold(
       backgroundColor: isDark ? CuPalette.darkCanvas : CuPalette.lightCanvas,
       body: SafeArea(
-        child: LayoutBuilder(
+        child: AnimatedSwitcher(
+          duration:
+              reduced ? Duration.zero : const Duration(milliseconds: 280),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeOutCubic,
+          child: showSetupView
+              ? FirstLoginSyncView(
+                  key: const ValueKey('first_login_setup'),
+                  stage: state.syncStage,
+                  progress: state.syncProgress,
+                )
+              : LayoutBuilder(
+          key: const ValueKey('login_form'),
           builder: (_, constraints) => SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
             child: ConstrainedBox(
@@ -726,6 +752,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -745,7 +772,7 @@ class _InlineHybridCaptchaSolver implements CaptchaSolver {
   ) onManualRequired;
   static const double _autoSubmitThreshold =
       CuimsCaptchaOcr.defaultAutoSubmitThreshold;
-  static const int _maxSilentAttempts = 2;
+  static const int _maxSilentAttempts = 3;
 
   @override
   Future<String?> solve(CaptchaChallenge challenge) async {
