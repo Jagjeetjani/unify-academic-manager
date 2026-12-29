@@ -32,6 +32,12 @@ jobs:
         working-directory: apps/mobile/ios
         run: |
           if [ -f Podfile ]; then
+            sed -i '' "s/^# *platform :ios.*/platform :ios, '15.0'/" Podfile
+            sed -i '' "s/^platform :ios.*/platform :ios, '15.0'/" Podfile
+            if ! grep -q "^platform :ios" Podfile; then
+              printf "platform :ios, '15.0'\n%s\n" "$(cat Podfile)" > Podfile
+            fi
+            cat Podfile
             pod install --repo-update
           else
             echo "No Podfile present (using Flutter Swift Package Manager)."
