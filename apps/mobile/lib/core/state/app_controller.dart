@@ -431,7 +431,7 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  Future<void> bootstrap() async {
+  Future<void> bootstrap({bool deferPostBootTasks = false}) async {
     try {
       final rawBundle = await rootBundle.loadString('assets/cuims_bundle.json');
       var bundle = PortalBundle.fromJsonString(rawBundle);
@@ -503,20 +503,8 @@ class AppController extends StateNotifier<AppState> {
         importantMessages: savedImpMsgs,
       );
 
-      unawaited(refreshMessMenu());
-      if (savedSnap != null) {
-        unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
-        unawaited(_maybeRequestNotificationPermissionOnce());
-        unawaited(
-          NotificationService.instance.scheduleExamReminders(
-            dateSheet: savedSnap.dateSheet,
-            importantMessages: state.resolvedImportantMessages,
-            enabled: prefs.classRemindersEnabled,
-          ),
-        );
-        if (prefs.portalId == 'cuims_mohali') {
-          enqueueThreeTierStartupSync();
-        }
+      if (!deferPostBootTasks) {
+        runPostBootTasks();
       }
     } catch (e) {
       state = state.copyWith(
@@ -524,6 +512,29 @@ class AppController extends StateNotifier<AppState> {
         bundle: PortalBundle.cuimsDefault(),
         errorMessage: 'Startup error: $e',
       );
+    }
+  }
+
+  /// Launches silent background refreshes and reminder scheduling strictly
+  /// after the cold-boot fade completes so zero background work steals frames
+  /// during the 220ms `FadeTransition`.
+  void runPostBootTasks() {
+    final savedSnap = state.snapshot;
+    final prefs = state.preferences;
+    unawaited(refreshMessMenu());
+    if (savedSnap != null) {
+      unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
+      unawaited(_maybeRequestNotificationPermissionOnce());
+      unawaited(
+        NotificationService.instance.scheduleExamReminders(
+          dateSheet: savedSnap.dateSheet,
+          importantMessages: state.resolvedImportantMessages,
+          enabled: prefs.classRemindersEnabled,
+        ),
+      );
+      if (prefs.portalId == 'cuims_mohali') {
+        enqueueThreeTierStartupSync();
+      }
     }
   }
 

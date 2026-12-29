@@ -10,7 +10,6 @@ import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../../core/widgets/unify_logo.dart';
 import '../../core/widgets/unify_motion.dart';
-import '../dashboard/home_entrance.dart';
 import 'first_login_sync_view.dart';
 
 /// Minimal Apple iOS 26 direct login screen for **Unify**.
@@ -158,7 +157,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       _cancelPendingCaptcha();
       if (!mounted) return;
       if (res.isOk) {
-        ref.read(homeEntranceSeqProvider.notifier).state++;
         context.go('/home');
       }
     } finally {

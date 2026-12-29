@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:cu_pulse/app/theme.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
@@ -10,8 +11,9 @@ import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
 import 'package:cu_pulse/features/attendance/widgets/horizon_ruler_scrubber.dart';
 import 'package:cu_pulse/features/attendance/widgets/subject_course_plan_tab.dart';
 import 'package:cu_pulse/features/campus/datesheet_page.dart';
-import 'package:cu_pulse/features/dashboard/home_entrance.dart';
+import 'package:cu_pulse/features/campus/mess_barcode_page.dart';
 import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
+import 'package:cu_pulse/features/mess/blurred_shimmer_qr.dart';
 import 'package:cu_pulse/features/mess/mess_menu_models.dart';
 import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
 import 'package:cu_pulse/features/mess/weekly_mess_menu_sheet.dart';
@@ -37,7 +39,7 @@ class _TestAppController extends AppController {
   }
 
   @override
-  Future<void> bootstrap() async {}
+  Future<void> bootstrap({bool deferPostBootTasks = false}) async {}
 
   @override
   Future<void> loadSubjectLectures(String subjectCode) async {}
@@ -58,10 +60,31 @@ class _TestAppController extends AppController {
 class _BootTestAppController extends _TestAppController {
   _BootTestAppController(super.initial, this._targetState);
   final AppState _targetState;
+  int postBootCalls = 0;
 
   @override
-  Future<void> bootstrap() async {
+  Future<void> bootstrap({bool deferPostBootTasks = false}) async {
     state = _targetState;
+    if (!deferPostBootTasks) {
+      runPostBootTasks();
+    }
+  }
+
+  @override
+  void runPostBootTasks() {
+    postBootCalls++;
+  }
+}
+
+class _ControllableMessController extends _TestAppController {
+  _ControllableMessController(super.initial, this._onFetch);
+  final Future<PortalResult<MessBarcodeToken>> Function() _onFetch;
+  int fetchCount = 0;
+
+  @override
+  Future<PortalResult<MessBarcodeToken>> fetchMessBarcode() {
+    fetchCount++;
+    return _onFetch();
   }
 }
 
@@ -1957,7 +1980,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Pass 3M depth-pull cold boot, unified Home plane & GPU-safe two-layer dock settle at 360dp & 393dp', (tester) async {
+  testWidgets('Pass 3N clean 220ms cold-boot FadeTransition with deferred post-boot tasks at 360dp & 393dp', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
@@ -1972,8 +1995,81 @@ void main() {
       tester.view.physicalSize = Size(width, 852);
       tester.view.devicePixelRatio = 1.0;
 
-      late WidgetRef capturedRef;
-      final hydrated = AppState(
+      final bootCtrl = _BootTestAppController(
+        const AppState(isInitialized: false),
+        AppState(
+          isInitialized: true,
+          bundle: PortalBundle.cuimsDefault(),
+          snapshot: snap,
+          preferences: const AppPreferences(
+            portalId: 'cuims_demo',
+            stayMode: 'boys',
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('boot-3n-$width'),
+          overrides: [
+            appControllerProvider.overrideWith((_) => bootCtrl),
+          ],
+          child: const CuPulseApp(),
+        ),
+      );
+
+      // MainShell mounts silently behind UnifyBootScreen while post-boot tasks stay deferred.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(MainShell), findsOneWidget);
+      expect(find.byKey(const ValueKey('boot-fade-transition')), findsOneWidget);
+      expect(bootCtrl.postBootCalls, 0);
+
+      // Verify zero Home/Dock entrance choreography wrappers exist.
+      expect(find.byKey(const ValueKey('home-unified-plane')), findsNothing);
+      expect(find.byKey(const ValueKey('liquid-dock-transform')), findsNothing);
+
+      // Advance past UnifyBootScreen (1150ms) into the 220ms FadeTransition.
+      await tester.pump(const Duration(milliseconds: 1120));
+      await tester.pump(const Duration(milliseconds: 80));
+
+      final ignore = tester.widget<IgnorePointer>(
+        find.byKey(const ValueKey('boot-fade-ignore')),
+      );
+      expect(ignore.ignoring, isTrue);
+
+      final fade = tester.widget<FadeTransition>(
+        find.byKey(const ValueKey('boot-fade-transition')),
+      );
+      expect(fade.opacity.value, lessThan(1.0));
+      expect(fade.opacity.value, greaterThan(0.0));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('boot-fade-transition')),
+          matching: find.byKey(const ValueKey('boot-exit-scale')),
+        ),
+        findsNothing,
+      );
+
+      // Complete 220ms fade -> UnifyBootScreen removed & deferred post-boot tasks fire once.
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('boot-fade-transition')), findsNothing);
+      expect(bootCtrl.postBootCalls, 1);
+      expect(tester.takeException(), isNull);
+
+      // Tab switch stays instant with zero replay or exceptions.
+      await tester.tap(find.bySemanticsLabel('Attendance').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Home').last);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    // Reduced-motion cold boot removes UnifyBootScreen immediately.
+    final reducedCtrl = _BootTestAppController(
+      const AppState(isInitialized: false),
+      AppState(
         isInitialized: true,
         bundle: PortalBundle.cuimsDefault(),
         snapshot: snap,
@@ -1981,190 +2077,274 @@ void main() {
           portalId: 'cuims_demo',
           stayMode: 'boys',
         ),
-      );
-
-      await tester.pumpWidget(
-        ProviderScope(
-          key: ValueKey('boot-3m-$width'),
-          overrides: [
-            appControllerProvider.overrideWith(
-              (_) => _BootTestAppController(
-                const AppState(isInitialized: false),
-                hydrated,
-              ),
-            ),
-          ],
-          child: Consumer(
-            builder: (_, ref, child) {
-              capturedRef = ref;
-              return child!;
-            },
-            child: const CuPulseApp(),
-          ),
-        ),
-      );
-
-      // Let bootstrap() mount MainShell/DashboardPage underneath UnifyBootScreen
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(find.byType(MainShell), findsOneWidget);
-      expect(find.byKey(const ValueKey('boot-exit-scale')), findsOneWidget);
-      expect(capturedRef.read(homeEntranceSeqProvider), 0);
-
-      // Advance through UnifyBootScreen (1150ms) to begin 220ms depth-pull exit
-      await tester.pump(const Duration(milliseconds: 1120));
-      // Pump to ~45% of 220ms dissolve (100ms): early overlap must have fired!
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(capturedRef.read(homeEntranceSeqProvider), 1);
-
-      final exitOpacity = tester
-          .widget<Opacity>(find.byKey(const ValueKey('boot-exit-opacity')))
-          .opacity;
-      final exitScale = tester
-          .widget<Transform>(find.byKey(const ValueKey('boot-exit-scale')))
-          .transform
-          .getMaxScaleOnAxis();
-      expect(exitOpacity, lessThan(1.0));
-      expect(exitScale, greaterThan(1.0));
-      expect(exitScale, lessThanOrEqualTo(1.08));
-
-      // Overlay must ignore pointer events immediately during dissolve
-      final bootIgnore = tester.widget<IgnorePointer>(
-        find.ancestor(
-          of: find.byKey(const ValueKey('boot-exit-opacity')),
-          matching: find.byType(IgnorePointer),
-        ).first,
-      );
-      expect(bootIgnore.ignoring, isTrue);
-
-      // Dock BackdropFilter MUST NOT have Opacity/FadeTransition ancestors in MainShell
-      final dockTransform = find.byKey(const ValueKey('liquid-dock-transform'));
-      expect(dockTransform, findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(MainShell),
-          matching: find.ancestor(
-            of: dockTransform,
-            matching: find.byType(Opacity),
-          ),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: find.byType(MainShell),
-          matching: find.ancestor(
-            of: dockTransform,
-            matching: find.byType(FadeTransition),
-          ),
-        ),
-        findsNothing,
-      );
-
-      // Finish exit + 280ms unified Home plane + 305ms dock settle
-      await tester.pump(const Duration(milliseconds: 220));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const ValueKey('boot-exit-scale')), findsNothing);
-      expect(find.byKey(const ValueKey('home-unified-plane')), findsOneWidget);
-      expect(
-        tester
-            .widget<Opacity>(find.byKey(const ValueKey('home-plane-opacity')))
-            .opacity,
-        equals(1.0),
-      );
-      expect(
-        tester
-            .widget<Transform>(find.byKey(const ValueKey('home-plane-scale')))
-            .transform
-            .getMaxScaleOnAxis(),
-        equals(1.0),
-      );
-      expect(
-        tester
-            .widget<Transform>(
-                find.byKey(const ValueKey('home-plane-translate')))
-            .transform
-            .getTranslation()
-            .y,
-        equals(0.0),
-      );
-      expect(
-        tester
-            .widget<Transform>(dockTransform)
-            .transform
-            .getTranslation()
-            .y,
-        equals(0.0),
-      );
-
-      for (final label in const [
-        'Digital ID',
-        'Datesheet',
-        'Notices',
-        'Leaves',
-        'Marks',
-        'Results',
-        'Fees',
-        'Settings',
-      ]) {
-        expect(find.text(label), findsOneWidget);
-      }
-      expect(find.byIcon(Icons.qr_code_2_rounded), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      // Switch away to Attendance and back to Home -> unified plane stays settled (no replay)
-      await tester.tap(find.bySemanticsLabel('Attendance').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('Home').last);
-      await tester.pump(const Duration(milliseconds: 60));
-      expect(
-        tester
-            .widget<Opacity>(find.byKey(const ValueKey('home-plane-opacity')))
-            .opacity,
-        equals(1.0),
-      );
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-    }
-
-    // Reduced-motion cold boot settles immediately without waiting for dissolve
+      ),
+    );
     await tester.pumpWidget(
       ProviderScope(
-        key: const ValueKey('boot-3m-reduced'),
+        key: const ValueKey('boot-3n-reduced'),
         overrides: [
-          appControllerProvider.overrideWith(
-            (_) => _BootTestAppController(
-              const AppState(isInitialized: false),
-              AppState(
-                isInitialized: true,
-                bundle: PortalBundle.cuimsDefault(),
-                snapshot: snap,
-                preferences: const AppPreferences(
-                  portalId: 'cuims_demo',
-                  stayMode: 'boys',
-                ),
-              ),
-            ),
-          ),
+          appControllerProvider.overrideWith((_) => reducedCtrl),
         ],
         child: const MediaQuery(
-          data: MediaQueryData(
-            size: Size(393, 852),
-            disableAnimations: true,
-          ),
+          data: MediaQueryData(size: Size(393, 852), disableAnimations: true),
           child: CuPulseApp(),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('boot-exit-scale')), findsNothing);
-    expect(
-      tester
-          .widget<Opacity>(find.byKey(const ValueKey('home-plane-opacity')))
-          .opacity,
-      equals(1.0),
+    expect(find.byKey(const ValueKey('boot-fade-transition')), findsNothing);
+    expect(reducedCtrl.postBootCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('MessBarcodePage renders large scannable QR without duplicate title at 360dp & 393dp', (tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
     );
+    final snap = demoRes!.dataOrNull!;
+
+    for (final width in [360.0, 393.0]) {
+      tester.view.physicalSize = Size(width, 852);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('barcode-3n-$width'),
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _TestAppController(
+                AppState(
+                  isInitialized: true,
+                  bundle: PortalBundle.cuimsDefault(),
+                  snapshot: snap,
+                  preferences: const AppPreferences(
+                    portalId: 'cuims_demo',
+                    stayMode: 'boys',
+                  ),
+                ),
+              ),
+            ),
+          ],
+          child: const MaterialApp(
+            home: MessBarcodePage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Only the AppBar shows "Mess Meal Code" (no duplicate inside white card).
+      expect(find.text('Mess Meal Code'), findsOneWidget);
+      final qrSize = tester.getSize(find.byType(QrImageView));
+      if (width >= 393.0) {
+        expect(qrSize.width, greaterThanOrEqualTo(220.0));
+      } else {
+        expect(qrSize.width, greaterThanOrEqualTo(200.0));
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('MessPassSheet shows BlurredShimmerQrPlaceholder (no UID fallback QR), Retry, Day Scholar lock & wraps ON THE MENU', (tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    tester.view.physicalSize = const Size(360, 820);
+    tester.view.devicePixelRatio = 1.0;
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    final longMenu = WeeklyMessMenu.fromJson({
+      'version': 1,
+      'weekOf': '2026-12-28',
+      'days': {
+        for (final d in WeeklyMessMenu.weekdayKeys)
+          d: {
+            'breakfast': 'Stuffed Paneer Paratha with Fresh Butter, Curd & Hot Masala Tea',
+            'lunch': 'Punjabi Rajma Masala, Jeera Steamed Rice, Boondi Raita & Papad',
+            'snacks': 'Crispy Vegetable Cutlet with Mint Chutney & Cardamom Tea',
+            'dinner': 'Shahi Paneer, Dal Makhani, Butter Tandoori Roti & Gulab Jamun',
+          },
+      },
+    });
+
+    // 1. Slow/in-flight live fetch -> blurred shimmer placeholder, zero fake UID QR
+    final pending = Completer<PortalResult<MessBarcodeToken>>();
+    final loadingCtrl = _ControllableMessController(
+      AppState(
+        isInitialized: true,
+        bundle: PortalBundle.cuimsDefault(),
+        snapshot: snap,
+        messMenu: longMenu,
+        preferences: const AppPreferences(portalId: 'cuims_mohali', stayMode: 'boys'),
+      ),
+      () => pending.future,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('sheet-loading'),
+        overrides: [appControllerProvider.overrideWith((_) => loadingCtrl)],
+        child: const MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(size: Size(360, 820), disableAnimations: true),
+            child: Scaffold(body: MessPassSheet()),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(BlurredShimmerQrPlaceholder), findsOneWidget);
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.text('Offline cached pass'), findsNothing);
+    expect(find.text('Fetching live pass…'), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    // 2. Fetch failure -> Pass not loaded + Tap to Retry re-triggers fetch
+    final failCtrl = _ControllableMessController(
+      AppState(
+        isInitialized: true,
+        bundle: PortalBundle.cuimsDefault(),
+        snapshot: snap,
+        messMenu: longMenu,
+        preferences: const AppPreferences(portalId: 'cuims_mohali', stayMode: 'boys'),
+      ),
+      () async => const PortalErr(
+        PortalFailure(code: PortalErrorCode.networkError, message: 'No connection'),
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('sheet-fail'),
+        overrides: [appControllerProvider.overrideWith((_) => failCtrl)],
+        child: const MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(size: Size(360, 820), disableAnimations: true),
+            child: Scaffold(body: MessPassSheet()),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BlurredShimmerQrPlaceholder), findsOneWidget);
+    expect(find.byType(QrImageView), findsNothing);
+    expect(find.text('Pass not loaded'), findsOneWidget);
+    expect(find.text('Tap to Retry'), findsOneWidget);
+    final beforeRetry = failCtrl.fetchCount;
+    await tester.tap(find.text('Tap to Retry'));
+    await tester.pumpAndSettle();
+    expect(failCtrl.fetchCount, greaterThan(beforeRetry));
+
+    // Menu strip allows wrapping across 2 lines (not single-line ellipsis)
+    final menuDishText = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(MessMenuDishLines),
+        matching: find.byType(Text),
+      ).first,
+    );
+    expect(menuDishText.maxLines, equals(2));
+    expect(menuDishText.softWrap, isTrue);
+    expect(tester.takeException(), isNull);
+
+    // 3. Complete pending completer cleanly so test exits with zero leaks
+    if (!pending.isCompleted) {
+      pending.complete(
+        const PortalErr(
+          PortalFailure(code: PortalErrorCode.cancelled, message: 'Cancelled'),
+        ),
+      );
+    }
+
+    // 4. Day Scholar keeps lock screen (never shimmer placeholder)
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('sheet-day-scholar'),
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(
+                  portalId: 'cuims_mohali',
+                  stayMode: 'dayScholar',
+                ),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: MessPassSheet()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Hostel residents only'), findsOneWidget);
+    expect(find.byType(BlurredShimmerQrPlaceholder), findsNothing);
+  });
+
+  testWidgets('Settings Remind before class picker updates preference and dims when off', (tester) async {
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+    final ctrl = _TestAppController(
+      AppState(
+        isInitialized: true,
+        bundle: PortalBundle.cuimsDefault(),
+        snapshot: snap,
+        preferences: const AppPreferences(
+          portalId: 'cuims_demo',
+          classRemindersEnabled: true,
+          classReminderMinutes: 10,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appControllerProvider.overrideWith((_) => ctrl)],
+        child: const MaterialApp(
+          home: SettingsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text('Remind before class'), 250);
+    await tester.pumpAndSettle();
+    expect(find.text('10 min before'), findsOneWidget);
+
+    await tester.tap(find.text('Remind before class'));
+    await tester.pumpAndSettle();
+    expect(find.text('5 min before'), findsOneWidget);
+    expect(find.text('15 min before'), findsOneWidget);
+    expect(find.text('30 min before'), findsOneWidget);
+    expect(find.text('Off'), findsOneWidget);
+
+    await tester.tap(find.text('15 min before'));
+    await tester.pumpAndSettle();
+    expect(ctrl.state.preferences.classReminderMinutes, 15);
+    expect(find.text('15 min before'), findsOneWidget);
+
+    // Turning Class Reminders off dims & disables the lead-time row
+    await tester.tap(find.text('Class Reminders'));
+    await tester.pumpAndSettle();
+    expect(ctrl.state.preferences.classRemindersEnabled, isFalse);
+    final rowOpacity = tester.widget<Opacity>(
+      find.ancestor(
+        of: find.byKey(const ValueKey('settings-reminder-lead-row')),
+        matching: find.byType(Opacity),
+      ).first,
+    );
+    expect(rowOpacity.opacity, lessThan(1.0));
     expect(tester.takeException(), isNull);
   });
 }

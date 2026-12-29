@@ -3,9 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:portal_engine/portal_engine.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
+import '../mess/blurred_shimmer_qr.dart';
 
 /// Live rotating hostel mess meal barcode scanner screen.
 /// Always renders on a pure-white high-contrast surface (even in Dark/AMOLED themes)
@@ -223,95 +226,142 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
           const SizedBox(height: 20),
 
           // Pure-white high-contrast scanner card (forced white even in Dark/AMOLED mode).
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: Colors.black12),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x14000000),
-                  blurRadius: 16,
-                  offset: Offset(0, 6),
+          // Zero duplicate "Mess Meal Code" title inside the card; dynamically sized QR
+          // fills ~78-84% of the card width with generous white quiet zone for scanners.
+          LayoutBuilder(
+            builder: (_, constraints) {
+              final qrSide =
+                  (constraints.maxWidth * 0.82).clamp(200.0, 280.0);
+              final hasValidToken = token != null &&
+                  (token.imageBytes.isNotEmpty || token.code.trim().isNotEmpty);
+
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: Colors.black12),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x14000000),
+                      blurRadius: 16,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            child: _sessionExpired
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.lock_clock_outlined,
-                        color: CuPalette.danger,
-                        size: 42,
-                      ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'Session expired — Sign in to refresh barcode',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.black87,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                        onPressed: () => context.push('/login'),
-                        child: const Text('Sign in'),
-                      ),
-                    ],
-                  )
-                : token == null
-                    ? SizedBox(
-                        height: 140,
-                        child: Center(
-                          child: _error != null
-                              ? Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.error_outline, color: CuPalette.danger, size: 32),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      _error!,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(color: Colors.black87, fontSize: 13),
-                                    ),
-                                  ],
-                                )
-                              : const CircularProgressIndicator(color: CuPalette.brand),
-                        ),
+                child: _sessionExpired
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.lock_clock_outlined,
+                            color: CuPalette.danger,
+                            size: 42,
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Session expired — Sign in to refresh barcode',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.black87,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: () => context.push('/login'),
+                            child: const Text('Sign in'),
+                          ),
+                        ],
                       )
                     : Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (token.imageBytes.isNotEmpty)
-                            Image.memory(
-                              token.imageBytes,
-                              height: 120,
-                              fit: BoxFit.contain,
-                              gaplessPlayback: true,
-                              errorBuilder: (_, __, ___) => const Padding(
-                                padding: EdgeInsets.all(20),
-                                child: Text(
-                                  'Unable to decode barcode image.',
-                                  style: TextStyle(color: CuPalette.danger),
-                                ),
-                              ),
-                            )
-                          else
-                            SizedBox(
-                              height: 108,
-                              width: double.infinity,
-                              child: CustomPaint(
-                                painter: _DemoBarcodePainter(seed: token.code),
-                              ),
+                          Center(
+                            child: AnimatedSwitcher(
+                              duration: isReducedMotion(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 220),
+                              child: !hasValidToken
+                                  ? BlurredShimmerQrPlaceholder(
+                                      key: const ValueKey('barcode-placeholder'),
+                                      size: qrSide,
+                                      isLoading: _loading,
+                                      errorText: _error,
+                                      onRetry: _fetch,
+                                    )
+                                  : SizedBox(
+                                      key: ValueKey(
+                                        'barcode-live-${token.code}-${token.imageBytes.length}',
+                                      ),
+                                      width: qrSide,
+                                      height: qrSide,
+                                      child: token.imageBytes.isNotEmpty
+                                          ? Image.memory(
+                                              token.imageBytes,
+                                              width: qrSide,
+                                              height: qrSide,
+                                              fit: BoxFit.contain,
+                                              gaplessPlayback: true,
+                                              errorBuilder: (_, __, ___) =>
+                                                  BlurredShimmerQrPlaceholder(
+                                                size: qrSide,
+                                                isLoading: false,
+                                                errorText:
+                                                    'Unable to decode image.',
+                                                onRetry: _fetch,
+                                              ),
+                                            )
+                                          : token.isDemo
+                                              ? Center(
+                                                  child: QrImageView(
+                                                    data: token.code,
+                                                    size: qrSide,
+                                                    padding: EdgeInsets.zero,
+                                                    backgroundColor:
+                                                        Colors.white,
+                                                    eyeStyle: const QrEyeStyle(
+                                                      eyeShape:
+                                                          QrEyeShape.square,
+                                                      color: Colors.black,
+                                                    ),
+                                                    dataModuleStyle:
+                                                        const QrDataModuleStyle(
+                                                      dataModuleShape:
+                                                          QrDataModuleShape
+                                                              .square,
+                                                      color: Colors.black,
+                                                    ),
+                                                  ),
+                                                )
+                                              : QrImageView(
+                                                  data: token.code.trim(),
+                                                  size: qrSide,
+                                                  padding: EdgeInsets.zero,
+                                                  backgroundColor: Colors.white,
+                                                  eyeStyle: const QrEyeStyle(
+                                                    eyeShape: QrEyeShape.square,
+                                                    color: Colors.black,
+                                                  ),
+                                                  dataModuleStyle:
+                                                      const QrDataModuleStyle(
+                                                    dataModuleShape:
+                                                        QrDataModuleShape
+                                                            .square,
+                                                    color: Colors.black,
+                                                  ),
+                                                ),
+                                    ),
                             ),
+                          ),
                           const SizedBox(height: 14),
                           Text(
-                            token.isDemo ? 'SAMPLE ONLY · ${token.code}' : 'Hold steady under scanner',
+                            hasValidToken && token.isDemo
+                                ? 'SAMPLE ONLY · ${token.code}'
+                                : 'Hold steady under scanner',
+                            textAlign: TextAlign.center,
                             style: const TextStyle(
                               color: Colors.black54,
                               fontSize: 12.5,
@@ -321,6 +371,8 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
                           ),
                         ],
                       ),
+              );
+            },
           ),
 
           const SizedBox(height: 18),
@@ -337,18 +389,22 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
             const SizedBox(height: 8),
             Row(
               children: [
-                Text(
-                  _loading
-                      ? 'Refreshing...'
-                      : 'Refreshes in ${_secondsToRefresh}s · Valid ${token?.validSeconds ?? 12}s',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                Expanded(
+                  child: Text(
+                    _loading
+                        ? 'Refreshing...'
+                        : 'Refreshes in ${_secondsToRefresh}s · Valid ${token?.validSeconds ?? 12}s',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
-                const Spacer(),
+                const SizedBox(width: 8),
                 TextButton.icon(
                   onPressed: _loading ? null : _fetch,
                   icon: const Icon(Icons.refresh_rounded, size: 16),
@@ -386,34 +442,4 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
       ),
     );
   }
-}
-
-class _DemoBarcodePainter extends CustomPainter {
-  _DemoBarcodePainter({required this.seed});
-  final String seed;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = Colors.black;
-    var x = 8.0;
-    var h = 2166136261;
-    for (final c in seed.codeUnits) {
-      h ^= c;
-      h = (h * 16777619) & 0x7fffffff;
-    }
-    var i = 0;
-    while (x < size.width - 8) {
-      final bit = ((h >> (i % 24)) + i * 7) & 3;
-      final barW = (bit == 0) ? 2.0 : (bit == 1 ? 3.5 : (bit == 2 ? 5.0 : 1.5));
-      if (i.isEven || i < 4 || x > size.width - 20) {
-        canvas.drawRect(Rect.fromLTWH(x, 6, barW, size.height - 12), paint);
-      }
-      x += barW + ((i % 3 == 0) ? 2.5 : 1.8);
-      i++;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DemoBarcodePainter oldDelegate) =>
-      oldDelegate.seed != seed;
 }

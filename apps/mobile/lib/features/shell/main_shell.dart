@@ -6,7 +6,6 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/unify_motion.dart';
-import '../dashboard/home_entrance.dart';
 import '../mess/mess_pass_sheet.dart';
 import '../onboarding/biometric_lock_overlay.dart';
 
@@ -24,13 +23,11 @@ class MainShell extends ConsumerStatefulWidget {
 }
 
 class _MainShellState extends ConsumerState<MainShell>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver {
   static const Duration _lockGraceWindow = Duration(seconds: 15);
   DateTime? _pausedAt;
   double _tabFadeKey = 0;
   int _lastIndex = 0;
-  AnimationController? _entranceCtrl;
-  int _playedEntranceSeq = 0;
 
   @override
   void initState() {
@@ -39,30 +36,8 @@ class _MainShellState extends ConsumerState<MainShell>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduced = isReducedMotion(context);
-    final seq = ref.read(homeEntranceSeqProvider);
-    if (reduced) {
-      _entranceCtrl?.value = 1.0;
-      _playedEntranceSeq = seq;
-    } else if (_entranceCtrl == null) {
-      _entranceCtrl = AnimationController(
-        vsync: this,
-        duration: Duration(milliseconds: kDockTotalMs.round()),
-        value: seq > 0 && _playedEntranceSeq != seq ? 0.0 : 1.0,
-      );
-      if (seq > 0 && _playedEntranceSeq != seq) {
-        _playedEntranceSeq = seq;
-        _entranceCtrl!.forward(from: 0.0);
-      }
-    }
-  }
-
-  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _entranceCtrl?.dispose();
     super.dispose();
   }
 
@@ -106,17 +81,6 @@ class _MainShellState extends ConsumerState<MainShell>
       _tabFadeKey += 1;
     }
     final reduced = isReducedMotion(context);
-    ref.listen<int>(homeEntranceSeqProvider, (prev, next) {
-      if (next <= 0 || next == _playedEntranceSeq) return;
-      _playedEntranceSeq = next;
-      if (reduced || _entranceCtrl == null) {
-        _entranceCtrl?.value = 1.0;
-      } else {
-        _entranceCtrl!.forward(from: 0.0);
-      }
-    });
-    final entranceAnim =
-        _entranceCtrl ?? const AlwaysStoppedAnimation<double>(1.0);
     final visibleError =
         _isSilentCooldownMessage(state.errorMessage) ? null : state.errorMessage;
 
@@ -233,84 +197,60 @@ class _MainShellState extends ConsumerState<MainShell>
                             Opacity(opacity: opacity, child: child),
                         child: widget.navigationShell,
                       ),
-                // Authentic iOS 26 Floating Liquid Glass Dock (subtle two-layer settle:
-                // starts 45ms after Home plane and glides over 260ms).
-                // CRITICAL iOS GPU rule: never wrap BackdropFilter inside Opacity/FadeTransition;
-                // keep blur geometry inside a static RepaintBoundary and animate Transform only.
+                // Authentic iOS 26 Floating Liquid Glass Dock (static and ready immediately;
+                // normal tab-switching animations remain active inside _LiquidGlassTabCapsule).
                 Positioned(
                   left: 12,
                   right: 12,
                   bottom: 12 + bottomInset,
-                  child: () {
-                    final staticCapsule = RepaintBoundary(
-                      child: _LiquidGlassTabCapsule(
-                        selectedIndex: widget.navigationShell.currentIndex,
-                        unreadMoreCount: badges,
-                        onSelect: (idx) {
-                          HapticFeedback.selectionClick();
-                          widget.navigationShell.goBranch(
-                            idx,
-                            initialLocation: idx ==
-                                widget.navigationShell.currentIndex,
-                          );
-                        },
-                      ),
-                    );
-                    final staticQr = state.preferences.isDayScholar
-                        ? null
-                        : RepaintBoundary(
-                            child: _LiquidGlassQrButton(
-                              onTap: () => showMessPassSheet(context),
+                  child: state.preferences.isDayScholar
+                      ? Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 380),
+                            child: RepaintBoundary(
+                              child: _LiquidGlassTabCapsule(
+                                selectedIndex:
+                                    widget.navigationShell.currentIndex,
+                                unreadMoreCount: badges,
+                                onSelect: (idx) {
+                                  HapticFeedback.selectionClick();
+                                  widget.navigationShell.goBranch(
+                                    idx,
+                                    initialLocation: idx ==
+                                        widget.navigationShell.currentIndex,
+                                  );
+                                },
+                              ),
                             ),
-                          );
-
-                    return AnimatedBuilder(
-                      animation: entranceAnim,
-                      builder: (_, __) {
-                        final master = reduced ? 1.0 : entranceAnim.value;
-                        final dockT = entranceBeat(
-                          master,
-                          kDockLagMs,
-                          kDockTotalMs,
-                          totalMs: kDockTotalMs,
-                        );
-                        final qrT = entranceBeat(
-                          master,
-                          kQrLagMs,
-                          kDockTotalMs,
-                          totalMs: kDockTotalMs,
-                        );
-
-                        final movedCapsule = Transform.translate(
-                          key: const ValueKey('liquid-dock-transform'),
-                          offset: Offset(0, (1.0 - dockT) * 14.0),
-                          child: staticCapsule,
-                        );
-
-                        if (staticQr == null) {
-                          return Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 380),
-                              child: movedCapsule,
-                            ),
-                          );
-                        }
-                        return Row(
+                          ),
+                        )
+                      : Row(
                           children: [
-                            Expanded(child: movedCapsule),
+                            Expanded(
+                              child: RepaintBoundary(
+                                child: _LiquidGlassTabCapsule(
+                                  selectedIndex:
+                                      widget.navigationShell.currentIndex,
+                                  unreadMoreCount: badges,
+                                  onSelect: (idx) {
+                                    HapticFeedback.selectionClick();
+                                    widget.navigationShell.goBranch(
+                                      idx,
+                                      initialLocation: idx ==
+                                          widget.navigationShell.currentIndex,
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
                             const SizedBox(width: 8),
-                            Transform.translate(
-                              offset: Offset(0, (1.0 - qrT) * 14.0),
-                              child: Transform.scale(
-                                scale: 0.94 + 0.06 * qrT,
-                                child: staticQr,
+                            RepaintBoundary(
+                              child: _LiquidGlassQrButton(
+                                onTap: () => showMessPassSheet(context),
                               ),
                             ),
                           ],
-                        );
-                      },
-                    );
-                  }(),
+                        ),
                 ),
               ],
             ),

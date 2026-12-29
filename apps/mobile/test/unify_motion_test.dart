@@ -18,7 +18,7 @@ class _MotionTestController extends AppController {
   }
 
   @override
-  Future<void> bootstrap() async {}
+  Future<void> bootstrap({bool deferPostBootTasks = false}) async {}
 
   @override
   Future<void> loadSubjectLectures(String subjectCode) async {}

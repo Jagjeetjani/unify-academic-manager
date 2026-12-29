@@ -9,6 +9,7 @@ import '../../app/theme.dart';
 import '../../core/services/screen_brightness_bridge.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/unify_motion.dart';
+import 'blurred_shimmer_qr.dart';
 import 'mess_menu_models.dart';
 import 'mess_pass_helpers.dart';
 import 'weekly_mess_menu_sheet.dart';
@@ -291,16 +292,18 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
       meal.mealName,
     );
     final uid = profile?.uid.trim() ?? '';
-    final payload = (_token?.code.trim().isNotEmpty == true)
-        ? _token!.code.trim()
-        : (uid.isNotEmpty ? uid : 'CU-DEMO-PASS');
-    final rawUid = uid.isNotEmpty ? uid : payload;
+    final hasValidToken = _token != null &&
+        (_token!.code.trim().isNotEmpty || _token!.imageBytes.isNotEmpty);
+    final payload = hasValidToken ? _token!.code.trim() : '';
+    final rawUid = uid;
     final masked = prefs.hideCgpa && !_revealUid;
-    final displayUid = masked
-        ? (rawUid.length > 4
-            ? '••••${rawUid.substring(rawUid.length - 4)}'
-            : '••••••')
-        : rawUid;
+    final displayUid = rawUid.isEmpty
+        ? ''
+        : (masked
+            ? (rawUid.length > 4
+                ? '••••${rawUid.substring(rawUid.length - 4)}'
+                : '••••••')
+            : rawUid);
     final subtitle = (hostel != null && hostel.messName.trim().isNotEmpty)
         ? hostel.messName.trim()
         : 'Hostel Meal Pass';
@@ -311,12 +314,12 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
         meal.isActive ? CuPalette.green(context) : CuPalette.blue(context);
     final tokenStatusText = _token?.isDemo == true
         ? 'Demo pass · sample only'
-        : (_token != null
+        : (hasValidToken
             ? 'Live token · refreshes every 5s'
-            : 'Offline cached pass');
+            : (_loading ? 'Fetching live pass…' : 'Waiting for live pass'));
     final tokenDotColor = _token?.isDemo == true
         ? CuPalette.info
-        : (_token != null ? CuPalette.safe : Colors.black38);
+        : (hasValidToken ? CuPalette.safe : CuPalette.warning);
 
     return Container(
       constraints: BoxConstraints(
@@ -552,54 +555,68 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                           child: AnimatedSwitcher(
                             duration: isReducedMotion(context)
                                 ? Duration.zero
-                                : const Duration(milliseconds: 180),
-                            child: (_token != null &&
-                                    _token!.code.trim().isEmpty &&
-                                    _token!.imageBytes.isNotEmpty)
-                                ? Image.memory(
-                                    _token!.imageBytes,
-                                    key: ValueKey(_token!.imageBytes.length),
-                                    height: 208,
-                                    width: 208,
-                                    fit: BoxFit.contain,
-                                    gaplessPlayback: true,
-                                  )
-                                : QrImageView(
-                                    key: ValueKey(payload),
-                                    data: payload,
+                                : const Duration(milliseconds: 220),
+                            child: !hasValidToken
+                                ? BlurredShimmerQrPlaceholder(
+                                    key: const ValueKey('sheet-qr-placeholder'),
                                     size: 212,
-                                    padding: EdgeInsets.zero,
-                                    backgroundColor: Colors.white,
-                                    eyeStyle: const QrEyeStyle(
-                                      eyeShape: QrEyeShape.square,
-                                      color: Colors.black,
-                                    ),
-                                    dataModuleStyle: const QrDataModuleStyle(
-                                      dataModuleShape: QrDataModuleShape.square,
-                                      color: Colors.black,
-                                    ),
-                                  ),
+                                    isLoading: _loading,
+                                    errorText: _error,
+                                    onRetry: _fetchToken,
+                                  )
+                                : (_token!.code.trim().isEmpty &&
+                                        _token!.imageBytes.isNotEmpty)
+                                    ? Image.memory(
+                                        _token!.imageBytes,
+                                        key: ValueKey(
+                                          'sheet-img-${_token!.imageBytes.length}',
+                                        ),
+                                        height: 212,
+                                        width: 212,
+                                        fit: BoxFit.contain,
+                                        gaplessPlayback: true,
+                                      )
+                                    : QrImageView(
+                                        key: ValueKey('sheet-qr-$payload'),
+                                        data: payload,
+                                        size: 212,
+                                        padding: EdgeInsets.zero,
+                                        backgroundColor: Colors.white,
+                                        eyeStyle: const QrEyeStyle(
+                                          eyeShape: QrEyeShape.square,
+                                          color: Colors.black,
+                                        ),
+                                        dataModuleStyle:
+                                            const QrDataModuleStyle(
+                                          dataModuleShape:
+                                              QrDataModuleShape.square,
+                                          color: Colors.black,
+                                        ),
+                                      ),
                           ),
                         ),
-                        const SizedBox(height: 16),
-                        GestureDetector(
-                          onTap: () {
-                            if (!prefs.hideCgpa) return;
-                            HapticFeedback.selectionClick();
-                            setState(() => _revealUid = !_revealUid);
-                          },
-                          child: Text(
-                            displayUid,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.black,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.1,
-                              fontFeatures: [FontFeature.tabularFigures()],
+                        if (displayUid.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          GestureDetector(
+                            onTap: () {
+                              if (!prefs.hideCgpa) return;
+                              HapticFeedback.selectionClick();
+                              setState(() => _revealUid = !_revealUid);
+                            },
+                            child: Text(
+                              displayUid,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.black,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.1,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
                             ),
                           ),
-                        ),
+                        ] else
+                          const SizedBox(height: 14),
                         const SizedBox(height: 6),
                         Row(
                           mainAxisSize: MainAxisSize.min,
@@ -608,7 +625,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                             CuPulsingDot(
                               color: tokenDotColor,
                               size: 6,
-                              active: _token != null && _token!.isDemo != true,
+                              active: hasValidToken && _token!.isDemo != true,
                             ),
                             const SizedBox(width: 4),
                             Flexible(
@@ -631,17 +648,6 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                             ),
                           ],
                         ),
-                        if (_error != null && _token == null) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            _error!,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: CuPalette.danger,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
                       ],
                     ),
             ),
@@ -681,7 +687,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                               const SizedBox(height: 4),
                               MessMenuDishLines(
                                 item: menuItem,
-                                unifiedMaxLines: 1,
+                                unifiedMaxLines: 2,
                                 fontSize: 12.5,
                                 textColor: CuPalette.label(context),
                               ),

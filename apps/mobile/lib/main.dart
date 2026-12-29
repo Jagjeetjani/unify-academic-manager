@@ -6,7 +6,6 @@ import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/state/app_controller.dart';
 import 'features/auth/boot_splash_page.dart';
-import 'features/dashboard/home_entrance.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,12 +24,31 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
   final Completer<void> _minAnimDone = Completer<void>();
   bool _bootstrapDone = false;
   bool _bootDismissed = false;
-  bool _entranceTriggered = false;
-  AnimationController? _bootFadeCtrl;
+  bool _fading = false;
+  bool _postBootStarted = false;
+
+  late final AnimationController _bootFadeCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final Animation<double> _bootFadeAnim = Tween<double>(
+    begin: 1.0,
+    end: 0.0,
+  ).animate(CurvedAnimation(
+    parent: _bootFadeCtrl,
+    curve: Curves.easeOut,
+  ));
 
   @override
   void initState() {
     super.initState();
+    _bootFadeCtrl.addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted) {
+        setState(() => _bootDismissed = true);
+        _runPostBootOnce();
+      }
+    });
+
     // Skip boot splash automatically when state is already hydrated (e.g. widget tests).
     if (ref.read(appControllerProvider).isInitialized) {
       _bootstrapDone = true;
@@ -42,54 +60,42 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
       return;
     }
 
-    // Run AppController.bootstrap() and the 1150ms UnifyBootScreen in parallel.
-    // Once bootstrap finishes, MainShell/DashboardPage mount underneath the boot
-    // overlay so frame 0 is laid out cleanly before the fade-out begins.
+    // Run bootstrap (deferring heavy silent refreshes until fade completes) and
+    // the 1150ms boot logo animation in parallel.
     Future.microtask(() async {
-      await ref.read(appControllerProvider.notifier).bootstrap();
+      await ref
+          .read(appControllerProvider.notifier)
+          .bootstrap(deferPostBootTasks: true);
       if (!mounted) return;
       setState(() => _bootstrapDone = true);
-      await _minAnimDone.future;
+      // Wait for MainShell / DashboardPage to finish their first layout + raster
+      // pass silently behind UnifyBootScreen before starting the fade.
+      final firstFrameCompleter = Completer<void>();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!firstFrameCompleter.isCompleted) firstFrameCompleter.complete();
+      });
+      await Future.wait([_minAnimDone.future, firstFrameCompleter.future]);
       if (!mounted) return;
-      _startBootDissolve();
+      _startBootFade();
     });
   }
 
-  void _triggerHomeEntranceOnce() {
-    if (_entranceTriggered) return;
-    _entranceTriggered = true;
-    ref.read(homeEntranceSeqProvider.notifier).state++;
+  void _runPostBootOnce() {
+    if (_postBootStarted) return;
+    _postBootStarted = true;
+    ref.read(appControllerProvider.notifier).runPostBootTasks();
   }
 
-  void _startBootDissolve() {
+  void _startBootFade() {
+    if (_fading || _bootDismissed) return;
     final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (reduced) {
-      _triggerHomeEntranceOnce();
       setState(() => _bootDismissed = true);
+      _runPostBootOnce();
       return;
     }
-    setState(() {
-      _bootFadeCtrl = AnimationController(
-        vsync: this,
-        duration: Duration(milliseconds: kBootDissolveMs.round()),
-      )
-        ..addListener(() {
-          final ctrl = _bootFadeCtrl;
-          if (ctrl == null) return;
-          // Fire Home reveal early (~38% dissolve) so there is zero dead gap
-          // and zero abrupt cut as the logo pulls forward and fades out.
-          if (ctrl.value >= kBootOverlapProgress && !_entranceTriggered) {
-            _triggerHomeEntranceOnce();
-          }
-        })
-        ..addStatusListener((status) {
-          if (status == AnimationStatus.completed && mounted) {
-            _triggerHomeEntranceOnce();
-            setState(() => _bootDismissed = true);
-          }
-        })
-        ..forward();
-    });
+    setState(() => _fading = true);
+    _bootFadeCtrl.forward(from: 0.0);
   }
 
   void _onBootAnimComplete() {
@@ -100,7 +106,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
 
   @override
   void dispose() {
-    _bootFadeCtrl?.dispose();
+    _bootFadeCtrl.dispose();
     super.dispose();
   }
 
@@ -124,40 +130,22 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
         final appChild = child ?? const SizedBox.shrink();
         if (_bootDismissed) return appChild;
 
-        final fadeCtrl = _bootFadeCtrl;
-        final fadeAnim = fadeCtrl ?? const AlwaysStoppedAnimation<double>(0.0);
         return Stack(
           fit: StackFit.expand,
           children: [
-            // Mount app shell underneath as soon as bootstrap completes so
-            // MainShell & DashboardPage finish layout before splash dissolves.
+            // Mount MainShell & DashboardPage underneath as soon as bootstrap finishes
+            // so their first layout + raster pass happens behind UnifyBootScreen.
             if (_bootstrapDone) appChild,
             IgnorePointer(
-              ignoring: fadeCtrl != null,
-              child: AnimatedBuilder(
-                animation: fadeAnim,
+              key: const ValueKey('boot-fade-ignore'),
+              ignoring: _fading,
+              child: FadeTransition(
+                key: const ValueKey('boot-fade-transition'),
+                opacity: _bootFadeAnim,
                 child: UnifyBootScreen(
                   key: const ValueKey('boot_splash'),
                   onSequenceComplete: _onBootAnimComplete,
                 ),
-                builder: (_, splash) {
-                  final raw = fadeCtrl == null
-                      ? 0.0
-                      : kUnifyGlideCurve.transform(fadeAnim.value);
-                  // Depth-pull exit: gently push the logo & backdrop forward
-                  // (1.0 -> 1.08) while dissolving cleanly across all themes.
-                  final opacity = (1.0 - raw).clamp(0.0, 1.0);
-                  final scale = 1.0 + 0.08 * raw;
-                  return Opacity(
-                    key: const ValueKey('boot-exit-opacity'),
-                    opacity: opacity,
-                    child: Transform.scale(
-                      key: const ValueKey('boot-exit-scale'),
-                      scale: scale,
-                      child: splash,
-                    ),
-                  );
-                },
               ),
             ),
           ],

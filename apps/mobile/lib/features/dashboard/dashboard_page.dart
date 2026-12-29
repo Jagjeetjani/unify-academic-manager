@@ -16,7 +16,6 @@ import '../shell/main_shell.dart';
 import '../timetable/class_detail_sheet.dart';
 import '../timetable/timetable_helpers.dart';
 import 'home_context_resolver.dart';
-import 'home_entrance.dart';
 import 'sync_diff_engine.dart';
 
 /// Adaptive, time-aware `Home` tab (strictly zero CGPA/SGPA and zero overall attendance %).
@@ -27,13 +26,10 @@ class DashboardPage extends ConsumerStatefulWidget {
   ConsumerState<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends ConsumerState<DashboardPage>
-    with SingleTickerProviderStateMixin {
+class _DashboardPageState extends ConsumerState<DashboardPage> {
   Timer? _tickTimer;
   late final PageController _heroController = PageController();
   int _heroPage = 0;
-  AnimationController? _entranceCtrl;
-  int _playedEntranceSeq = 0;
 
   @override
   void initState() {
@@ -44,32 +40,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduced = isReducedMotion(context);
-    final seq = ref.read(homeEntranceSeqProvider);
-    if (reduced) {
-      _entranceCtrl?.value = 1.0;
-      _playedEntranceSeq = seq;
-    } else if (_entranceCtrl == null) {
-      _entranceCtrl = AnimationController(
-        vsync: this,
-        duration: Duration(milliseconds: kHomeEntranceMs.round()),
-        value: seq > 0 && _playedEntranceSeq != seq ? 0.0 : 1.0,
-      );
-      if (seq > 0 && _playedEntranceSeq != seq) {
-        _playedEntranceSeq = seq;
-        _entranceCtrl!.forward(from: 0.0);
-      }
-    }
-  }
-
-  @override
   void dispose() {
     _tickTimer?.cancel();
     _tickTimer = null;
     _heroController.dispose();
-    _entranceCtrl?.dispose();
     super.dispose();
   }
 
@@ -197,17 +171,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
     final unreadNotices = state.unreadNoticesCount;
     final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
     final reduced = isReducedMotion(context);
-    ref.listen<int>(homeEntranceSeqProvider, (prev, next) {
-      if (next <= 0 || next == _playedEntranceSeq) return;
-      _playedEntranceSeq = next;
-      if (reduced || _entranceCtrl == null) {
-        _entranceCtrl?.value = 1.0;
-      } else {
-        _entranceCtrl!.forward(from: 0.0);
-      }
-    });
-    final entranceAnim =
-        _entranceCtrl ?? const AlwaysStoppedAnimation<double>(1.0);
 
     final homeContent = SafeArea(
       bottom: false,
@@ -718,32 +681,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
     );
 
     return Scaffold(
-      body: AnimatedBuilder(
-        animation: entranceAnim,
-        child: RepaintBoundary(
-          key: const ValueKey('home-unified-plane'),
-          child: homeContent,
-        ),
-        builder: (_, cached) {
-          final glide = reduced || entranceAnim.value >= 0.999
-              ? 1.0
-              : kUnifyGlideCurve.transform(entranceAnim.value);
-          // Constant tree depth across all frames (no element remount at 1.0).
-          return Opacity(
-            key: const ValueKey('home-plane-opacity'),
-            opacity: glide.clamp(0.0, 1.0),
-            child: Transform.translate(
-              key: const ValueKey('home-plane-translate'),
-              offset: Offset(0, (1.0 - glide) * 6.0),
-              child: Transform.scale(
-                key: const ValueKey('home-plane-scale'),
-                scale: 0.975 + 0.025 * glide,
-                child: cached,
-              ),
-            ),
-          );
-        },
-      ),
+      body: homeContent,
     );
   }
 

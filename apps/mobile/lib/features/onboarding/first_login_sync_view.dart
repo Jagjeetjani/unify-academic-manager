@@ -7,7 +7,6 @@ import 'package:local_db/local_db.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/unify_logo.dart';
 import '../../core/widgets/unify_motion.dart';
-import '../dashboard/home_entrance.dart';
 
 /// Zero-jump, 60Hz-smooth interactive 4-card first-login setup shown across
 /// CUIMS Phase-1 sync stages over a tightly scoped flowing AI aurora backdrop.

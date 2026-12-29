@@ -894,6 +894,67 @@ class SettingsPage extends ConsumerWidget {
                   },
                 ),
               ),
+              IgnorePointer(
+                ignoring: !prefs.classRemindersEnabled,
+                child: Opacity(
+                  opacity: prefs.classRemindersEnabled ? 1.0 : 0.45,
+                  child: InkWell(
+                    key: const ValueKey('settings-reminder-lead-row'),
+                    onTap: prefs.classRemindersEnabled
+                        ? () => _showReminderLeadPicker(
+                              context,
+                              prefs: prefs,
+                              ctrl: ctrl,
+                            )
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: [
+                          CuAppIconBadge(
+                            icon: Icons.timer_outlined,
+                            color: CuPalette.orange(context),
+                            size: 28,
+                            iconSize: 16,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Remind before class',
+                              style: CuType.rowTitle.copyWith(
+                                fontSize: 15,
+                                color: CuPalette.label(context),
+                              ),
+                            ),
+                          ),
+                          Text(
+                            prefs.classRemindersEnabled
+                                ? '${prefs.classReminderMinutes} min before'
+                                : 'Off',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: CuPalette.secondaryLabel(context),
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: CuPalette.tertiaryLabel(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
 
@@ -1481,4 +1542,123 @@ class _BundleUrlDialogState extends State<_BundleUrlDialog> {
           FilledButton(onPressed: _submit, child: const Text('Update')),
         ],
       );
+}
+
+Future<void> _showReminderLeadPicker(
+  BuildContext context, {
+  required AppPreferences prefs,
+  required AppController ctrl,
+}) async {
+  HapticFeedback.selectionClick();
+  const options = <(int?, String)>[
+    (5, '5 min before'),
+    (10, '10 min before'),
+    (15, '15 min before'),
+    (30, '30 min before'),
+    (null, 'Off'),
+  ];
+
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) {
+      final isDark = CuPalette.isDark(ctx);
+      final blue = CuPalette.blue(ctx);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          12,
+          0,
+          12,
+          16 + MediaQuery.paddingOf(ctx).bottom,
+        ),
+        child: Material(
+          color: CuPalette.cardBg(ctx),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: CuPalette.cardBorder(ctx), width: 0.6),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(top: 10, bottom: 8),
+                  decoration: BoxDecoration(
+                    color: CuPalette.secondaryFill(ctx),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text(
+                  'Remind before class',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: CuPalette.label(ctx),
+                  ),
+                ),
+              ),
+              Divider(height: 0.6, color: CuPalette.separator(ctx)),
+              for (var i = 0; i < options.length; i++) ...[
+                if (i > 0)
+                  Divider(
+                    height: 0.6,
+                    indent: 16,
+                    color: CuPalette.separator(ctx),
+                  ),
+                () {
+                  final (mins, label) = options[i];
+                  final isSelected = mins == null
+                      ? !prefs.classRemindersEnabled
+                      : (prefs.classRemindersEnabled &&
+                          prefs.classReminderMinutes == mins);
+                  return ListTile(
+                    title: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w500,
+                        color: mins == null && !isDark
+                            ? CuPalette.red(ctx)
+                            : (isSelected ? blue : CuPalette.label(ctx)),
+                      ),
+                    ),
+                    trailing: isSelected
+                        ? Icon(Icons.check_rounded, size: 20, color: blue)
+                        : null,
+                    onTap: () async {
+                      HapticFeedback.selectionClick();
+                      Navigator.of(ctx).pop();
+                      if (mins == null) {
+                        await ctrl.updatePreferences(
+                          prefs.copyWith(classRemindersEnabled: false),
+                        );
+                      } else {
+                        await ctrl.updatePreferences(
+                          prefs.copyWith(
+                            classRemindersEnabled: true,
+                            classReminderMinutes: mins,
+                          ),
+                        );
+                      }
+                    },
+                  );
+                }(),
+              ],
+            ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }

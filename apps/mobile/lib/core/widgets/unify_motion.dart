@@ -7,6 +7,10 @@ import '../../app/theme.dart';
 bool isReducedMotion(BuildContext context) =>
     MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
+/// Shared Apple-style critically damped deceleration curve for smooth,
+/// zero-bounce 60Hz transitions.
+const Curve kUnifyGlideCurve = Cubic(0.22, 1.0, 0.36, 1.0);
+
 /// Reusable tactile press wrapper:
 /// - `90ms` ease-out scale down to [scaleDown] (default `0.97`).
 /// - `160ms` `Curves.easeOutBack` release bounce.
