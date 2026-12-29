@@ -240,7 +240,7 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
 
     private func enqueue(timeout: TimeInterval, result: SafeResult, task: @escaping (@escaping () -> Void) -> Void) {
         DispatchQueue.main.async {
-            self.queue.append((timeout: timeout) { done in
+            self.queue.append((timeout: timeout, task: { done in
                 let watchdog = DispatchWorkItem { [weak self] in
                     self?.onNextPageFinished = nil
                     result.success([
@@ -255,7 +255,7 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
                     watchdog.cancel()
                     done()
                 }
-            })
+            }))
             self.drain()
         }
     }
