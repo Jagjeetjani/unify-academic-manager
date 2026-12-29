@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:local_db/local_db.dart';
@@ -99,6 +100,7 @@ class BackgroundSyncService {
   const BackgroundSyncService._();
 
   static Future<void> initialize() async {
+    if (kIsWeb || !Platform.isAndroid) return;
     try {
       await Workmanager().initialize(cuPulseCallbackDispatcher);
     } catch (e) {
@@ -107,6 +109,7 @@ class BackgroundSyncService {
   }
 
   static Future<void> schedule(int intervalHours) async {
+    if (kIsWeb || !Platform.isAndroid) return;
     try {
       await Workmanager().cancelByUniqueName(kPeriodicSyncTask);
       if (intervalHours <= 0) return;

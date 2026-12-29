@@ -124,7 +124,9 @@ class AppController extends StateNotifier<AppState> {
   final PortalRegistry _registry;
   final DebugCaptureService _debugCapture = DebugCaptureService();
   final CuimsBrowserTransport? _browserTransport =
-      (!kIsWeb && Platform.isAndroid) ? CuimsWebViewTransport() : null;
+      (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+          ? CuimsWebViewTransport()
+          : null;
   PortalAdapter? _activeAdapter;
   final Map<String, DateTime> _lastRefreshByScope = {};
   final Set<String> _loadingSections = {};

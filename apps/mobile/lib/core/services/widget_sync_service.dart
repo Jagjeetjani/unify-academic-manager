@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:portal_engine/portal_engine.dart';
@@ -12,6 +13,7 @@ class WidgetSyncService {
   static const String timetableKey = 'timetable_data';
 
   static Future<void> pushTimetable(List<TimetableSlot> slots) async {
+    if (kIsWeb || !Platform.isAndroid) return;
     try {
       final grouped = <String, List<Map<String, dynamic>>>{};
       for (final s in slots) {

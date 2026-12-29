@@ -1,0 +1,58 @@
+name: Build Unify Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Install dependencies (portal_engine, local_db, mobile)
+        run: |
+          (cd packages/portal_engine && flutter pub get)
+          (cd packages/local_db && flutter pub get)
+          (cd apps/mobile && flutter pub get)
+
+      - name: Install CocoaPods dependencies (if Podfile exists)
+        working-directory: apps/mobile/ios
+        run: |
+          if [ -f Podfile ]; then
+            pod install --repo-update
+          else
+            echo "No Podfile present (using Flutter Swift Package Manager)."
+          fi
+
+      - name: Build unsigned iOS Runner.app
+        working-directory: apps/mobile
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Payload into Unify-unsigned.ipa
+        working-directory: apps/mobile
+        run: |
+          rm -rf build/ios_ipa Payload
+          mkdir -p Payload build/ios_ipa
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r -y build/ios_ipa/Unify-unsigned.ipa Payload
+          ls -lh build/ios_ipa/Unify-unsigned.ipa
+
+      - name: Upload Unify-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unify-unsigned-ipa
+          path: apps/mobile/build/ios_ipa/Unify-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
