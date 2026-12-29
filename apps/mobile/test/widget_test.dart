@@ -9,6 +9,7 @@ import 'package:cu_pulse/features/academics/widgets/polar_petal_chart.dart';
 import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
 import 'package:cu_pulse/features/attendance/widgets/horizon_ruler_scrubber.dart';
 import 'package:cu_pulse/features/attendance/widgets/subject_course_plan_tab.dart';
+import 'package:cu_pulse/features/campus/datesheet_page.dart';
 import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
 import 'package:cu_pulse/features/mess/mess_menu_models.dart';
 import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
@@ -1604,6 +1605,197 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(testCtrl.state.errorMessage, isNull);
     expect(find.textContaining('Recently synced. Please wait'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Redesigned Exam Date Sheet groups, sorts, Title-Cases, formats 12h & chips cleanly at 360dp & 393dp', (tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final now = DateTime.now();
+    String fmtDate(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    final exams = [
+      ExamScheduleEntry(
+        subjectCode: '23CST-310',
+        subjectName: 'MACHINE LEARNING AND AI II',
+        date: fmtDate(now.add(const Duration(days: 5))),
+        timeSlot: '13:30 - 16:30',
+        room: 'Block C1',
+        seatNo: '14',
+        category: 'CBT',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '23CST-301',
+        subjectName: 'DATABASE MANAGEMENT SYSTEMS DBMS',
+        date: fmtDate(now.add(const Duration(days: 1))),
+        timeSlot: '09:30 - 12:30',
+        room: 'B4',
+        seatNo: '22',
+        category: 'Regular',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '23CST-202',
+        subjectName: 'OPERATING SYSTEMS OS',
+        date: fmtDate(now.subtract(const Duration(days: 3))),
+        timeSlot: '09:30 - 12:30',
+        room: 'B1',
+        seatNo: '8',
+        category: 'Regular',
+      ),
+    ];
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!.copyWith(dateSheet: exams);
+
+    for (final width in [360.0, 393.0]) {
+      tester.view.physicalSize = Size(width, 852);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('datesheet-$width'),
+          overrides: [
+            appControllerProvider.overrideWith(
+              (_) => _TestAppController(
+                AppState(
+                  isInitialized: true,
+                  bundle: PortalBundle.cuimsDefault(),
+                  snapshot: snap,
+                  preferences: const AppPreferences(portalId: 'cuims_demo'),
+                ),
+              ),
+            ),
+          ],
+          child: const MaterialApp(
+            home: DateSheetPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('UPCOMING'), findsOneWidget);
+      expect(find.text('COMPLETED'), findsOneWidget);
+      expect(find.text('NEXT EXAM'), findsOneWidget);
+      expect(find.text('Tomorrow'), findsOneWidget);
+      expect(find.text('Completed ✓'), findsOneWidget);
+      expect(find.text('Database Management Systems DBMS'), findsOneWidget);
+      expect(find.text('Machine Learning and AI II'), findsOneWidget);
+      expect(find.text('Operating Systems OS'), findsOneWidget);
+      expect(find.text('9:30 AM – 12:30 PM'), findsWidgets);
+      expect(find.text('1:30 PM – 4:30 PM'), findsOneWidget);
+      expect(find.text('CBT'), findsOneWidget);
+      expect(find.text('Written'), findsWidgets);
+      expect(find.text('Room B4'), findsOneWidget);
+      expect(find.text('Block C1'), findsOneWidget);
+      expect(find.text('Seat 22'), findsOneWidget);
+
+      // Nearest upcoming appears above later upcoming
+      final nearestY =
+          tester.getTopLeft(find.text('Database Management Systems DBMS')).dy;
+      final laterY =
+          tester.getTopLeft(find.text('Machine Learning and AI II')).dy;
+      expect(nearestY, lessThan(laterY));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('Settings hides Sync Diagnostics row & reveals it on 5-tap footer easter egg', (tester) async {
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                snapshot: snap,
+                preferences: const AppPreferences(portalId: 'cuims_demo'),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: SettingsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sync Diagnostics & Rate Guard'), findsNothing);
+    // Scroll to footer and tap 5 times -> diagnostics sheet opens
+    await tester.scrollUntilVisible(
+      find.textContaining('Unify · Unified Campus Hub'),
+      250,
+    );
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(find.textContaining('Unify · Unified Campus Hub'));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Sync Diagnostics & Rate Guard'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('WeeklyMessMenu split rows wrap full dish text without ellipsis at 360dp', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const longDish = 'Samosa, Green Chutney, Ginger Masala Tea & Fresh Biscuits';
+    final menu = WeeklyMessMenu.fromJson({
+      'version': 1,
+      'weekOf': '2026-12-28',
+      'days': {
+        'monday': {
+          'snacks': {'boys': longDish, 'girls': 'Bread Pakora, Tomato Ketchup, Tea'},
+        },
+      },
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appControllerProvider.overrideWith(
+            (_) => _TestAppController(
+              AppState(
+                isInitialized: true,
+                bundle: PortalBundle.cuimsDefault(),
+                messMenu: menu,
+                preferences: const AppPreferences(
+                  portalId: 'cuims_demo',
+                  stayMode: 'boys',
+                ),
+              ),
+            ),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: WeeklyMessMenuSheet()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mon'));
+    await tester.pumpAndSettle();
+
+    final dishText = tester.widget<Text>(find.text(longDish));
+    expect(dishText.softWrap, isTrue);
+    expect(dishText.maxLines, isNull);
+    expect(dishText.overflow, isNot(TextOverflow.ellipsis));
     expect(tester.takeException(), isNull);
   });
 }

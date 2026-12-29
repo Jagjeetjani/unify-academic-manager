@@ -240,18 +240,21 @@ class SettingsPage extends ConsumerWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-        decoration: BoxDecoration(
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        child: Material(
           color: CuPalette.cardBg(ctx),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: CuPalette.cardBorder(ctx),
-            width: 0.6,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(
+              color: CuPalette.cardBorder(ctx),
+              width: 0.6,
+            ),
           ),
-        ),
-        child: Column(
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -412,6 +415,8 @@ class SettingsPage extends ConsumerWidget {
             ],
           ],
         ),
+          ),
+        ),
       ),
     );
   }
@@ -432,18 +437,21 @@ class SettingsPage extends ConsumerWidget {
     return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-        decoration: BoxDecoration(
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+        child: Material(
           color: CuPalette.cardBg(ctx),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: CuPalette.cardBorder(ctx),
-            width: 0.6,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(
+              color: CuPalette.cardBorder(ctx),
+              width: 0.6,
+            ),
           ),
-        ),
-        child: Column(
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -490,6 +498,8 @@ class SettingsPage extends ConsumerWidget {
                 },
               ),
           ],
+        ),
+          ),
         ),
       ),
     );
@@ -1013,40 +1023,6 @@ class SettingsPage extends ConsumerWidget {
                   ],
                 ),
               ),
-              InkWell(
-                onTap: () => _showDiagnosticsSheet(context, ref, state, ctrl),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 11,
-                  ),
-                  child: Row(
-                    children: [
-                      CuAppIconBadge(
-                        icon: Icons.speed_rounded,
-                        color: CuPalette.teal(context),
-                        size: 28,
-                        iconSize: 16,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          'Sync Diagnostics & Rate Guard',
-                          style: CuType.rowTitle.copyWith(
-                            fontSize: 15,
-                            color: CuPalette.label(context),
-                          ),
-                        ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 18,
-                        color: CuPalette.tertiaryLabel(context),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
             ],
           ),
 
@@ -1188,7 +1164,55 @@ class SettingsPage extends ConsumerWidget {
           ),
 
           const SizedBox(height: 18),
-          Text(
+          _DiagnosticsFooterEasterEgg(
+            onUnlocked: () => _showDiagnosticsSheet(context, ref, state, ctrl),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Hidden 5-tap trigger on the Settings footer so backend diagnostics remain
+/// reachable for developers without exposing them in the student Settings list.
+class _DiagnosticsFooterEasterEgg extends StatefulWidget {
+  const _DiagnosticsFooterEasterEgg({required this.onUnlocked});
+  final VoidCallback onUnlocked;
+
+  @override
+  State<_DiagnosticsFooterEasterEgg> createState() =>
+      _DiagnosticsFooterEasterEggState();
+}
+
+class _DiagnosticsFooterEasterEggState
+    extends State<_DiagnosticsFooterEasterEgg> {
+  int _tapCount = 0;
+  DateTime? _lastTapAt;
+
+  void _handleTap() {
+    final now = DateTime.now();
+    if (_lastTapAt == null ||
+        now.difference(_lastTapAt!) > const Duration(milliseconds: 2500)) {
+      _tapCount = 1;
+    } else {
+      _tapCount += 1;
+    }
+    _lastTapAt = now;
+    if (_tapCount >= 5) {
+      _tapCount = 0;
+      _lastTapAt = null;
+      HapticFeedback.lightImpact();
+      widget.onUnlocked();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _handleTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
             'Unify · Unified Campus Hub\nIndependent student-built tool. Not affiliated with Chandigarh University.',
             textAlign: TextAlign.center,
             style: TextStyle(
@@ -1197,10 +1221,8 @@ class SettingsPage extends ConsumerWidget {
               color: CuPalette.secondaryLabel(context),
             ),
           ),
-        ],
-      ),
-    );
-  }
+        ),
+      );
 }
 
 class _GlobalGoalSheet extends StatefulWidget {

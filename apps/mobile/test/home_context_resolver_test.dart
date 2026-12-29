@@ -138,5 +138,31 @@ void main() {
       expect(cards.first.title, 'Databases');
       expect(cards.first.rightBadgeLabel, '85%');
     });
+
+    test('shows upcoming meal card within 45m before start for hostellers and respects weekend timings', () {
+      // Monday 3:56 PM -> Snacks in 34m (4:30 – 6:00 PM)
+      final cards = HomeContextResolver.resolve(
+        now: DateTime(2026, 12, 28, 15, 56),
+        timetableEntries: timetable,
+        attendanceSubjects: attendance,
+        datesheetEntries: const [],
+        prefs: const AppPreferences(stayMode: 'boys'),
+        hasHostelMess: true,
+      );
+      expect(cards.first.mode, HomeContextMode.meal);
+      expect(cards.first.kicker, 'SNACKS IN 34m');
+      expect(cards.first.badgeLabel, '4:30 – 6:00 PM');
+
+      // Day scholar never receives meal hero cards
+      final dsCards = HomeContextResolver.resolve(
+        now: DateTime(2026, 12, 28, 15, 56),
+        timetableEntries: timetable,
+        attendanceSubjects: attendance,
+        datesheetEntries: const [],
+        prefs: const AppPreferences(stayMode: 'dayScholar'),
+        hasHostelMess: false,
+      );
+      expect(dsCards.any((c) => c.mode == HomeContextMode.meal), isFalse);
+    });
   });
 }

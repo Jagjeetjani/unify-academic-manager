@@ -116,7 +116,9 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final now = DateTime.now();
 
     final hasHostelMess = !prefs.isDayScholar &&
-        (snap.hostel?.isAllocated == true ||
+        (prefs.stayMode == 'boys' ||
+            prefs.stayMode == 'girls' ||
+            snap.hostel?.isAllocated == true ||
             (snap.hostel?.messName.trim().isNotEmpty ?? false));
     final heroCards = HomeContextResolver.resolve(
       now: now,
@@ -276,6 +278,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 _HeroContextCard(
                   data: heroCards.first,
                   hideValues: hideValues,
+                  preferredStayMode: prefs.stayMode,
                   toneColor: _toneColor(context, heroCards.first.accentTone),
                   rightToneColor:
                       _toneColor(context, heroCards.first.rightBadgeTone),
@@ -321,6 +324,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                           child: _HeroContextCard(
                             data: card,
                             hideValues: hideValues,
+                            preferredStayMode: prefs.stayMode,
                             toneColor: _toneColor(context, card.accentTone),
                             rightToneColor:
                                 _toneColor(context, card.rightBadgeTone),
@@ -717,6 +721,7 @@ class _HeroContextCard extends StatelessWidget {
   const _HeroContextCard({
     required this.data,
     required this.hideValues,
+    required this.preferredStayMode,
     required this.toneColor,
     required this.rightToneColor,
     required this.dockedToneColor,
@@ -727,6 +732,7 @@ class _HeroContextCard extends StatelessWidget {
 
   final HomeHeroCardData data;
   final bool hideValues;
+  final String preferredStayMode;
   final Color toneColor;
   final Color rightToneColor;
   final Color dockedToneColor;
@@ -845,12 +851,30 @@ class _HeroContextCard extends StatelessWidget {
                         data.mealMenuItem != null &&
                         data.mealMenuItem!.isNotEmpty) ...[
                       const SizedBox(height: 6),
-                      MessMenuDishLines(
-                        item: data.mealMenuItem!,
-                        unifiedMaxLines: 2,
-                        fontSize: 12.5,
-                        textColor: CuPalette.secondaryLabel(context),
-                      ),
+                      if (data.mealMenuItem!.isSplit &&
+                          (preferredStayMode == 'boys' ||
+                              preferredStayMode == 'girls'))
+                        Text(
+                          preferredStayMode == 'girls'
+                              ? data.mealMenuItem!.girls!.trim()
+                              : data.mealMenuItem!.boys!.trim(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.8,
+                            height: 1.28,
+                            fontWeight: FontWeight.w500,
+                            color: CuPalette.secondaryLabel(context),
+                          ),
+                        )
+                      else
+                        MessMenuDishLines(
+                          item: data.mealMenuItem!,
+                          unifiedMaxLines: 2,
+                          fontSize: 12.5,
+                          textColor: CuPalette.secondaryLabel(context),
+                          preferredStayMode: preferredStayMode,
+                        ),
                     ],
                     if (data.progress != null) ...[
                       const SizedBox(height: 9),

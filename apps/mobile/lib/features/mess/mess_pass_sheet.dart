@@ -283,6 +283,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
     final meal = resolveActiveMealWindow(
       DateTime.now(),
       use24Hour: prefs.use24HourTime,
+      messMenu: state.messMenu,
     );
     final menuItem = resolveMealItem(
       state.messMenu,

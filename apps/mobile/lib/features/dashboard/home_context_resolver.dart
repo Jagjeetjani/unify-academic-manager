@@ -218,7 +218,7 @@ class HomeContextResolver {
     final upcomingSlot =
         todayMerged.where((s) => s.startMinutes > nowMins).firstOrNull;
     final meal = hasHostelMess
-        ? resolveActiveMealWindow(now, use24Hour: use24)
+        ? resolveActiveMealWindow(now, use24Hour: use24, messMenu: messMenu)
         : null;
     final shortToday = todayShortSubjectCodes(
       now: now,
@@ -383,9 +383,13 @@ class HomeContextResolver {
     }
 
     // ------------------------------------------------------------------
-    // Priority 3 — Meal Mode (hosteller only, active meal, NO live class)
+    // Priority 3 — Live or Upcoming Meal Mode (hosteller only, NO live class)
     // ------------------------------------------------------------------
-    if (hasHostelMess && meal != null && meal.isActive && currentSlot == null) {
+    final showMealCard = hasHostelMess &&
+        meal != null &&
+        currentSlot == null &&
+        (meal.isActive || meal.isUpcomingSoon);
+    if (showMealCard) {
       HomeDockedStrip? docked;
       if (upcomingSlot != null) {
         final nextAtt =
@@ -424,27 +428,42 @@ class HomeContextResolver {
         }
       }
 
-      cards.add(HomeHeroCardData(
-        mode: HomeContextMode.meal,
-        kicker: '${meal.mealName.toUpperCase()} LIVE',
-        badgeLabel: meal.remainingLabel,
-        accentTone: HomeAccentTone.orange,
-        title: 'Hostel Mess ${meal.mealName}',
-        subtitle: 'Ends ${meal.endTimeLabel}',
-        rightBadgeLabel: 'Ends ${meal.endTimeLabel}',
-        rightBadgeTone: HomeAccentTone.orange,
-        progress: meal.progress,
-        showOpenQrButton: true,
-        dockedStrip: docked,
-        mealMenuItem: resolveMealItem(messMenu, now, meal.mealName),
-      ));
+      if (meal.isActive) {
+        cards.add(HomeHeroCardData(
+          mode: HomeContextMode.meal,
+          kicker: '${meal.mealName.toUpperCase()} LIVE',
+          badgeLabel: meal.remainingLabel,
+          accentTone: HomeAccentTone.orange,
+          title: 'Hostel Mess ${meal.mealName}',
+          subtitle: '${meal.windowLabel} · Ends ${meal.endTimeLabel}',
+          rightBadgeLabel: 'Ends ${meal.endTimeLabel}',
+          rightBadgeTone: HomeAccentTone.orange,
+          progress: meal.progress,
+          showOpenQrButton: true,
+          dockedStrip: docked,
+          mealMenuItem: resolveMealItem(messMenu, now, meal.mealName),
+        ));
+      } else {
+        cards.add(HomeHeroCardData(
+          mode: HomeContextMode.meal,
+          kicker:
+              '${meal.mealName.toUpperCase()} IN ${meal.minutesUntilNext}m',
+          badgeLabel: meal.nextWindowRange,
+          accentTone: HomeAccentTone.orange,
+          title: 'Upcoming ${meal.mealName}',
+          subtitle: 'Starts at ${meal.nextMealTime}',
+          showOpenQrButton: true,
+          dockedStrip: docked,
+          mealMenuItem: resolveMealItem(messMenu, now, meal.mealName),
+        ));
+      }
     }
 
     // ------------------------------------------------------------------
     // Priority 4 — Morning Briefing / Off-Hours (only if no higher-priority card
     // or as the calm fallback when between events)
     // ------------------------------------------------------------------
-    if (cards.isEmpty || (classFocus == null && !(meal?.isActive ?? false))) {
+    if (cards.isEmpty || (classFocus == null && !showMealCard)) {
       if (upcomingSlot != null) {
         final att =
             matchAttendanceForSlot(upcomingSlot.primary, attendanceSubjects);

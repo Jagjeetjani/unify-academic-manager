@@ -29,14 +29,15 @@ class MessMenuDishLines extends StatelessWidget {
   const MessMenuDishLines({
     super.key,
     required this.item,
-    this.unifiedMaxLines = 2,
+    this.unifiedMaxLines,
     this.fontSize = 13,
     this.textColor,
     this.preferredStayMode = '',
   });
 
   final MealMenuItem item;
-  final int unifiedMaxLines;
+  /// `null` allows full multi-line wrapping with zero ellipsis truncation.
+  final int? unifiedMaxLines;
   final double fontSize;
   final Color? textColor;
   final String preferredStayMode;
@@ -48,10 +49,13 @@ class MessMenuDishLines extends StatelessWidget {
       return Text(
         item.singleLineSummary,
         maxLines: unifiedMaxLines,
-        overflow: TextOverflow.ellipsis,
+        overflow: unifiedMaxLines == null
+            ? TextOverflow.visible
+            : TextOverflow.ellipsis,
+        softWrap: true,
         style: TextStyle(
           fontSize: fontSize,
-          height: 1.28,
+          height: 1.32,
           fontWeight: FontWeight.w500,
           color: fg,
         ),
@@ -81,7 +85,7 @@ class MessMenuDishLines extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         girlsFirst ? girlsRow : boysRow,
-        const SizedBox(height: 4),
+        const SizedBox(height: 8),
         girlsFirst ? boysRow : girlsRow,
       ],
     );
@@ -108,57 +112,61 @@ class _SplitDishRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = CuPalette.isDark(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          constraints: const BoxConstraints(minWidth: 38),
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-          decoration: BoxDecoration(
-            color: tagColor.withValues(alpha: isDark ? 0.22 : 0.12),
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Text(
-            tag,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              color: tagColor,
-              letterSpacing: 0.1,
-            ),
-          ),
-        ),
-        if (isPreferred) ...[
-          const SizedBox(width: 5),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-            decoration: BoxDecoration(
-              color: CuPalette.green(context)
-                  .withValues(alpha: isDark ? 0.22 : 0.12),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Text(
-              'Your Mess',
-              style: TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                color: CuPalette.green(context),
+        Wrap(
+          spacing: 5,
+          runSpacing: 3,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              constraints: const BoxConstraints(minWidth: 38),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+              decoration: BoxDecoration(
+                color: tagColor.withValues(alpha: isDark ? 0.22 : 0.12),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                tag,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: tagColor,
+                  letterSpacing: 0.1,
+                ),
               ),
             ),
-          ),
-        ],
-        const SizedBox(width: 7),
-        Expanded(
-          child: Text(
-            dish,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: fontSize,
-              fontWeight: isPreferred ? FontWeight.w600 : FontWeight.w500,
-              color: textColor,
-            ),
+            if (isPreferred)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: CuPalette.green(context)
+                      .withValues(alpha: isDark ? 0.22 : 0.12),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Text(
+                  'Your Mess',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: CuPalette.green(context),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 3.5),
+        Text(
+          dish,
+          softWrap: true,
+          style: TextStyle(
+            fontSize: fontSize,
+            height: 1.32,
+            fontWeight: isPreferred ? FontWeight.w600 : FontWeight.w500,
+            color: textColor,
           ),
         ),
       ],
@@ -276,7 +284,11 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
     final isDark = CuPalette.isDark(context);
     final now = DateTime.now();
     final todayIdx = (now.weekday - 1).clamp(0, 6);
-    final mealWindow = resolveActiveMealWindow(now, use24Hour: use24);
+    final mealWindow = resolveActiveMealWindow(
+      now,
+      use24Hour: use24,
+      messMenu: menu,
+    );
     final dayKey = WeeklyMessMenu.weekdayKeys[_selectedIndex];
     final dayMenu = menu?.dayForKey(dayKey);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
@@ -664,8 +676,8 @@ class _MealMenuRow extends StatelessWidget {
                 else
                   MessMenuDishLines(
                     item: item,
-                    unifiedMaxLines: 4,
-                    fontSize: 13,
+                    unifiedMaxLines: null,
+                    fontSize: 13.5,
                     textColor: CuPalette.label(context),
                     preferredStayMode: preferredStayMode,
                   ),

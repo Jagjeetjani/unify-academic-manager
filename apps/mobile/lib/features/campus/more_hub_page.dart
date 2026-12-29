@@ -33,6 +33,7 @@ class MoreHubPage extends ConsumerWidget {
     final meal = resolveActiveMealWindow(
       DateTime.now(),
       use24Hour: prefs.use24HourTime,
+      messMenu: state.messMenu,
     );
     final messSubtitle = prefs.isDayScholar
         ? 'Hostel residents only'
