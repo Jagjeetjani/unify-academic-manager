@@ -139,10 +139,11 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
       appBar: AppBar(
         title: const Text('Mess Meal Code'),
         actions: [
-          IconButton(
+          CuAnimatedRefreshButton(
             tooltip: 'Refresh barcode',
+            size: 20,
+            isLoading: _loading,
             onPressed: _loading ? null : _fetch,
-            icon: const Icon(Icons.refresh_rounded),
           ),
         ],
       ),

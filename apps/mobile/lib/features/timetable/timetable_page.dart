@@ -96,6 +96,14 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       appBar: AppBar(
         title: const Text('Timetable'),
         actions: [
+          CuAnimatedRefreshButton(
+            tooltip: 'Refresh timetable',
+            size: 20,
+            isLoading: state.isSectionBusy('timetable'),
+            completedSeq: state.completedSeqFor('timetable'),
+            onPressed: () =>
+                ref.read(appControllerProvider.notifier).refreshTimetable(),
+          ),
           IconButton(
             tooltip: _weekMode ? 'Day view' : 'Week overview',
             onPressed: () {

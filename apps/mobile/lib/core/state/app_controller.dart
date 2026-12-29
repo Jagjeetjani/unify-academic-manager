@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
@@ -23,9 +24,12 @@ class AppState {
   const AppState({
     this.isInitialized = false,
     this.isSyncing = false,
+    this.isFirstLoginSync = false,
     this.isProbeRunning = false,
     this.syncStage = '',
     this.syncProgress = 0.0,
+    this.activeSections = const {},
+    this.sectionCompletedSeq = const {},
     this.isUnlocked = true,
     this.errorMessage,
     this.syncWarnings = const [],
@@ -42,9 +46,16 @@ class AppState {
 
   final bool isInitialized;
   final bool isSyncing;
+  /// Stays `true` across any route/widget rebuild during initial CUIMS sign-in
+  /// and all 4 Phase-1 stages until Home is ready.
+  final bool isFirstLoginSync;
   final bool isProbeRunning;
   final String syncStage;
   final double syncProgress;
+  /// Sections currently fetching OR queued for background sync (for spinning UI).
+  final Set<String> activeSections;
+  /// Monotonic counter incremented when a section completes fresh (for checkmarks).
+  final Map<String, int> sectionCompletedSeq;
   final bool isUnlocked;
   final String? errorMessage;
   final List<String> syncWarnings;
@@ -58,6 +69,9 @@ class AppState {
   final String savedUid;
   final WeeklyMessMenu? messMenu;
 
+  bool isSectionBusy(String section) => activeSections.contains(section);
+  int completedSeqFor(String section) => sectionCompletedSeq[section] ?? 0;
+
   bool get hasSession => snapshot != null;
   bool get isDemoMode => preferences.portalId == 'cuims_demo';
   int get unreadAlertsCount => alerts.where((a) => !a.isRead).length;
@@ -69,9 +83,12 @@ class AppState {
   AppState copyWith({
     bool? isInitialized,
     bool? isSyncing,
+    bool? isFirstLoginSync,
     bool? isProbeRunning,
     String? syncStage,
     double? syncProgress,
+    Set<String>? activeSections,
+    Map<String, int>? sectionCompletedSeq,
     bool? isUnlocked,
     String? errorMessage,
     bool clearError = false,
@@ -91,9 +108,12 @@ class AppState {
       AppState(
         isInitialized: isInitialized ?? this.isInitialized,
         isSyncing: isSyncing ?? this.isSyncing,
+        isFirstLoginSync: isFirstLoginSync ?? this.isFirstLoginSync,
         isProbeRunning: isProbeRunning ?? this.isProbeRunning,
         syncStage: syncStage ?? this.syncStage,
         syncProgress: syncProgress ?? this.syncProgress,
+        activeSections: activeSections ?? this.activeSections,
+        sectionCompletedSeq: sectionCompletedSeq ?? this.sectionCompletedSeq,
         isUnlocked: isUnlocked ?? this.isUnlocked,
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
         syncWarnings: syncWarnings ?? this.syncWarnings,
@@ -129,17 +149,35 @@ class AppController extends StateNotifier<AppState> {
           : null;
   PortalAdapter? _activeAdapter;
   final Map<String, DateTime> _lastRefreshByScope = {};
+  final Map<String, DateTime> _sectionLastSyncedAt = {};
   final Set<String> _loadingSections = {};
   final List<String> _bgQueue = [];
   bool _bgQueueRunning = false;
   bool _bgQueueCancelled = false;
   DateTime? _lastBgFetchAt;
+  File? _syncTimestampsFile;
   final MessMenuService _messMenuService = const MessMenuService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
 
   static const Duration kManualRefreshCooldown = Duration(seconds: 60);
   static const Duration kBackgroundQueueSpacing = Duration(milliseconds: 4500);
+  static const Duration kDailySectionTtl = Duration(hours: 24);
+  /// Tier 1: High-change sections silently refreshed on every app start.
+  static const List<String> _kTier1Sections = [
+    'attendance',
+    'marks',
+    'notices',
+  ];
+  /// Tier 2: Slower-changing sections silently refreshed once every 24 hours.
+  static const List<String> _kTier2Sections = [
+    'timetable',
+    'results',
+    'fees',
+    'dateSheet',
+    'leaves',
+    'moocs',
+  ];
   static const List<String> _kBackgroundQueueOrder = [
     'marks',
     'results',
@@ -396,6 +434,8 @@ class AppController extends StateNotifier<AppState> {
 
       final loadedAlerts = await _db!.listAlerts();
       final loadedTasks = await _db!.listTasks();
+      _syncTimestampsFile = File(p.join(dir.path, '.unify_section_sync_ts.json'));
+      await _loadSectionTimestamps();
 
       state = state.copyWith(
         isInitialized: true,
@@ -415,7 +455,7 @@ class AppController extends StateNotifier<AppState> {
         unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
         unawaited(_maybeRequestNotificationPermissionOnce());
         if (prefs.portalId == 'cuims_mohali') {
-          enqueueBackgroundSync();
+          enqueueThreeTierStartupSync();
         }
       }
     } catch (e) {
@@ -497,12 +537,15 @@ class AppController extends StateNotifier<AppState> {
     if (kDebugMode && state.debugCaptureEnabled) {
       await _debugCapture.resetSession();
     }
-    final adapter = _createLiveAdapter(bundle);
+    final adapter = _createLiveAdapter(bundle) as CuimsMohaliAdapter;
     _activeAdapter = adapter;
+    // Keep `isFirstLoginSync` inside AppState so GoRouter/LoginPage rebuilds
+    // can NEVER drop FirstLoginSyncView back to the login button mid-sync.
     state = state.copyWith(
       isSyncing: true,
-      syncStage: 'Connecting to CUIMS...',
-      syncProgress: 0.1,
+      isFirstLoginSync: true,
+      syncStage: 'Verifying session...',
+      syncProgress: 0.25,
       clearError: true,
       syncWarnings: const [],
     );
@@ -512,8 +555,9 @@ class AppController extends StateNotifier<AppState> {
       captchaSolver: _StageUpdatingCaptchaSolver(
         delegate: captchaSolver,
         onSolving: () => state = state.copyWith(
+          isFirstLoginSync: true,
           syncStage: 'Verifying session...',
-          syncProgress: 0.28,
+          syncProgress: 0.25,
         ),
       ),
     );
@@ -525,6 +569,7 @@ class AppController extends StateNotifier<AppState> {
       final friendly = _friendlyLoginError(f);
       state = state.copyWith(
         isSyncing: false,
+        isFirstLoginSync: false,
         syncStage: '',
         errorMessage: friendly,
       );
@@ -535,26 +580,120 @@ class AppController extends StateNotifier<AppState> {
     if (rememberCredentials) {
       await _creds.saveCuimsCredentials(uid: uid, password: password);
     }
+
+    // Wait to flip `portalId` from `cuims_demo` -> `cuims_mohali` until Phase 1
+    // finishes so GoRouter doesn't tear down LoginPage mid-assembly.
     final updatedPrefs = state.preferences.copyWith(portalId: 'cuims_mohali');
-    _db?.savePreferences(updatedPrefs);
     state = state.copyWith(
-      preferences: updatedPrefs,
+      isFirstLoginSync: true,
       savedUid: uid.trim(),
-      syncStage: "Loading today's classes & attendance...",
-      syncProgress: 0.42,
+      syncStage: 'Building attendance...',
+      syncProgress: 0.50,
     );
 
-    // Phase 1 critical path (Profile + Attendance + Timetable), then enter Home
-    // immediately and hydrate secondary sections silently in the background.
-    await refreshSnapshot(
-      bypassCooldown: true,
-      progressBase: 0.45,
-      progressSpan: 0.50,
+    // Phase 1 critical path (Profile + Attendance + Timetable + Notices).
+    // Hold briefly at 1.0 so the completed 4-card Bento snaps visibly before Home.
+    final ok = await _runFirstLoginPhase1(
+      adapter: adapter,
+      updatedPrefs: updatedPrefs,
     );
+    if (!ok) {
+      return PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.networkError,
+          message: state.errorMessage ?? 'Could not load CUIMS data.',
+        ),
+      );
+    }
     await BackgroundSyncService.schedule(updatedPrefs.backgroundSyncHours);
     unawaited(_maybeRequestNotificationPermissionOnce());
     enqueueBackgroundSync();
     return const PortalOk(null);
+  }
+
+  Future<bool> _runFirstLoginPhase1({
+    required CuimsMohaliAdapter adapter,
+    required AppPreferences updatedPrefs,
+  }) async {
+    try {
+      final res = await adapter.fetchCoreSnapshot(
+        previousSnapshot: state.isDemoMode ? null : state.snapshot,
+        onProgress: (stage, completed, total) {
+          final low = stage.toLowerCase();
+          final (label, prog) = switch (low) {
+            final s when s.contains('profile') || s.contains('notice') || completed >= 3 =>
+              ('Finalizing workspace...', 0.92),
+            final s when s.contains('timetable') || completed == 2 =>
+              ('Mapping timetable...', 0.75),
+            _ => ('Building attendance...', 0.50),
+          };
+          state = state.copyWith(
+            isFirstLoginSync: true,
+            syncStage: label,
+            syncProgress: prog,
+          );
+        },
+      );
+      if (res.isErr) {
+        final errMsg = res.failureOrNull?.message;
+        state = state.copyWith(
+          isSyncing: false,
+          isFirstLoginSync: false,
+          syncStage: '',
+          errorMessage: _isRateLimitMessage(errMsg) ? null : errMsg,
+        );
+        return false;
+      }
+      await _persistCookiesIfLive(adapter);
+      final snap = res.dataOrNull!;
+      final prevSnap = state.isDemoMode ? null : state.snapshot;
+      _db?.savePreferences(updatedPrefs);
+      final nextPrefs = _recordSyncDiffForPrefs(updatedPrefs, prevSnap, snap);
+      final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
+      final alerts = await _db?.listAlerts() ?? const [];
+      await _markSectionsSynced(['attendance', 'timetable', 'notices']);
+
+      // Show completed 4-card Bento assembly briefly before dissolving into Home.
+      state = state.copyWith(
+        isFirstLoginSync: true,
+        syncStage: 'Workspace ready',
+        syncProgress: 1.0,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      if (!mounted) return true;
+
+      state = state.copyWith(
+        isSyncing: false,
+        isFirstLoginSync: false,
+        snapshot: snap,
+        preferences: nextPrefs,
+        syncStage: '',
+        syncProgress: 1.0,
+        alerts: alerts,
+        syncWarnings: snap.syncWarnings,
+      );
+      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
+      unawaited(refreshMessMenu());
+      unawaited(
+        NotificationService.instance.scheduleNextClassReminders(
+          timetable: snap.timetable,
+          minutesBefore: nextPrefs.classReminderMinutes,
+          enabled: nextPrefs.classRemindersEnabled,
+        ),
+      );
+      if (newAlerts.isNotEmpty) {
+        unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
+      }
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isSyncing: false,
+        isFirstLoginSync: false,
+        syncStage: '',
+        errorMessage: _isRateLimitMessage('$e') ? null : '$e',
+      );
+      return false;
+    }
   }
 
   Future<void> refreshSnapshot({
@@ -883,20 +1022,6 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  bool _hasSectionData(AcademicSnapshot snap, String section) =>
-      switch (section) {
-        'marks' => snap.marks.isNotEmpty,
-        'results' => snap.results.isNotEmpty,
-        'dateSheet' => snap.dateSheet.isNotEmpty,
-        'courses' => snap.courses.isNotEmpty,
-        'fees' => snap.feeSummary != null,
-        'hostel' => snap.hostel != null,
-        'leaves' => snap.leaves.isNotEmpty,
-        'notices' => snap.notices.isNotEmpty,
-        'moocs' => snap.moocCoordinators.isNotEmpty,
-        _ => true,
-      };
-
   /// Enqueues secondary CUIMS sections (`Marks -> Results -> Fees -> Datesheet ->
   /// Notices -> Leaves -> MOOCs`) for silent background hydration spaced at
   /// least 4.5s apart so `AspxPageRateLimiter` is never tripped.
@@ -922,15 +1047,104 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  /// Smart 3-tier startup schedule:
+  /// - Tier 1 (every app start): silently refresh `attendance`, `marks`, `notices`.
+  /// - Tier 2 (24h TTL): silently append `timetable`, `results`, `fees`,
+  ///   `dateSheet`, `leaves`, `moocs` if missing or older than 24 hours.
+  void enqueueThreeTierStartupSync() {
+    final snap = state.snapshot;
+    if (snap == null || state.isDemoMode) return;
+    if (state.preferences.portalId != 'cuims_mohali') return;
+
+    final now = DateTime.now().toUtc();
+    final queueList = <String>[..._kTier1Sections];
+    for (final section in _kTier2Sections) {
+      final last = _sectionLastSyncedAt[section];
+      final stale = last == null || now.difference(last) >= kDailySectionTtl;
+      if (stale || !_hasSectionData(snap, section)) {
+        queueList.add(section);
+      }
+    }
+    enqueueBackgroundSync(sections: queueList, force: true);
+  }
+
+  void _syncActiveSectionsState() {
+    final combined = <String>{..._loadingSections, ..._bgQueue};
+    if (!setEquals(combined, state.activeSections)) {
+      state = state.copyWith(activeSections: combined);
+    }
+  }
+
+  void _bumpCompletedSeq(List<String> sections) {
+    if (sections.isEmpty) return;
+    final next = Map<String, int>.from(state.sectionCompletedSeq);
+    for (final s in sections) {
+      next[s] = (next[s] ?? 0) + 1;
+    }
+    state = state.copyWith(sectionCompletedSeq: next);
+  }
+
+  Future<void> _loadSectionTimestamps() async {
+    final f = _syncTimestampsFile;
+    if (f == null || !await f.exists()) return;
+    try {
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map) {
+        _sectionLastSyncedAt.clear();
+        for (final entry in raw.entries) {
+          final ms = entry.value;
+          if (entry.key is String && ms is num) {
+            _sectionLastSyncedAt[entry.key as String] =
+                DateTime.fromMillisecondsSinceEpoch(ms.toInt(), isUtc: true);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _markSectionsSynced(List<String> sections) async {
+    final now = DateTime.now().toUtc();
+    for (final s in sections) {
+      _sectionLastSyncedAt[s] = now;
+    }
+    final f = _syncTimestampsFile;
+    if (f == null) return;
+    try {
+      final map = {
+        for (final e in _sectionLastSyncedAt.entries)
+          e.key: e.value.millisecondsSinceEpoch,
+      };
+      await f.writeAsString(jsonEncode(map), flush: true);
+    } catch (_) {}
+  }
+
+  bool _hasSectionData(AcademicSnapshot snap, String section) =>
+      switch (section) {
+        'attendance' => snap.attendance.isNotEmpty,
+        'timetable' => snap.timetable.isNotEmpty,
+        'marks' => snap.marks.isNotEmpty,
+        'results' => snap.results.isNotEmpty,
+        'dateSheet' => snap.dateSheet.isNotEmpty,
+        'courses' => snap.courses.isNotEmpty,
+        'fees' => snap.feeSummary != null,
+        'hostel' => snap.hostel != null,
+        'leaves' => snap.leaves.isNotEmpty,
+        'notices' => snap.notices.isNotEmpty,
+        'moocs' => snap.moocCoordinators.isNotEmpty,
+        _ => true,
+      };
+
   void _cancelBackgroundQueue() {
     _bgQueueCancelled = true;
     _bgQueue.clear();
+    _syncActiveSectionsState();
   }
 
   Future<void> _drainBackgroundQueue() async {
     if (_bgQueueRunning) return;
     _bgQueueRunning = true;
     _bgQueueCancelled = false;
+    _syncActiveSectionsState();
     try {
       while (_bgQueue.isNotEmpty && !_bgQueueCancelled && mounted) {
         // Yield cleanly whenever foreground sync, probe, or relogin is active.
@@ -952,16 +1166,19 @@ class AppController extends StateNotifier<AppState> {
         final section = _bgQueue.removeAt(0);
         if (_loadingSections.contains(section)) continue;
         _loadingSections.add(section);
+        _syncActiveSectionsState();
         try {
           final keepGoing = await _fetchSectionSilently(section);
           _lastBgFetchAt = DateTime.now();
           if (!keepGoing) break;
         } finally {
           _loadingSections.remove(section);
+          _syncActiveSectionsState();
         }
       }
     } finally {
       _bgQueueRunning = false;
+      _syncActiveSectionsState();
     }
   }
 
@@ -971,6 +1188,18 @@ class AppController extends StateNotifier<AppState> {
     String section,
   ) =>
       switch (section) {
+        'attendance' => () async {
+            final r = await a.fetchAttendance();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(attendance: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
+        'timetable' => () async {
+            final r = await a.fetchTimetable();
+            return r.isErr
+                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
+                : PortalOk(current.copyWith(timetable: r.dataOrNull!, fetchedAt: DateTime.now()));
+          }(),
         'marks' => () async {
             final r = await a.fetchMarks();
             return r.isErr
@@ -1064,10 +1293,15 @@ class AppController extends StateNotifier<AppState> {
       final fetched = res.dataOrNull!;
       final merged = _mergeSingleSection(latest, fetched, section);
       await _db?.saveSnapshot(merged);
+      await _markSectionsSynced([section]);
+      if (section == 'timetable') {
+        unawaited(WidgetSyncService.pushTimetable(merged.timetable));
+      }
       state = state.copyWith(
         snapshot: merged,
         alerts: await _db?.listAlerts() ?? state.alerts,
       );
+      _bumpCompletedSeq([section]);
       return true;
     } catch (_) {
       return true;
@@ -1080,6 +1314,8 @@ class AppController extends StateNotifier<AppState> {
     String section,
   ) =>
       switch (section) {
+        'attendance' => latest.copyWith(attendance: fetched.attendance, fetchedAt: DateTime.now()),
+        'timetable' => latest.copyWith(timetable: fetched.timetable, fetchedAt: DateTime.now()),
         'marks' => latest.copyWith(marks: fetched.marks, fetchedAt: DateTime.now()),
         'results' => latest.copyWith(results: fetched.results, fetchedAt: DateTime.now()),
         'dateSheet' => latest.copyWith(dateSheet: fetched.dateSheet, fetchedAt: DateTime.now()),
@@ -1104,6 +1340,7 @@ class AppController extends StateNotifier<AppState> {
     if (_bgQueueRunning || _bgQueue.contains(section)) {
       _bgQueue.remove(section);
       _bgQueue.insert(0, section);
+      _syncActiveSectionsState();
       if (!_bgQueueRunning) {
         unawaited(_drainBackgroundQueue());
       }
@@ -1112,10 +1349,34 @@ class AppController extends StateNotifier<AppState> {
     if (state.isSyncing) return;
 
     _loadingSections.add(section);
+    _syncActiveSectionsState();
     try {
       await refreshSectionNow(section, bypassCooldown: true, silent: true);
     } finally {
       _loadingSections.remove(section);
+      _syncActiveSectionsState();
+    }
+  }
+
+  /// Tier 3: User-triggered force refresh bypassing the 24-hour TTL.
+  /// Moves the section to the front of the queue if a queue pass is active,
+  /// otherwise fetches it immediately with spinning + checkmark feedback.
+  Future<void> forceRefreshSection(String section) async {
+    if (state.snapshot == null) return;
+    if (_loadingSections.contains(section)) return;
+    if (_bgQueueRunning) {
+      _bgQueue.remove(section);
+      _bgQueue.insert(0, section);
+      _syncActiveSectionsState();
+      return;
+    }
+    _loadingSections.add(section);
+    _syncActiveSectionsState();
+    try {
+      await refreshSectionNow(section, bypassCooldown: true, silent: true);
+    } finally {
+      _loadingSections.remove(section);
+      _syncActiveSectionsState();
     }
   }
 
@@ -1168,6 +1429,7 @@ class AppController extends StateNotifier<AppState> {
       await _persistCookiesIfLive(adapter);
       final updated = res.dataOrNull!;
       await _db?.saveSnapshot(updated);
+      await _markSectionsSynced([section]);
       state = state.copyWith(
         isSyncing: false,
         syncStage: '',
@@ -1175,6 +1437,7 @@ class AppController extends StateNotifier<AppState> {
         snapshot: updated,
         alerts: await _db?.listAlerts() ?? state.alerts,
       );
+      _bumpCompletedSeq([section]);
     } catch (e) {
       state = state.copyWith(
         isSyncing: false,
@@ -1187,6 +1450,8 @@ class AppController extends StateNotifier<AppState> {
   Future<void> refreshAttendance() => _refreshSection(
         scope: 'attendance',
         label: 'attendance',
+        bypassCooldown: true,
+        trackSections: const ['attendance'],
         run: (adapter, current) async {
           final res = await adapter.fetchAttendance();
           if (res.isErr) return PortalErr(res.failureOrNull!);
@@ -1200,6 +1465,8 @@ class AppController extends StateNotifier<AppState> {
   Future<void> refreshTimetable() => _refreshSection(
         scope: 'timetable',
         label: 'timetable',
+        bypassCooldown: true,
+        trackSections: const ['timetable'],
         run: (adapter, current) async {
           final res = await adapter.fetchTimetable();
           if (res.isErr) return PortalErr(res.failureOrNull!);
@@ -1222,6 +1489,8 @@ class AppController extends StateNotifier<AppState> {
   Future<void> refreshMarksAndResults() => _refreshSection(
         scope: 'academics',
         label: 'marks & results',
+        bypassCooldown: true,
+        trackSections: const ['marks', 'results'],
         run: (adapter, current) async {
           final marksRes = await adapter.fetchMarks();
           final resultsRes = await adapter.fetchResults();
@@ -1244,6 +1513,8 @@ class AppController extends StateNotifier<AppState> {
   Future<void> _refreshSection({
     required String scope,
     required String label,
+    bool bypassCooldown = false,
+    List<String> trackSections = const [],
     required Future<PortalResult<AcademicSnapshot>> Function(
       PortalAdapter adapter,
       AcademicSnapshot current,
@@ -1251,7 +1522,7 @@ class AppController extends StateNotifier<AppState> {
   }) async {
     final current = state.snapshot;
     if (current == null) return refreshSnapshot();
-    if (!_checkCooldown(scope)) return;
+    if (!bypassCooldown && !_checkCooldown(scope)) return;
     _lastRefreshByScope[scope] = DateTime.now();
 
     final bundle = state.bundle ?? PortalBundle.cuimsDefault();
@@ -1260,6 +1531,9 @@ class AppController extends StateNotifier<AppState> {
     _activeAdapter = adapter;
     await _hydrateCookiesIfLive(adapter);
 
+    final tracked = trackSections.isEmpty ? [scope] : trackSections;
+    _loadingSections.addAll(tracked);
+    _syncActiveSectionsState();
     state = state.copyWith(
       isSyncing: true,
       syncStage: 'Syncing $label...',
@@ -1278,16 +1552,18 @@ class AppController extends StateNotifier<AppState> {
         }
       }
       if (res.isErr) {
+        final errMsg = res.failureOrNull?.message;
         state = state.copyWith(
           isSyncing: false,
           syncStage: '',
-          errorMessage: res.failureOrNull?.message,
+          errorMessage: _isRateLimitMessage(errMsg) ? null : errMsg,
         );
         return;
       }
       await _persistCookiesIfLive(adapter);
       final updated = res.dataOrNull!;
       await _db?.saveSnapshot(updated);
+      await _markSectionsSynced(tracked);
       state = state.copyWith(
         isSyncing: false,
         syncStage: '',
@@ -1296,8 +1572,16 @@ class AppController extends StateNotifier<AppState> {
         alerts: await _db?.listAlerts() ?? state.alerts,
         syncWarnings: updated.syncWarnings,
       );
+      _bumpCompletedSeq(tracked);
     } catch (e) {
-      state = state.copyWith(isSyncing: false, syncStage: '', errorMessage: '$e');
+      state = state.copyWith(
+        isSyncing: false,
+        syncStage: '',
+        errorMessage: _isRateLimitMessage('$e') ? null : '$e',
+      );
+    } finally {
+      _loadingSections.removeAll(tracked);
+      _syncActiveSectionsState();
     }
   }
 
@@ -1648,8 +1932,14 @@ class AppController extends StateNotifier<AppState> {
   AppPreferences _recordSyncDiff(
     AcademicSnapshot? previous,
     AcademicSnapshot next,
+  ) =>
+      _recordSyncDiffForPrefs(state.preferences, previous, next);
+
+  AppPreferences _recordSyncDiffForPrefs(
+    AppPreferences prefs,
+    AcademicSnapshot? previous,
+    AcademicSnapshot next,
   ) {
-    final prefs = state.preferences;
     if (previous == null || previous.portalId != next.portalId) {
       return prefs;
     }
@@ -1733,6 +2023,12 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> signOut({bool wipeLocalData = false}) async {
     _cancelBackgroundQueue();
+    _sectionLastSyncedAt.clear();
+    if (_syncTimestampsFile != null && await _syncTimestampsFile!.exists()) {
+      try {
+        await _syncTimestampsFile!.delete();
+      } catch (_) {}
+    }
     await _activeAdapter?.logout();
     await _creds.clearCuimsCredentials();
     await _creds.clearSessionCookies();

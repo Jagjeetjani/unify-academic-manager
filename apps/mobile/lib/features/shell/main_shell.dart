@@ -188,10 +188,10 @@ class _MainShellState extends ConsumerState<MainShell>
                             Opacity(opacity: opacity, child: child),
                         child: widget.navigationShell,
                       ),
-                // Authentic iOS 26 Floating Liquid Glass Dock + Detached Mess QR button
+                // Authentic iOS 26 Floating Liquid Glass Dock (Option C: Icon-only inactive + expanding active pill)
                 Positioned(
-                  left: 14,
-                  right: 14,
+                  left: 12,
+                  right: 12,
                   bottom: 12 + bottomInset,
                   child: Row(
                     children: [
@@ -261,6 +261,10 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
         ? const Color(0xFFB0B0B7)
         : const Color(0xFF48484A);
 
+    final reduced = isReducedMotion(context);
+    final animDur = reduced ? Duration.zero : const Duration(milliseconds: 260);
+    final activeIdx = selectedIndex.clamp(0, _items.length - 1);
+
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(32),
@@ -277,30 +281,39 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
         child: BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Container(
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+            height: 58,
+            padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
               color: fill,
               borderRadius: BorderRadius.circular(32),
               border: Border.all(color: border, width: 0.8),
             ),
-            child: Stack(
-              children: [
-                // Sliding frosted active pill gliding smoothly across all 5 tabs
-                AnimatedAlign(
-                  alignment: Alignment(
-                    -1.0 + (2.0 * selectedIndex.clamp(0, _items.length - 1) / (_items.length - 1)),
-                    0,
-                  ),
-                  duration: isReducedMotion(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
-                  child: FractionallySizedBox(
-                    widthFactor: 1 / _items.length,
-                    heightFactor: 1,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 1),
+            child: LayoutBuilder(
+              builder: (_, constraints) {
+                final totalW = constraints.maxWidth;
+                // Keep every inactive icon-only target >= 44dp wide while giving
+                // the active pill generous room for Icon + Label with zero clipping.
+                final inactiveW = (totalW * 0.145).clamp(44.0, 52.0);
+                final activeW = (totalW - inactiveW * (_items.length - 1))
+                    .clamp(44.0, totalW);
+
+                final leftOffsets = <double>[];
+                var cursor = 0.0;
+                for (var i = 0; i < _items.length; i++) {
+                  leftOffsets.add(cursor);
+                  cursor += i == activeIdx ? activeW : inactiveW;
+                }
+
+                return Stack(
+                  children: [
+                    // Sliding, expanding frosted active pill behind selected tab
+                    AnimatedPositioned(
+                      duration: animDur,
+                      curve: Curves.easeOutCubic,
+                      left: leftOffsets[activeIdx],
+                      top: 0,
+                      bottom: 0,
+                      width: activeW,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: activePill,
@@ -308,16 +321,18 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                         ),
                       ),
                     ),
-                  ),
-                ),
-                Row(
-                  children: [
                     for (var i = 0; i < _items.length; i++)
-                      Expanded(
+                      AnimatedPositioned(
+                        duration: animDur,
+                        curve: Curves.easeOutCubic,
+                        left: leftOffsets[i],
+                        top: 0,
+                        bottom: 0,
+                        width: i == activeIdx ? activeW : inactiveW,
                         child: _GlassTabItem(
-                          icon: i == selectedIndex ? _items[i].$2 : _items[i].$1,
+                          icon: i == activeIdx ? _items[i].$2 : _items[i].$1,
                           label: _items[i].$3,
-                          selected: i == selectedIndex,
+                          selected: i == activeIdx,
                           activeColor: activeColor,
                           inactiveColor: inactiveColor,
                           badgeCount: i == 4 ? unreadMoreCount : 0,
@@ -325,8 +340,8 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                         ),
                       ),
                   ],
-                ),
-              ],
+                );
+              },
             ),
           ),
         ),
@@ -358,67 +373,76 @@ class _GlassTabItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = selected ? activeColor : inactiveColor;
     final reduced = isReducedMotion(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              (selected && !reduced)
-                  ? TweenAnimationBuilder<double>(
-                      key: ValueKey('tab-icon-$label-active'),
-                      tween: Tween<double>(begin: 0.90, end: 1.0),
-                      duration: const Duration(milliseconds: 240),
-                      curve: Curves.easeOutBack,
-                      builder: (_, s, child) =>
-                          Transform.scale(scale: s, child: child),
-                      child: Icon(icon, size: 21, color: fg),
-                    )
-                  : Icon(icon, size: 21, color: fg),
-              if (badgeCount > 0)
-                Positioned(
-                  right: -5,
-                  top: -3,
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: CuPalette.red(context),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 5),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.center,
-              child: AnimatedDefaultTextStyle(
-                duration: reduced
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180),
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: fg,
-                  letterSpacing: -0.15,
-                  height: 1.05,
-                ),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                ),
+    final iconWidget = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        (selected && !reduced)
+            ? TweenAnimationBuilder<double>(
+                key: ValueKey('tab-icon-$label-active'),
+                tween: Tween<double>(begin: 0.90, end: 1.0),
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutBack,
+                builder: (_, s, child) => Transform.scale(scale: s, child: child),
+                child: Icon(icon, size: 19, color: fg),
+              )
+            : Icon(icon, size: 21, color: fg),
+        if (badgeCount > 0)
+          Positioned(
+            right: -4,
+            top: -3,
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: CuPalette.red(context),
+                shape: BoxShape.circle,
               ),
             ),
           ),
-        ],
+      ],
+    );
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          height: double.infinity,
+          child: selected
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.center,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          iconWidget,
+                          const SizedBox(width: 6),
+                          Text(
+                            label,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: fg,
+                              letterSpacing: -0.2,
+                              height: 1.05,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              : Center(child: iconWidget),
+        ),
       ),
     );
   }
@@ -457,8 +481,8 @@ class _LiquidGlassQrButton extends StatelessWidget {
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Container(
-              width: 52,
-              height: 52,
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
                 color: fill,
                 shape: BoxShape.circle,
@@ -466,7 +490,7 @@ class _LiquidGlassQrButton extends StatelessWidget {
               ),
               child: Icon(
                 Icons.qr_code_2_rounded,
-                size: 24,
+                size: 23,
                 color: CuPalette.label(context),
               ),
             ),

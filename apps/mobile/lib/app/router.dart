@@ -27,13 +27,17 @@ import '../features/timetable/timetable_page.dart';
 final routerProvider = Provider<GoRouter>((ref) {
   final hasSession = ref.watch(appControllerProvider.select((s) => s.hasSession));
   final isDemoMode = ref.watch(appControllerProvider.select((s) => s.isDemoMode));
+  final isFirstLoginSync = ref.watch(
+    appControllerProvider.select((s) => s.isFirstLoginSync),
+  );
   final isInit = ref.watch(appControllerProvider.select((s) => s.isInitialized));
 
   return GoRouter(
-    initialLocation: hasSession ? '/home' : '/login',
+    initialLocation: hasSession && !isFirstLoginSync ? '/home' : '/login',
     redirect: (context, state) {
       if (!isInit) return null;
       final loc = state.matchedLocation;
+      if (isFirstLoginSync) return loc == '/login' ? null : '/login';
       if (loc == '/onboarding' || loc == '/welcome') {
         return hasSession ? '/home' : '/login';
       }

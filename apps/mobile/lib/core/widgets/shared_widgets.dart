@@ -843,3 +843,178 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
         ],
       );
 }
+
+/// Reusable animated refresh action for headers and inline empty states.
+/// - On tap: fires `HapticFeedback.lightImpact()`.
+/// - While [isLoading] is true: continuously spins (`900ms` per turn), or renders
+///   static muted icon when `MediaQuery.maybeDisableAnimationsOf(context)` is true.
+/// - On fresh completion ([completedSeq] increment or `isLoading: true -> false`):
+///   briefly morphs into a crisp Apple System Green checkmark for `700ms`.
+class CuAnimatedRefreshButton extends StatefulWidget {
+  const CuAnimatedRefreshButton({
+    super.key,
+    required this.isLoading,
+    required this.onPressed,
+    this.completedSeq = 0,
+    this.tooltip = 'Refresh',
+    this.label,
+    this.color,
+    this.size = 20,
+    this.showStatusDot = false,
+  });
+
+  final bool isLoading;
+  final VoidCallback? onPressed;
+  final int completedSeq;
+  final String tooltip;
+  final String? label;
+  final Color? color;
+  final double size;
+  final bool showStatusDot;
+
+  @override
+  State<CuAnimatedRefreshButton> createState() =>
+      _CuAnimatedRefreshButtonState();
+}
+
+class _CuAnimatedRefreshButtonState extends State<CuAnimatedRefreshButton>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _spinCtrl;
+  Timer? _checkTimer;
+  bool _showCheck = false;
+  bool _reduced = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _syncSpinState();
+  }
+
+  @override
+  void didUpdateWidget(covariant CuAnimatedRefreshButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final completedFresh = widget.completedSeq > oldWidget.completedSeq ||
+        (oldWidget.isLoading && !widget.isLoading && widget.completedSeq == oldWidget.completedSeq);
+    if (widget.isLoading && _showCheck) {
+      _checkTimer?.cancel();
+      _showCheck = false;
+    } else if (!widget.isLoading && completedFresh) {
+      _triggerCheckFlash();
+    }
+    _syncSpinState();
+  }
+
+  void _syncSpinState() {
+    if (widget.isLoading && !_reduced) {
+      _spinCtrl ??= AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 900),
+      );
+      if (!_spinCtrl!.isAnimating) {
+        _spinCtrl!.repeat();
+      }
+    } else {
+      _spinCtrl?.stop();
+      _spinCtrl?.value = 0.0;
+    }
+  }
+
+  void _triggerCheckFlash() {
+    if (_reduced) return;
+    _checkTimer?.cancel();
+    setState(() => _showCheck = true);
+    _checkTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _showCheck = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _checkTimer?.cancel();
+    _checkTimer = null;
+    _spinCtrl?.dispose();
+    super.dispose();
+  }
+
+  void _handleTap() {
+    HapticFeedback.lightImpact();
+    widget.onPressed?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = widget.color ?? CuPalette.blue(context);
+    final green = CuPalette.green(context);
+
+    Widget iconGraphic;
+    if (_showCheck && !widget.isLoading) {
+      iconGraphic = Icon(
+        Icons.check_rounded,
+        key: const ValueKey('refresh-check'),
+        size: widget.size,
+        color: green,
+      );
+    } else {
+      final rawIcon = Icon(
+        Icons.refresh_rounded,
+        size: widget.size,
+        color: widget.isLoading && _reduced
+            ? CuPalette.secondaryLabel(context)
+            : tint,
+      );
+      iconGraphic = (widget.isLoading && !_reduced && _spinCtrl != null)
+          ? RotationTransition(
+              key: const ValueKey('refresh-spin'),
+              turns: _spinCtrl!,
+              child: rawIcon,
+            )
+          : KeyedSubtree(
+              key: const ValueKey('refresh-idle'),
+              child: rawIcon,
+            );
+    }
+
+    final animatedIcon = AnimatedSwitcher(
+      duration: _reduced ? Duration.zero : const Duration(milliseconds: 200),
+      child: iconGraphic,
+    );
+
+    if (widget.label != null) {
+      return OutlinedButton.icon(
+        onPressed: widget.isLoading ? null : _handleTap,
+        icon: animatedIcon,
+        label: Text(widget.label!),
+      );
+    }
+
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      tooltip: widget.tooltip,
+      onPressed: widget.onPressed == null ? null : _handleTap,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          animatedIcon,
+          if (widget.showStatusDot && !widget.isLoading && !_showCheck)
+            Positioned(
+              right: -1,
+              top: -1,
+              child: Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: green,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Theme.of(context).scaffoldBackgroundColor,
+                    width: 1.2,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

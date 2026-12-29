@@ -150,13 +150,13 @@ void main() {
     expect(tester.takeException(), isNull);
 
     for (final tab in ['Attendance', 'Timetable', 'Academics', 'More']) {
-      await tester.tap(find.text(tab).last);
+      await tester.tap(find.bySemanticsLabel(tab));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }
 
     // Also switch Academics -> Results & GPA
-    await tester.tap(find.text('Academics').last);
+    await tester.tap(find.bySemanticsLabel('Academics'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Results & GPA'));
     await tester.pumpAndSettle();

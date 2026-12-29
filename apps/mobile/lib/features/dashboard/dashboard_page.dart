@@ -201,43 +201,14 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       ],
                     ),
                   ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
+                  CuAnimatedRefreshButton(
                     tooltip: 'Sync',
+                    size: 22,
+                    isLoading: state.isSyncing || state.activeSections.isNotEmpty,
+                    completedSeq: state.sectionCompletedSeq.values
+                        .fold<int>(0, (a, b) => a + b),
+                    showStatusDot: isSyncedOk,
                     onPressed: state.isSyncing ? null : ctrl.refreshSnapshot,
-                    icon: state.isSyncing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Stack(
-                            clipBehavior: Clip.none,
-                            children: [
-                              Icon(
-                                Icons.refresh_rounded,
-                                color: CuPalette.blue(context),
-                              ),
-                              if (isSyncedOk)
-                                Positioned(
-                                  right: -1,
-                                  top: -1,
-                                  child: Container(
-                                    width: 7,
-                                    height: 7,
-                                    decoration: BoxDecoration(
-                                      color: CuPalette.green(context),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: Theme.of(context)
-                                            .scaffoldBackgroundColor,
-                                        width: 1.2,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
                   ),
                   IconButton(
                     visualDensity: VisualDensity.compact,

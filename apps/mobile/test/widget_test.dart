@@ -158,9 +158,10 @@ void main() {
     expect(find.text('WHAT CHANGED'), findsOneWidget);
     expect(find.text('81.1%'), findsNothing);
     expect(find.text('CGPA'), findsNothing);
-    expect(find.text('Attendance'), findsWidgets);
-    expect(find.text('Timetable'), findsWidgets);
-    expect(find.text('Academics'), findsWidgets);
+    expect(find.bySemanticsLabel('Attendance'), findsOneWidget);
+    expect(find.bySemanticsLabel('Timetable'), findsOneWidget);
+    expect(find.bySemanticsLabel('Academics'), findsOneWidget);
+    expect(find.bySemanticsLabel('More'), findsOneWidget);
 
     // Tapping Row-2 tile "Results" opens Academics directly on Results & GPA
     await tester.tap(find.text('Results'));
@@ -193,8 +194,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Navigate to Academics tab
-    await tester.tap(find.text('Academics').last);
+    // Navigate to Academics tab (icon-only inactive dock button via Semantics)
+    await tester.tap(find.bySemanticsLabel('Academics'));
     await tester.pumpAndSettle();
 
     expect(find.text('INTERNAL STANDING'), findsOneWidget);
@@ -290,7 +291,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Navigate to Academics -> Results & GPA
-    await tester.tap(find.text('Academics').last);
+    await tester.tap(find.bySemanticsLabel('Academics'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Results & GPA'));
     await tester.pumpAndSettle();
@@ -435,7 +436,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Timetable').last);
+    await tester.tap(find.bySemanticsLabel('Timetable'));
     await tester.pumpAndSettle();
 
     // All 6 days visible cleanly at 360dp
@@ -726,7 +727,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('More').last);
+    await tester.tap(find.bySemanticsLabel('More'));
     await tester.pumpAndSettle();
 
     expect(find.text('Campus'), findsOneWidget);
@@ -915,7 +916,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Attendance').last);
+    await tester.tap(find.bySemanticsLabel('Attendance'));
     await tester.pumpAndSettle();
 
     expect(find.text('All (2)'), findsOneWidget);
@@ -1160,42 +1161,54 @@ void main() {
     }
   });
 
-  testWidgets('FirstLoginSyncView renders cleanly at 360dp and 393dp (zero overflow)', (tester) async {
+  testWidgets('FirstLoginSyncView Live Bento Assembly renders all stages cleanly at 360dp and 393dp', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
 
+    final stages = [
+      ('Verifying session...', 0.25, '0/4', 'Setting up Unify'),
+      ('Building attendance...', 0.50, '1/4', 'Setting up Unify'),
+      ('Mapping timetable...', 0.75, '2/4', 'Setting up Unify'),
+      ('Finalizing workspace...', 0.92, '3/4', 'Setting up Unify'),
+      ('Workspace ready', 1.0, '4/4', 'Workspace Ready'),
+    ];
+
     for (final width in [360.0, 393.0]) {
       tester.view.physicalSize = Size(width, 852);
       tester.view.devicePixelRatio = 1.0;
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: CuTheme.light(),
-          home: const MediaQuery(
-            data: MediaQueryData(disableAnimations: true),
-            child: Scaffold(
-              body: FirstLoginSyncView(
-                stage: 'Verifying session...',
-                progress: 0.30,
+      for (final (stage, prog, counter, heading) in stages) {
+        await tester.pumpWidget(
+          MaterialApp(
+            key: ValueKey('bento-$width-$prog'),
+            theme: CuTheme.light(),
+            home: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: Scaffold(
+                body: FirstLoginSyncView(
+                  stage: stage,
+                  progress: prog,
+                ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Setting up Unify'), findsOneWidget);
-      expect(find.text('Connecting to CUIMS'), findsOneWidget);
-      expect(find.text('Verifying session'), findsOneWidget);
-      expect(find.text("Loading today's classes & attendance"), findsOneWidget);
-      expect(find.text('TIP'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+        expect(find.text(heading), findsOneWidget);
+        expect(find.text(counter), findsOneWidget);
+        expect(find.text('Session & Profile'), findsOneWidget);
+        expect(find.text('Attendance'), findsOneWidget);
+        expect(find.text('Timetable'), findsOneWidget);
+        expect(find.text('Notices'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
     }
   });
 
-  testWidgets('Home omits top full-width sync bar, shows concise safe text, and dock fits at 360dp & 393dp', (tester) async {
+  testWidgets('Home omits top sync bar, Option C dock expands active pill & keeps inactive tabs icon-only at 360dp & 393dp', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
@@ -1205,7 +1218,6 @@ void main() {
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
     final baseSnap = demoRes!.dataOrNull!;
-    // Ensure every subject meets its attendance goal so the safe card renders.
     final safeAttendance = [
       for (final a in baseSnap.attendance)
         SubjectAttendance(
@@ -1254,17 +1266,90 @@ void main() {
       // No clunky top full-width LinearProgressIndicator or Syncing marks... banner.
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.text('Syncing marks...'), findsNothing);
-      // Sync status lives subtly inside the Home kicker.
       expect(find.textContaining('SYNCING'), findsOneWidget);
-      // Concise safe risk-watch copy without truncation.
       expect(find.text('All subjects on track'), findsOneWidget);
       expect(find.text('All subjects meet attendance goals'), findsNothing);
       expect(find.text('All Safe'), findsOneWidget);
-      // All 5 Liquid Glass dock labels present with zero overflow.
-      for (final label in ['Home', 'Attendance', 'Timetable', 'Academics', 'More']) {
-        expect(find.text(label), findsWidgets);
+
+      // Option C: active 'Home' displays label; inactive tabs are icon-only with Semantics.
+      expect(find.text('Home'), findsWidgets);
+      for (final inactive in ['Attendance', 'Timetable', 'Academics', 'More']) {
+        expect(find.bySemanticsLabel(inactive), findsOneWidget);
+        expect(find.text(inactive), findsNothing);
       }
+
+      // Tap Attendance -> expands Attendance pill (10-char label) cleanly, collapses Home.
+      await tester.tap(find.bySemanticsLabel('Attendance'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Attendance'), findsWidgets);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('CuAnimatedRefreshButton spins when loading, handles taps & flashes checkmark on completion', (tester) async {
+    var taps = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CuTheme.light(),
+        home: Scaffold(
+          body: Center(
+            child: CuAnimatedRefreshButton(
+              isLoading: false,
+              completedSeq: 0,
+              onPressed: () => taps++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+    expect(find.byKey(const ValueKey('refresh-spin')), findsNothing);
+
+    await tester.tap(find.byType(CuAnimatedRefreshButton));
+    await tester.pump();
+    expect(taps, 1);
+
+    // Loading state spins via RotationTransition.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CuTheme.light(),
+        home: Scaffold(
+          body: Center(
+            child: CuAnimatedRefreshButton(
+              isLoading: true,
+              completedSeq: 0,
+              onPressed: () => taps++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const ValueKey('refresh-spin')), findsOneWidget);
+
+    // Completing fresh flashes the green checkmark briefly, then returns to idle.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CuTheme.light(),
+        home: Scaffold(
+          body: Center(
+            child: CuAnimatedRefreshButton(
+              isLoading: false,
+              completedSeq: 1,
+              onPressed: () => taps++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

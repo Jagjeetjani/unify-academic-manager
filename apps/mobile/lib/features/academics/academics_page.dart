@@ -161,6 +161,17 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
                     ),
                   ),
                 ),
+                CuAnimatedRefreshButton(
+                  tooltip: 'Refresh marks & results',
+                  isLoading: state.isSectionBusy('marks') ||
+                      state.isSectionBusy('results'),
+                  completedSeq: state.completedSeqFor('marks') +
+                      state.completedSeqFor('results'),
+                  size: 21,
+                  onPressed: () => ref
+                      .read(appControllerProvider.notifier)
+                      .refreshMarksAndResults(),
+                ),
                 IconButton(
                   tooltip: hideCgpa ? 'Show CGPA' : 'Hide CGPA (Privacy)',
                   onPressed: () =>
@@ -216,12 +227,19 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
           title: 'No marks loaded yet',
           subtitle: marksWarn ??
               'Pull to refresh or tap below to fetch internal MST, quiz & assignment marks.',
-          action: OutlinedButton.icon(
-            onPressed: () => ref
-                .read(appControllerProvider.notifier)
-                .refreshMarksAndResults(),
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('Refresh'),
+          action: Consumer(
+            builder: (_, aRef, __) {
+              final st = aRef.watch(appControllerProvider);
+              return CuAnimatedRefreshButton(
+                label: 'Refresh',
+                size: 18,
+                isLoading: st.isSectionBusy('marks'),
+                completedSeq: st.completedSeqFor('marks'),
+                onPressed: () => aRef
+                    .read(appControllerProvider.notifier)
+                    .refreshMarksAndResults(),
+              );
+            },
           ),
         ),
       ];
@@ -310,12 +328,19 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
           title: 'No results loaded yet',
           subtitle: resWarn ??
               'Pull to refresh or tap below to sync semester grades & CGPA.',
-          action: OutlinedButton.icon(
-            onPressed: () => ref
-                .read(appControllerProvider.notifier)
-                .refreshMarksAndResults(),
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('Refresh'),
+          action: Consumer(
+            builder: (_, aRef, __) {
+              final st = aRef.watch(appControllerProvider);
+              return CuAnimatedRefreshButton(
+                label: 'Refresh',
+                size: 18,
+                isLoading: st.isSectionBusy('results'),
+                completedSeq: st.completedSeqFor('results'),
+                onPressed: () => aRef
+                    .read(appControllerProvider.notifier)
+                    .refreshMarksAndResults(),
+              );
+            },
           ),
         ),
       ];
@@ -670,12 +695,19 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
           title: 'No results loaded yet — pull to refresh',
           subtitle: resWarn ??
               'Semester results will appear here once CUIMS responds.',
-          action: OutlinedButton.icon(
-            onPressed: () => ref
-                .read(appControllerProvider.notifier)
-                .refreshMarksAndResults(),
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('Refresh'),
+          action: Consumer(
+            builder: (_, aRef, __) {
+              final st = aRef.watch(appControllerProvider);
+              return CuAnimatedRefreshButton(
+                label: 'Refresh',
+                size: 18,
+                isLoading: st.isSectionBusy('results'),
+                completedSeq: st.completedSeqFor('results'),
+                onPressed: () => aRef
+                    .read(appControllerProvider.notifier)
+                    .refreshMarksAndResults(),
+              );
+            },
           ),
         ),
       ],

@@ -431,6 +431,15 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                       ),
                     ),
                   ),
+                  CuAnimatedRefreshButton(
+                    tooltip: 'Refresh attendance',
+                    size: 20,
+                    isLoading: state.isSectionBusy('attendance'),
+                    completedSeq: state.completedSeqFor('attendance'),
+                    onPressed: () => ref
+                        .read(appControllerProvider.notifier)
+                        .refreshAttendance(),
+                  ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: _searchOpen ? 'Close search' : 'Search subjects',

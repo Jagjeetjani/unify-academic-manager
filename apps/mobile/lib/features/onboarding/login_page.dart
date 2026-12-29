@@ -316,7 +316,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final errorText = _localError ?? state.errorMessage;
     final showCaptcha = _pendingCaptcha != null;
     final busy = state.isSyncing && !showCaptcha;
-    final showSetupView = _isCuimsSigningIn && state.isSyncing && !showCaptcha;
+    final showSetupView =
+        (state.isFirstLoginSync || _isCuimsSigningIn) && !showCaptcha;
     final reduced = isReducedMotion(context);
 
     return Scaffold(
