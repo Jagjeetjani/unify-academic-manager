@@ -20,16 +20,21 @@ class CuPulseApp extends ConsumerStatefulWidget {
   ConsumerState<CuPulseApp> createState() => _CuPulseAppState();
 }
 
-class _CuPulseAppState extends ConsumerState<CuPulseApp> {
+class _CuPulseAppState extends ConsumerState<CuPulseApp>
+    with SingleTickerProviderStateMixin {
   final Completer<void> _minAnimDone = Completer<void>();
-  bool _showBootSplash = true;
+  bool _bootstrapDone = false;
+  bool _bootDismissed = false;
+  bool _entranceTriggered = false;
+  AnimationController? _bootFadeCtrl;
 
   @override
   void initState() {
     super.initState();
     // Skip boot splash automatically when state is already hydrated (e.g. widget tests).
     if (ref.read(appControllerProvider).isInitialized) {
-      _showBootSplash = false;
+      _bootstrapDone = true;
+      _bootDismissed = true;
       _minAnimDone.complete();
       Future.microtask(
         () => ref.read(appControllerProvider.notifier).bootstrap(),
@@ -37,22 +42,64 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
       return;
     }
 
-    // Run AppController.bootstrap() and the 1150ms UnifyBootScreen in parallel
-    // so neither cuts the other off before smoothly cross-fading into the app.
+    // Run AppController.bootstrap() and the 1150ms UnifyBootScreen in parallel.
+    // Once bootstrap finishes, MainShell/DashboardPage mount underneath the boot
+    // overlay so frame 0 is laid out cleanly before the fade-out begins.
     Future.microtask(() async {
-      final bootstrapFuture =
-          ref.read(appControllerProvider.notifier).bootstrap();
-      await Future.wait([bootstrapFuture, _minAnimDone.future]);
+      await ref.read(appControllerProvider.notifier).bootstrap();
       if (!mounted) return;
-      ref.read(homeEntranceSeqProvider.notifier).state++;
-      setState(() => _showBootSplash = false);
+      setState(() => _bootstrapDone = true);
+      await _minAnimDone.future;
+      if (!mounted) return;
+      _startBootDissolve();
     });
+  }
+
+  void _triggerHomeEntranceOnce() {
+    if (_entranceTriggered) return;
+    _entranceTriggered = true;
+    ref.read(homeEntranceSeqProvider.notifier).state++;
+  }
+
+  void _startBootDissolve() {
+    final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (reduced) {
+      _triggerHomeEntranceOnce();
+      setState(() => _bootDismissed = true);
+      return;
+    }
+    _bootFadeCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    )
+      ..addListener(() {
+        final ctrl = _bootFadeCtrl;
+        if (ctrl == null) return;
+        // Fire Style A entrance right as the boot logo reaches ~60% fade-out
+        // so Home glides open seamlessly underneath the dissolving splash.
+        if (ctrl.value >= 0.60 && !_entranceTriggered) {
+          _triggerHomeEntranceOnce();
+        }
+      })
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          _triggerHomeEntranceOnce();
+          setState(() => _bootDismissed = true);
+        }
+      })
+      ..forward();
   }
 
   void _onBootAnimComplete() {
     if (!_minAnimDone.isCompleted) {
       _minAnimDone.complete();
     }
+  }
+
+  @override
+  void dispose() {
+    _bootFadeCtrl?.dispose();
+    super.dispose();
   }
 
   @override
@@ -64,8 +111,6 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
         choice == AppThemeChoice.amoled ? CuTheme.amoled() : CuTheme.dark();
     final themeMode = CuTheme.themeModeFor(choice);
 
-    final showSplash = _showBootSplash;
-
     return MaterialApp.router(
       title: 'Unify',
       debugShowCheckedModeBanner: false,
@@ -74,40 +119,35 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
       themeMode: themeMode,
       routerConfig: router,
       builder: (context, child) {
-        final reduced = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
         final appChild = child ?? const SizedBox.shrink();
-        return AnimatedSwitcher(
-          duration:
-              reduced ? Duration.zero : const Duration(milliseconds: 320),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeOutCubic,
-          transitionBuilder: (widget, animation) {
-            final isIncomingApp = widget.key == const ValueKey('app_shell');
-            if (!isIncomingApp || reduced) {
-              return FadeTransition(opacity: animation, child: widget);
-            }
-            return FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween<double>(begin: 0.985, end: 1.0).animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-                child: widget,
-              ),
-            );
-          },
-          child: showSplash
-              ? UnifyBootScreen(
+        if (_bootDismissed) return appChild;
+
+        final fadeCtrl = _bootFadeCtrl;
+        final fadeAnim = fadeCtrl ?? const AlwaysStoppedAnimation<double>(0.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // Mount app shell underneath as soon as bootstrap completes so
+            // MainShell & DashboardPage finish layout before splash dissolves.
+            if (_bootstrapDone) appChild,
+            IgnorePointer(
+              ignoring: fadeCtrl != null,
+              child: AnimatedBuilder(
+                animation: fadeAnim,
+                child: UnifyBootScreen(
                   key: const ValueKey('boot_splash'),
                   onSequenceComplete: _onBootAnimComplete,
-                )
-              : KeyedSubtree(
-                  key: const ValueKey('app_shell'),
-                  child: appChild,
                 ),
+                builder: (_, splash) => Opacity(
+                  opacity: fadeCtrl == null
+                      ? 1.0
+                      : (1.0 - Curves.easeOutCubic.transform(fadeAnim.value))
+                          .clamp(0.0, 1.0),
+                  child: splash,
+                ),
+              ),
+            ),
+          ],
         );
       },
     );

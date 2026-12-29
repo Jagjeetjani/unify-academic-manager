@@ -54,7 +54,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
     } else if (_entranceCtrl == null) {
       _entranceCtrl = AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 560),
+        duration: Duration(milliseconds: kHomeEntranceMs.round()),
         value: seq > 0 && _playedEntranceSeq != seq ? 0.0 : 1.0,
       );
       if (seq > 0 && _playedEntranceSeq != seq) {
@@ -80,8 +80,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
     required double endMs,
     double offsetY = 0.0,
     double scaleFrom = 1.0,
-    Curve curve = Curves.easeOutCubic,
-    double? maxScale,
+    Curve curve = kUnifyGlideCurve,
     required Widget child,
   }) {
     if (reduced) return child;
@@ -90,16 +89,19 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
       child: child,
       builder: (_, c) {
         final master = anim.value;
-        if (master >= 0.999) return c!;
-        final curved = entranceBeat(master, startMs, endMs, curve: curve);
-        final fade = entranceBeat(master, startMs, endMs);
-        var s = scaleFrom + (1.0 - scaleFrom) * curved;
-        if (maxScale != null) s = s.clamp(scaleFrom, maxScale);
+        final glide = master >= 0.999
+            ? 1.0
+            : entranceBeat(master, startMs, endMs, curve: curve);
         return Opacity(
-          opacity: fade.clamp(0.0, 1.0),
+          opacity: glide.clamp(0.0, 1.0),
           child: Transform.translate(
-            offset: Offset(0, (1.0 - fade) * offsetY),
-            child: scaleFrom == 1.0 ? c : Transform.scale(scale: s, child: c),
+            offset: Offset(0, (1.0 - glide) * offsetY),
+            child: scaleFrom == 1.0
+                ? c
+                : Transform.scale(
+                    scale: scaleFrom + (1.0 - scaleFrom) * glide,
+                    child: c,
+                  ),
           ),
         );
       },
@@ -243,17 +245,16 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
         _entranceCtrl ?? const AlwaysStoppedAnimation<double>(1.0);
 
     Widget wrapTile(int row, int col, Widget tile) {
-      final delay = (row + col) * 26.0;
+      // Beat 2 (0.08..0.72 -> 34..302ms): critically damped Style A diagonal ripple
+      final delay = (row + col) * 18.0;
       return _entranceWrap(
         anim: entranceAnim,
         reduced: reduced,
-        startMs: 90.0 + delay,
-        endMs: 236.0 + delay,
-        offsetY: 12.0,
-        scaleFrom: 0.92,
-        curve: Curves.easeOutBack,
-        maxScale: 1.035,
-        child: tile,
+        startMs: 34.0 + delay,
+        endMs: 230.0 + delay,
+        offsetY: 10.0,
+        scaleFrom: 0.95,
+        child: RepaintBoundary(child: tile),
       );
     }
 
@@ -265,13 +266,13 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
           child: ListView(
             padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
             children: [
-              // Beat 1 — Header settles downward (-6dp -> 0, fade 0 -> 1)
+              // Beat 1 (0.00..0.48) — Header settles downward (-4dp -> 0, fade)
               _entranceWrap(
                 anim: entranceAnim,
                 reduced: reduced,
                 startMs: 0,
-                endMs: 190,
-                offsetY: -6.0,
+                endMs: 185,
+                offsetY: -4.0,
                 child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -375,15 +376,16 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                 const SizedBox(height: 12),
               ],
 
-              // Beat 1 — Hero Card rises smoothly (+16dp -> 0, scale 0.97 -> 1.0, fade 0 -> 1)
+              // Beat 1 (0.00..0.48) — Hero Card glides up (+12dp -> 0, scale 0.98 -> 1.0, fade)
               _entranceWrap(
                 anim: entranceAnim,
                 reduced: reduced,
-                startMs: 30,
-                endMs: 220,
-                offsetY: 16.0,
-                scaleFrom: 0.97,
-                child: heroCards.length == 1
+                startMs: 16,
+                endMs: 202,
+                offsetY: 12.0,
+                scaleFrom: 0.98,
+                child: RepaintBoundary(
+                  child: heroCards.length == 1
                     ? _HeroContextCard(
                         data: heroCards.first,
                         hideValues: hideValues,
@@ -487,6 +489,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                           ),
                         ],
                       ),
+                ),
               ),
               const SizedBox(height: 14),
 
@@ -608,14 +611,15 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                 ],
               ),
 
-              // Beat 3 — Subject Risk Watch (200..355ms)
+              // Beat 3 (0.24..0.85 -> 101..322ms) — Subject Risk Watch
               _entranceWrap(
                 anim: entranceAnim,
                 reduced: reduced,
-                startMs: 200,
-                endMs: 355,
-                offsetY: 18.0,
-                child: Column(
+                startMs: 101,
+                endMs: 322,
+                offsetY: 14.0,
+                child: RepaintBoundary(
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const CuSectionHeader(
@@ -704,17 +708,19 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                         ],
                       ),
                   ],
+                  ),
                 ),
               ),
 
-              // Beat 3 — What Changed (245..400ms, 45ms after Risk Watch)
+              // Beat 3 (0.24..0.85 -> 136..357ms, 35ms after Risk Watch) — What Changed
               _entranceWrap(
                 anim: entranceAnim,
                 reduced: reduced,
-                startMs: 245,
-                endMs: 400,
-                offsetY: 18.0,
-                child: Column(
+                startMs: 136,
+                endMs: 357,
+                offsetY: 14.0,
+                child: RepaintBoundary(
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     CuSectionHeader(
@@ -828,6 +834,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage>
                         ],
                       ),
                   ],
+                  ),
                 ),
               ),
             ],

@@ -49,7 +49,7 @@ class _MainShellState extends ConsumerState<MainShell>
     } else if (_entranceCtrl == null) {
       _entranceCtrl = AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 560),
+        duration: Duration(milliseconds: kHomeEntranceMs.round()),
         value: seq > 0 && _playedEntranceSeq != seq ? 0.0 : 1.0,
       );
       if (seq > 0 && _playedEntranceSeq != seq) {
@@ -233,74 +233,73 @@ class _MainShellState extends ConsumerState<MainShell>
                             Opacity(opacity: opacity, child: child),
                         child: widget.navigationShell,
                       ),
-                // Authentic iOS 26 Floating Liquid Glass Dock (Beat 4 entrance: slide up, expand active pill, pop QR)
+                // Authentic iOS 26 Floating Liquid Glass Dock (Beat 4 entrance: 0.10..0.92).
+                // CRITICAL iOS GPU rule: never wrap BackdropFilter inside Opacity/FadeTransition;
+                // keep blur geometry inside a static RepaintBoundary and animate Transform only.
                 Positioned(
                   left: 12,
                   right: 12,
                   bottom: 12 + bottomInset,
-                  child: AnimatedBuilder(
-                    animation: entranceAnim,
-                    builder: (_, __) {
-                      final master = reduced ? 1.0 : entranceAnim.value;
-                      final dockT = entranceBeat(master, 140, 420);
-                      final expandT = entranceBeat(master, 240, 460);
-                      final qrScaleRaw = entranceBeat(
-                        master,
-                        195,
-                        460,
-                        curve: Curves.easeOutBack,
-                      );
-                      final qrScale = (0.85 + 0.15 * qrScaleRaw).clamp(0.85, 1.04);
-                      final qrOpacity = entranceBeat(master, 195, 360);
+                  child: () {
+                    final staticCapsule = RepaintBoundary(
+                      child: _LiquidGlassTabCapsule(
+                        selectedIndex: widget.navigationShell.currentIndex,
+                        unreadMoreCount: badges,
+                        onSelect: (idx) {
+                          HapticFeedback.selectionClick();
+                          widget.navigationShell.goBranch(
+                            idx,
+                            initialLocation: idx ==
+                                widget.navigationShell.currentIndex,
+                          );
+                        },
+                      ),
+                    );
+                    final staticQr = state.preferences.isDayScholar
+                        ? null
+                        : RepaintBoundary(
+                            child: _LiquidGlassQrButton(
+                              onTap: () => showMessPassSheet(context),
+                            ),
+                          );
 
-                      final capsule = Opacity(
-                        opacity: dockT.clamp(0.0, 1.0),
-                        child: Transform.translate(
-                          offset: Offset(0, (1.0 - dockT) * 28.0),
-                          child: _LiquidGlassTabCapsule(
-                            selectedIndex: widget.navigationShell.currentIndex,
-                            unreadMoreCount: badges,
-                            activeExpand:
-                                widget.navigationShell.currentIndex == 0
-                                    ? expandT
-                                    : 1.0,
-                            onSelect: (idx) {
-                              HapticFeedback.selectionClick();
-                              widget.navigationShell.goBranch(
-                                idx,
-                                initialLocation: idx ==
-                                    widget.navigationShell.currentIndex,
-                              );
-                            },
-                          ),
-                        ),
-                      );
+                    return AnimatedBuilder(
+                      animation: entranceAnim,
+                      builder: (_, __) {
+                        final master = reduced ? 1.0 : entranceAnim.value;
+                        final dockT = entranceBeat(master, 42, 386);
+                        final qrT = entranceBeat(master, 82, 386);
 
-                      if (state.preferences.isDayScholar) {
-                        return Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 380),
-                            child: capsule,
-                          ),
+                        final movedCapsule = Transform.translate(
+                          key: const ValueKey('liquid-dock-transform'),
+                          offset: Offset(0, (1.0 - dockT) * 32.0),
+                          child: staticCapsule,
                         );
-                      }
-                      return Row(
-                        children: [
-                          Expanded(child: capsule),
-                          const SizedBox(width: 8),
-                          Opacity(
-                            opacity: qrOpacity.clamp(0.0, 1.0),
-                            child: Transform.scale(
-                              scale: qrScale,
-                              child: _LiquidGlassQrButton(
-                                onTap: () => showMessPassSheet(context),
+
+                        if (staticQr == null) {
+                          return Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 380),
+                              child: movedCapsule,
+                            ),
+                          );
+                        }
+                        return Row(
+                          children: [
+                            Expanded(child: movedCapsule),
+                            const SizedBox(width: 8),
+                            Transform.translate(
+                              offset: Offset(0, (1.0 - qrT) * 28.0),
+                              child: Transform.scale(
+                                scale: 0.90 + 0.10 * qrT,
+                                child: staticQr,
                               ),
                             ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
+                          ],
+                        );
+                      },
+                    );
+                  }(),
                 ),
               ],
             ),
@@ -316,13 +315,11 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
     required this.selectedIndex,
     required this.unreadMoreCount,
     required this.onSelect,
-    this.activeExpand = 1.0,
   });
 
   final int selectedIndex;
   final int unreadMoreCount;
   final ValueChanged<int> onSelect;
-  final double activeExpand;
 
   static const _items = [
     (Icons.home_outlined, Icons.home_rounded, 'Home'),
@@ -407,12 +404,7 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                 final minInactiveW = 44.0;
                 final maxActiveW = (totalW - minInactiveW * (_items.length - 1))
                     .clamp(72.0, totalW);
-                final targetActiveW = rawActiveW.clamp(72.0, maxActiveW);
-                final compactActiveW =
-                    (totalW / _items.length).clamp(minInactiveW, targetActiveW);
-                final expandT = activeExpand.clamp(0.0, 1.0);
-                final activeW = compactActiveW +
-                    (targetActiveW - compactActiveW) * expandT;
+                final activeW = rawActiveW.clamp(72.0, maxActiveW);
                 final inactiveW =
                     (totalW - activeW) / (_items.length - 1);
 
@@ -427,8 +419,8 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                   children: [
                     // Sliding, expanding frosted active pill behind selected tab
                     AnimatedPositioned(
-                      duration: expandT < 0.999 ? Duration.zero : animDur,
-                      curve: Curves.easeOutCubic,
+                      duration: animDur,
+                      curve: kUnifyGlideCurve,
                       left: leftOffsets[activeIdx],
                       top: 0,
                       bottom: 0,
@@ -442,8 +434,8 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                     ),
                     for (var i = 0; i < _items.length; i++)
                       AnimatedPositioned(
-                        duration: expandT < 0.999 ? Duration.zero : animDur,
-                        curve: Curves.easeOutCubic,
+                        duration: animDur,
+                        curve: kUnifyGlideCurve,
                         left: leftOffsets[i],
                         top: 0,
                         bottom: 0,
@@ -455,7 +447,6 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                           activeColor: activeColor,
                           inactiveColor: inactiveColor,
                           badgeCount: i == 4 ? unreadMoreCount : 0,
-                          labelReveal: i == activeIdx ? expandT : 1.0,
                           onTap: () => onSelect(i),
                         ),
                       ),
@@ -479,7 +470,6 @@ class _GlassTabItem extends StatelessWidget {
     required this.inactiveColor,
     required this.badgeCount,
     required this.onTap,
-    this.labelReveal = 1.0,
   });
 
   final IconData icon;
@@ -489,7 +479,6 @@ class _GlassTabItem extends StatelessWidget {
   final Color inactiveColor;
   final int badgeCount;
   final VoidCallback onTap;
-  final double labelReveal;
 
   @override
   Widget build(BuildContext context) {
@@ -546,25 +535,19 @@ class _GlassTabItem extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           iconWidget,
-                          if (labelReveal > 0.08) ...[
-                            SizedBox(width: 6 * labelReveal.clamp(0.0, 1.0)),
-                            Opacity(
-                              opacity: ((labelReveal - 0.12) / 0.88)
-                                  .clamp(0.0, 1.0),
-                              child: Text(
-                                label,
-                                maxLines: 1,
-                                softWrap: false,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: fg,
-                                  letterSpacing: -0.2,
-                                  height: 1.05,
-                                ),
-                              ),
+                          const SizedBox(width: 6),
+                          Text(
+                            label,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: fg,
+                              letterSpacing: -0.2,
+                              height: 1.05,
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ),

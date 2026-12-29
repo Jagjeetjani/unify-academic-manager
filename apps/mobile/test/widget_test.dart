@@ -17,6 +17,7 @@ import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
 import 'package:cu_pulse/features/mess/weekly_mess_menu_sheet.dart';
 import 'package:cu_pulse/features/onboarding/first_login_sync_view.dart';
 import 'package:cu_pulse/features/settings/settings_page.dart';
+import 'package:cu_pulse/features/shell/main_shell.dart';
 import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1197,10 +1198,16 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Dynamic Island pill visible; rotating tips removed.
+      // Frame-0 pinned chrome: Dynamic Island pill, step dots & Skip are all
+      // visible immediately alongside Card 1; rotating tips removed.
       expect(find.text('Verifying session…'), findsOneWidget);
       expect(find.text('TIP'), findsNothing);
       expect(find.text("What's your attendance target?"), findsOneWidget);
+      final dotsFinder = find.byKey(const ValueKey('setup-step-dots'));
+      expect(dotsFinder, findsOneWidget);
+      expect(find.text('Skip'), findsOneWidget);
+      final initialDotsY = tester.getTopLeft(dotsFinder).dy;
+
       // Card 1 starts unselected with a subtle Preferred badge.
       expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
       expect(find.text('Preferred'), findsOneWidget);
@@ -1208,14 +1215,16 @@ void main() {
       await tester.tap(find.text('80% (Safe)'));
       await tester.pumpAndSettle();
       expect(prefs.targetAttendance, 80.0);
+      expect(tester.getTopLeft(dotsFinder).dy, equals(initialDotsY));
 
       expect(find.text('Where do you stay?'), findsOneWidget);
-      // Card 2 starts unselected with zero Preferred bias.
+      // Card 2 starts unselected with zero Preferred bias (3-option card: 0.0dp shift).
       expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
       expect(find.text('Preferred'), findsNothing);
       await tester.tap(find.text('Day Scholar'));
       await tester.pumpAndSettle();
       expect(prefs.stayMode, 'dayScholar');
+      expect(tester.getTopLeft(dotsFinder).dy, equals(initialDotsY));
 
       expect(find.text('Choose your vibe'), findsOneWidget);
       // Card 3 starts unselected with Preferred badge on System (NOT AMOLED Black).
@@ -1240,9 +1249,10 @@ void main() {
       await tester.tap(find.text('AMOLED Black'));
       await tester.pumpAndSettle();
       expect(prefs.themeChoice, AppThemeChoice.amoled);
+      expect(tester.getTopLeft(dotsFinder).dy, equals(initialDotsY));
 
       expect(find.text('Remind me before classes?'), findsOneWidget);
-      // Card 4 starts unselected with Preferred badge on 10 min before.
+      // Card 4 starts unselected with Preferred badge on 10 min before (3-option card: 0.0dp shift).
       expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
       expect(find.text('Preferred'), findsOneWidget);
       await tester.tap(find.text('15 min before'));
@@ -1310,7 +1320,7 @@ void main() {
     }
 
     // Normal-mode (animations enabled) smoke check pumps through aurora mesh,
-    // staggered entrance, checkmark pop (190ms) & overlapping card transition (360ms).
+    // Card 1 glide (320ms), checkmark pop (140ms) & single-axis PageView rail (380ms).
     await tester.pumpWidget(
       MaterialApp(
         theme: CuTheme.amoled(),
@@ -1322,16 +1332,22 @@ void main() {
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
     expect(find.text('Preferred'), findsOneWidget);
+    final normDotsY =
+        tester.getTopLeft(find.byKey(const ValueKey('setup-step-dots'))).dy;
     await tester.tap(find.text('75% (CU Min)'));
     await tester.pump(const Duration(milliseconds: 110));
     expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
-    // Mid overlapping transition: fires timer at 190ms and glides over 360ms
-    await tester.pump(const Duration(milliseconds: 160));
-    await tester.pump(const Duration(milliseconds: 420));
+    // Mid single-axis PageView glide + settle
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 450));
     expect(find.text('Where do you stay?'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('setup-step-dots'))).dy,
+      equals(normDotsY),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -1969,10 +1985,29 @@ void main() {
         ),
       );
 
-      // Step through Beats 1..4 cleanly without hanging
+      // Step through 420ms Beats 1..4 cleanly without hanging
       await tester.pump(const Duration(milliseconds: 120));
-      await tester.pump(const Duration(milliseconds: 180));
-      await tester.pump(const Duration(milliseconds: 350));
+      // Dock BackdropFilter MUST NOT be wrapped in Opacity/FadeTransition inside MainShell
+      final dockTransform = find.byKey(const ValueKey('liquid-dock-transform'));
+      expect(dockTransform, findsOneWidget);
+      final dockAncestorsInShellOpacity = find.descendant(
+        of: find.byType(MainShell),
+        matching: find.ancestor(
+          of: dockTransform,
+          matching: find.byType(Opacity),
+        ),
+      );
+      final dockAncestorsInShellFade = find.descendant(
+        of: find.byType(MainShell),
+        matching: find.ancestor(
+          of: dockTransform,
+          matching: find.byType(FadeTransition),
+        ),
+      );
+      expect(dockAncestorsInShellOpacity, findsNothing);
+      expect(dockAncestorsInShellFade, findsNothing);
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
 
       for (final label in const [
