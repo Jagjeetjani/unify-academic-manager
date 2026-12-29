@@ -65,6 +65,9 @@ class FieldCipher {
     }
   }
 
+  static const int minBackupIterations = 10000;
+  static const int maxBackupIterations = 500000;
+
   /// Creates a portable passphrase-encrypted `.cuabak` backup string in a background isolate.
   static Future<String> encryptBackup({
     required String plaintextJson,
@@ -73,6 +76,9 @@ class FieldCipher {
   }) async {
     if (passphrase.trim().length < 6) {
       throw ArgumentError('Backup passphrase must be at least 6 characters.');
+    }
+    if (iterations < minBackupIterations || iterations > maxBackupIterations) {
+      throw const FormatException('Unsupported backup iteration count.');
     }
     return Isolate.run(
       () => _encryptBackupSync(
@@ -131,7 +137,13 @@ class FieldCipher {
     if (map['format'] != 'cuabak') {
       throw const FormatException('Not a valid CU Pulse backup file.');
     }
-    final iterations = (map['iter'] as num?)?.toInt() ?? 120000;
+    final rawIter = map['iter'];
+    final iterations = rawIter == null
+        ? 120000
+        : (rawIter is num ? rawIter.toInt() : -1);
+    if (iterations < minBackupIterations || iterations > maxBackupIterations) {
+      throw const FormatException('Unsupported backup iteration count.');
+    }
     final salt = base64Decode(map['salt'] as String);
     final key = await _deriveKey(passphrase, salt, iterations);
     final box = SecretBox(

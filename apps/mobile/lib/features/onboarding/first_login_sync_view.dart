@@ -112,7 +112,9 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView>
       _localPrefs = widget.preferences;
     }
     if (!oldWidget.phase1Complete && widget.phase1Complete && _userFinished) {
-      widget.onCompleteSetup?.call();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onCompleteSetup?.call();
+      });
     }
   }
 
@@ -270,12 +272,14 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView>
 
           LayoutBuilder(
             builder: (_, constraints) {
-              // Fixed slot comfortably fits 4-option cards on 360dp and 393dp
-              // while leaving breathing room for pinned top & bottom chrome.
+              // Fixed slot comfortably fits 4-option cards at 1.0x (416dp, zero
+              // jump across cards) and expands cleanly for larger textScaler.
+              final textScale =
+                  MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
+              final targetSlot = _cardSlotHeight + (textScale - 1.0) * 260.0;
               final maxSafeSlot =
-                  (constraints.maxHeight - 175.0).clamp(290.0, _cardSlotHeight);
-              final slotHeight =
-                  math.min(_cardSlotHeight, maxSafeSlot);
+                  (constraints.maxHeight - 175.0).clamp(290.0, targetSlot);
+              final slotHeight = math.min(targetSlot, maxSafeSlot);
 
               return SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
@@ -382,10 +386,12 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView>
                                           child: AnimatedBuilder(
                                             animation: _pageCtrl,
                                             child: Center(
-                                              child: _buildCardForIndex(
-                                                ctx,
-                                                index,
-                                                reduced,
+                                              child: SingleChildScrollView(
+                                                child: _buildCardForIndex(
+                                                  ctx,
+                                                  index,
+                                                  reduced,
+                                                ),
                                               ),
                                             ),
                                             builder: (_, cardChild) {

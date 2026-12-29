@@ -15,6 +15,7 @@ class MealWindowStatus {
     required this.nextMealTime,
     this.minutesUntilNext = 0,
     this.nextWindowRange = '',
+    this.isTomorrow = false,
   });
 
   final bool isActive;
@@ -29,6 +30,8 @@ class MealWindowStatus {
   final String nextMealTime;
   final int minutesUntilNext;
   final String nextWindowRange;
+  /// True when the next meal occurs on the following calendar day (e.g., after Dinner).
+  final bool isTomorrow;
 
   /// True strictly within 45 minutes before the next meal starts.
   bool get isUpcomingSoon =>
@@ -158,5 +161,6 @@ MealWindowStatus resolveActiveMealWindow(
     nextMealTime: startStr,
     minutesUntilNext: minsUntil,
     nextWindowRange: rangeStr,
+    isTomorrow: isTomorrow,
   );
 }

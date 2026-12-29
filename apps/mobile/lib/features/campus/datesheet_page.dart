@@ -81,13 +81,32 @@ class DateSheetPage extends ConsumerWidget {
                 .forceRefreshSection('dateSheet'),
           ),
           if (exams.isNotEmpty)
-            IconButton(
-              tooltip: 'Export exams .ics',
-              onPressed: () => Share.share(
-                IcsExporter.exportDateSheet(exams),
-                subject: 'Unify Exam Date Sheet (.ics)',
+            Builder(
+              builder: (btnCtx) => IconButton(
+                tooltip: 'Export exams .ics',
+                onPressed: () {
+                  final box = btnCtx.findRenderObject() as RenderBox?;
+                  final origin = box != null && box.hasSize
+                      ? box.localToGlobal(Offset.zero) & box.size
+                      : null;
+                  final resolved = <String, ({String block, String roomLabel})>{
+                    for (final e in roomMatches.entries)
+                      e.key: (
+                        block: e.value.block,
+                        roomLabel: e.value.roomChipLabel,
+                      ),
+                  };
+                  Share.share(
+                    IcsExporter.exportDateSheet(
+                      exams,
+                      resolvedLocations: resolved,
+                    ),
+                    subject: 'Unify Exam Date Sheet (.ics)',
+                    sharePositionOrigin: origin,
+                  );
+                },
+                icon: const Icon(Icons.ios_share_rounded),
               ),
-              icon: const Icon(Icons.ios_share_rounded),
             ),
         ],
       ),
@@ -487,13 +506,17 @@ class _MetaChip extends StatelessWidget {
         children: [
           Icon(icon, size: 12.5, color: color),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.2,
-              fontWeight: FontWeight.w600,
-              color: color,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.2,
+                fontWeight: FontWeight.w600,
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ],

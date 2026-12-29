@@ -24,6 +24,83 @@ class IcsExporter {
     'Sun': DateTime.sunday,
   };
 
+  static const _monthNames = <String, int>{
+    'jan': 1,
+    'january': 1,
+    'feb': 2,
+    'february': 2,
+    'mar': 3,
+    'march': 3,
+    'apr': 4,
+    'april': 4,
+    'may': 5,
+    'jun': 6,
+    'june': 6,
+    'jul': 7,
+    'july': 7,
+    'aug': 8,
+    'august': 8,
+    'sep': 9,
+    'sept': 9,
+    'september': 9,
+    'oct': 10,
+    'october': 10,
+    'nov': 11,
+    'november': 11,
+    'dec': 12,
+    'december': 12,
+  };
+
+  /// Parses CUIMS exam dates (`"10 Dec 2026"`, `"08 Dec\n2026"`,
+  /// `"28 November 2026"`, `dd-MM-yyyy`, `dd/MM/yyyy`, ISO `yyyy-MM-dd`)
+  /// and rejects calendar rollovers such as `"31 Feb 2026"`.
+  static DateTime? parseExamDate(String raw) {
+    final clean = raw
+        .replaceAll('\u00A0', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty ||
+        clean.toUpperCase() == 'TBA' ||
+        clean == '-' ||
+        clean == '--') {
+      return null;
+    }
+    DateTime? strictDate(int y, int mo, int d) {
+      if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+      final dt = DateTime(y, mo, d);
+      if (dt.year != y || dt.month != mo || dt.day != d) return null;
+      return dt;
+    }
+
+    final isoMatch = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(clean);
+    if (isoMatch != null) {
+      final y = int.tryParse(isoMatch.group(1)!);
+      final mo = int.tryParse(isoMatch.group(2)!);
+      final d = int.tryParse(isoMatch.group(3)!);
+      if (y != null && mo != null && d != null) return strictDate(y, mo, d);
+    }
+
+    final textMonth = RegExp(
+      r'^(\d{1,2})[\s\-/]+([A-Za-z]{3,9})[\s,\-/]+(\d{4})$',
+      caseSensitive: false,
+    ).firstMatch(clean);
+    if (textMonth != null) {
+      final d = int.tryParse(textMonth.group(1)!);
+      final mo = _monthNames[textMonth.group(2)!.toLowerCase()];
+      final y = int.tryParse(textMonth.group(3)!);
+      if (y != null && mo != null && d != null) return strictDate(y, mo, d);
+    }
+
+    final numeric = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$').firstMatch(clean);
+    if (numeric != null) {
+      final d = int.tryParse(numeric.group(1)!);
+      final mo = int.tryParse(numeric.group(2)!);
+      final y = int.tryParse(numeric.group(3)!);
+      if (y != null && mo != null && d != null) return strictDate(y, mo, d);
+    }
+    return null;
+  }
+
   static String exportTimetable(
     List<TimetableSlot> slots, {
     DateTime? anchorMonday,
@@ -37,9 +114,9 @@ class IcsExporter {
     final sb = StringBuffer()
       ..writeln('BEGIN:VCALENDAR')
       ..writeln('VERSION:2.0')
-      ..writeln('PRODID:-//CU Pulse//Academic Manager//EN')
+      ..writeln('PRODID:-//Unify//Academic Manager//EN')
       ..writeln('CALSCALE:GREGORIAN')
-      ..writeln('X-WR-CALNAME:CU Pulse Timetable');
+      ..writeln('X-WR-CALNAME:Unify Timetable');
 
     for (var i = 0; i < slots.length; i++) {
       final s = slots[i];
@@ -51,7 +128,7 @@ class IcsExporter {
 
       sb
         ..writeln('BEGIN:VEVENT')
-        ..writeln('UID:cupulse-tt-$i-${s.subjectCode}@cupulse.local')
+        ..writeln('UID:unify-tt-$i-${s.subjectCode}@unify.local')
         ..writeln('DTSTAMP:${_fmtUtc(now)}')
         ..writeln('DTSTART:${_fmtLocal(start)}')
         ..writeln('DTEND:${_fmtLocal(end)}')
@@ -65,28 +142,104 @@ class IcsExporter {
     return sb.toString();
   }
 
-  static String exportDateSheet(List<ExamScheduleEntry> exams) {
+  static String _formatBlock(String rawVenue) {
+    final clean = rawVenue
+        .replaceAll('\u00A0', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty || clean == '-') return '';
+    final blockMatch = RegExp(
+      r'block\s*(?:no\.?)?\s*[-:]?\s*([A-Za-z0-9-]+)',
+      caseSensitive: false,
+    ).firstMatch(clean);
+    if (blockMatch != null) {
+      final id = blockMatch.group(1)!.replaceAll(RegExp(r'[,.)]+$'), '');
+      if (id.isNotEmpty) return 'Block ${id.toUpperCase()}';
+    }
+    if (RegExp(r'^[A-Za-z]{1,2}-?\d{1,2}[A-Za-z]?$').hasMatch(clean)) {
+      return 'Block ${clean.toUpperCase()}';
+    }
+    final low = clean.toLowerCase();
+    if (low == 'online-cbt' ||
+        low == 'online exam link' ||
+        low == 'online' ||
+        low == 'cbt') {
+      return '';
+    }
+    return clean;
+  }
+
+  static String _formatSlot(String rawSlot) {
+    final clean = rawSlot
+        .replaceAll('\u00A0', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (clean.isEmpty ||
+        clean == '-' ||
+        clean == '--' ||
+        clean.toLowerCase() == 'na' ||
+        clean.toLowerCase() == 'n/a') {
+      return '';
+    }
+    return clean.toLowerCase().startsWith('slot ') ? clean : 'Slot $clean';
+  }
+
+  static String _normCode(String code) =>
+      code.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
+
+  /// Exports exam schedule entries into RFC 5545 `.ics`.
+  ///
+  /// [resolvedLocations] optionally maps normalized subject codes (e.g. `25CSH208`)
+  /// to `(block, roomLabel)` overrides derived from `Important Message` matching.
+  static String exportDateSheet(
+    List<ExamScheduleEntry> exams, {
+    Map<String, ({String block, String roomLabel})>? resolvedLocations,
+  }) {
     final now = DateTime.now();
     final sb = StringBuffer()
       ..writeln('BEGIN:VCALENDAR')
       ..writeln('VERSION:2.0')
-      ..writeln('PRODID:-//CU Pulse//Exam Schedule//EN')
+      ..writeln('PRODID:-//Unify//Exam Schedule//EN')
       ..writeln('CALSCALE:GREGORIAN')
-      ..writeln('X-WR-CALNAME:CU Pulse Exams');
+      ..writeln('X-WR-CALNAME:Unify Exams');
 
     for (var i = 0; i < exams.length; i++) {
       final e = exams[i];
-      final parsedDate = DateTime.tryParse(e.date) ?? now;
+      final parsedDate = parseExamDate(e.date);
+      if (parsedDate == null) continue;
       final (start, end) = parseExamTimeSlot(parsedDate, e.timeSlot);
+      final override = resolvedLocations?[_normCode(e.subjectCode)];
+      final blockLabel = (override != null && override.block.trim().isNotEmpty)
+          ? override.block.trim()
+          : _formatBlock(e.room);
+      final roomLabel = (override != null && override.roomLabel.trim().isNotEmpty)
+          ? override.roomLabel.trim()
+          : 'Room: TBA';
+      final slotLabel = _formatSlot(e.seatNo);
+      final stageLabel = e.category.trim();
+      final location = [
+        if (blockLabel.isNotEmpty) blockLabel,
+        roomLabel,
+      ].join(' · ');
+      final summary = stageLabel.isNotEmpty
+          ? '$stageLabel: ${e.subjectName}'
+          : 'EXAM: ${e.subjectName}';
+      final descParts = [
+        if (e.subjectCode.trim().isNotEmpty) e.subjectCode.trim(),
+        if (stageLabel.isNotEmpty) stageLabel,
+        if (slotLabel.isNotEmpty) slotLabel,
+        if (e.timeSlot.trim().isNotEmpty) e.timeSlot.trim(),
+      ];
+
       sb
         ..writeln('BEGIN:VEVENT')
-        ..writeln('UID:cupulse-exam-$i-${e.subjectCode}@cupulse.local')
+        ..writeln('UID:unify-exam-$i-${_normCode(e.subjectCode)}@unify.local')
         ..writeln('DTSTAMP:${_fmtUtc(now)}')
         ..writeln('DTSTART:${_fmtLocal(start)}')
         ..writeln('DTEND:${_fmtLocal(end)}')
-        ..writeln('SUMMARY:${_esc("EXAM: ${e.subjectName} (${e.category})")}')
-        ..writeln('LOCATION:${_esc("${e.room} Seat ${e.seatNo}".trim())}')
-        ..writeln('DESCRIPTION:${_esc("${e.subjectCode} • ${e.timeSlot}")}')
+        ..writeln('SUMMARY:${_esc(summary)}')
+        ..writeln('LOCATION:${_esc(location)}')
+        ..writeln('DESCRIPTION:${_esc(descParts.join(' · '))}')
         ..writeln('END:VEVENT');
     }
     sb.writeln('END:VCALENDAR');

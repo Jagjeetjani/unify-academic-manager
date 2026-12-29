@@ -47,6 +47,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
   MessBarcodeToken? _token;
   bool _loading = false;
   bool _sessionExpired = false;
+  bool _passwordChanged = false;
   String? _error;
 
   @override
@@ -123,7 +124,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
 
   Future<void> _applyBrightnessBoost() async {
     final prev = await ScreenBrightnessBridge.setMaxBrightness();
-    if (!mounted) {
+    if (!mounted || !_isResumed) {
       await ScreenBrightnessBridge.restoreBrightness(prev);
       return;
     }
@@ -156,15 +157,16 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
     if (!mounted) return;
     if (res.isErr) {
       final f = res.failureOrNull!;
-      final expired = f.code == PortalErrorCode.sessionExpired;
+      final pwdChanged = f.code == PortalErrorCode.invalidCredentials;
+      final expired = f.code == PortalErrorCode.sessionExpired || pwdChanged;
       setState(() {
         _loading = false;
         _sessionExpired = expired;
-        _error = f.message;
+        _passwordChanged = pwdChanged;
+        _error = pwdChanged ? 'Password changed — Sign in again' : f.message;
         if (expired) {
           _token = null;
-          _pollTimer?.cancel();
-          _pollTimer = null;
+          _stopTimers();
         }
       });
       return;
@@ -172,6 +174,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
     setState(() {
       _loading = false;
       _sessionExpired = false;
+      _passwordChanged = false;
       _error = null;
       _token = res.dataOrNull;
     });
@@ -281,14 +284,17 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
 
     final profile = state.snapshot?.profile;
     final hostel = state.snapshot?.hostel;
+    final now = DateTime.now();
     final meal = resolveActiveMealWindow(
-      DateTime.now(),
+      now,
       use24Hour: prefs.use24HourTime,
       messMenu: state.messMenu,
     );
+    final menuDate =
+        meal.isTomorrow ? now.add(const Duration(days: 1)) : now;
     final menuItem = resolveMealItem(
       state.messMenu,
-      DateTime.now(),
+      menuDate,
       meal.mealName,
     );
     final uid = profile?.uid.trim() ?? '';
@@ -529,10 +535,12 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                           size: 40,
                         ),
                         const SizedBox(height: 10),
-                        const Text(
-                          'Session expired — Sign in to refresh live Mess QR',
+                        Text(
+                          _passwordChanged
+                              ? 'Password changed — Sign in again'
+                              : 'Session expired — Sign in to refresh live Mess QR',
                           textAlign: TextAlign.center,
-                          style: TextStyle(
+                          style: const TextStyle(
                             color: Colors.black87,
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -690,6 +698,7 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                                 unifiedMaxLines: 2,
                                 fontSize: 12.5,
                                 textColor: CuPalette.label(context),
+                                preferredStayMode: prefs.stayMode,
                               ),
                             ],
                           ),

@@ -1099,9 +1099,11 @@ class CuimsMohaliAdapter implements PortalAdapter {
           !WebFormsHelper.isLoginPage(wmRes.body)) {
         return true;
       }
+      final gapMs = await _effectivePageLimiter.pace();
       final home = await bt.fetchPage(
         bundle.endpoint('studentHome', '/StudentHome.aspx'),
       );
+      _effectivePageLimiter.recordPageLoad();
       final homeUri = Uri.parse(
         home.finalUrl.isNotEmpty ? home.finalUrl : _homeUrl,
       );
@@ -1112,6 +1114,9 @@ class CuimsMohaliAdapter implements PortalAdapter {
         _homeVisited = true;
         _cachedHomeHtml = home.html;
         _syncCookiesFromBrowser(home.cookieHeader);
+        if (gapMs != null) {
+          _lastMenuLinkCount = _countMenuLinks(home.html);
+        }
       }
       return valid;
     }

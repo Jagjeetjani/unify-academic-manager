@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../app/theme.dart';
+import '../../core/services/screen_brightness_bridge.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../../core/widgets/unify_motion.dart';
 import '../mess/blurred_shimmer_qr.dart';
+import '../mess/mess_pass_helpers.dart';
 
 /// Live rotating hostel mess meal barcode scanner screen.
 /// Always renders on a pure-white high-contrast surface (even in Dark/AMOLED themes)
@@ -30,15 +32,22 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
   MessBarcodeToken? _token;
   String? _error;
   bool _sessionExpired = false;
+  bool _passwordChanged = false;
   bool _loading = false;
   bool _isResumed = true;
+  double? _previousBrightness;
+  bool _brightnessBoostApplied = false;
   int _secondsToRefresh = _pollIntervalSeconds;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (ref.read(appControllerProvider).preferences.isDayScholar) return;
+    final prefs = ref.read(appControllerProvider).preferences;
+    if (prefs.isDayScholar) return;
+    if (prefs.messMaxBrightness) {
+      _applyBrightnessBoost();
+    }
     _fetch();
     _startTimers();
   }
@@ -47,15 +56,23 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _stopTimers();
+    if (_brightnessBoostApplied) {
+      unawaited(ScreenBrightnessBridge.restoreBrightness(_previousBrightness));
+      _brightnessBoostApplied = false;
+    }
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (ref.read(appControllerProvider).preferences.isDayScholar) return;
+    final prefs = ref.read(appControllerProvider).preferences;
+    if (prefs.isDayScholar) return;
     if (state == AppLifecycleState.resumed) {
       if (!_isResumed) {
         _isResumed = true;
+        if (prefs.messMaxBrightness && !_brightnessBoostApplied) {
+          _applyBrightnessBoost();
+        }
         _fetch();
         _startTimers();
       }
@@ -64,7 +81,21 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
         state == AppLifecycleState.hidden) {
       _isResumed = false;
       _stopTimers();
+      if (_brightnessBoostApplied) {
+        unawaited(ScreenBrightnessBridge.restoreBrightness(_previousBrightness));
+        _brightnessBoostApplied = false;
+      }
     }
+  }
+
+  Future<void> _applyBrightnessBoost() async {
+    final prev = await ScreenBrightnessBridge.setMaxBrightness();
+    if (!mounted || !_isResumed) {
+      await ScreenBrightnessBridge.restoreBrightness(prev);
+      return;
+    }
+    _previousBrightness ??= prev;
+    _brightnessBoostApplied = true;
   }
 
   void _startTimers() {
@@ -104,11 +135,13 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
     if (!mounted) return;
     if (res.isErr) {
       final f = res.failureOrNull!;
-      final expired = f.code == PortalErrorCode.sessionExpired;
+      final pwdChanged = f.code == PortalErrorCode.invalidCredentials;
+      final expired = f.code == PortalErrorCode.sessionExpired || pwdChanged;
       setState(() {
         _loading = false;
         _sessionExpired = expired;
-        _error = f.message;
+        _passwordChanged = pwdChanged;
+        _error = pwdChanged ? 'Password changed — Sign in again' : f.message;
         if (expired) {
           _token = null;
           _stopTimers();
@@ -119,23 +152,21 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
     setState(() {
       _loading = false;
       _sessionExpired = false;
+      _passwordChanged = false;
       _error = null;
       _token = res.dataOrNull;
       _secondsToRefresh = _pollIntervalSeconds;
     });
   }
 
-  String _currentMealLabel() {
-    final mins = DateTime.now().hour * 60 + DateTime.now().minute;
-    if (mins < 570) return 'Breakfast';
-    if (mins < 870) return 'Lunch';
-    if (mins < 1095) return 'Snacks';
-    return 'Dinner';
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(appControllerProvider);
+    final meal = resolveActiveMealWindow(
+      DateTime.now(),
+      use24Hour: state.preferences.use24HourTime,
+      messMenu: state.messMenu,
+    );
     if (state.preferences.isDayScholar) {
       return Scaffold(
         appBar: AppBar(title: const Text('Mess Meal Code')),
@@ -205,7 +236,9 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
           Row(
             children: [
               StatusPill(
-                label: _currentMealLabel(),
+                label: meal.isActive
+                    ? meal.mealName
+                    : 'Next: ${meal.nextMealLabel}',
                 color: CuPalette.warning,
                 icon: Icons.restaurant_menu_rounded,
               ),
@@ -260,10 +293,12 @@ class _MessBarcodePageState extends ConsumerState<MessBarcodePage>
                             size: 42,
                           ),
                           const SizedBox(height: 12),
-                          const Text(
-                            'Session expired — Sign in to refresh barcode',
+                          Text(
+                            _passwordChanged
+                                ? 'Password changed — Sign in again'
+                                : 'Session expired — Sign in to refresh barcode',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
+                            style: const TextStyle(
                               color: Colors.black87,
                               fontSize: 15,
                               fontWeight: FontWeight.w700,

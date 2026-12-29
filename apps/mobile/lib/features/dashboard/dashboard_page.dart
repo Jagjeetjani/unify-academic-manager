@@ -315,7 +315,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                             curve: Curves.easeOutCubic,
                             alignment: Alignment.topCenter,
                             child: SizedBox(
-                              height: _estimateHeroHeight(heroCards[safePage]),
+                              height: _estimateHeroHeight(
+                                heroCards[safePage],
+                                textScale: MediaQuery.textScalerOf(context).scale(1.0),
+                              ),
                               child: PageView.builder(
                                 controller: _heroController,
                                 itemCount: heroCards.length,
@@ -685,7 +688,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     );
   }
 
-  double _estimateHeroHeight(HomeHeroCardData data) {
+  double _estimateHeroHeight(HomeHeroCardData data, {double textScale = 1.0}) {
+    final scale = textScale.clamp(1.0, 1.5);
     var h = 156.0;
     if (data.mode == HomeContextMode.exam) h += 32.0;
     if (data.mealMenuItem != null && data.mealMenuItem!.isNotEmpty) {
@@ -693,7 +697,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     }
     if (data.progress != null) h += 16.0;
     if (data.dockedStrip != null) h += 40.0;
-    return h;
+    return h * (1.0 + (scale - 1.0) * 0.72);
   }
 
   void _handleHeroTap(
@@ -1024,15 +1028,19 @@ class _QuickTile extends StatelessWidget {
   final bool showDot;
 
   @override
-  Widget build(BuildContext context) => CuPressable(
-        enableHaptic: true,
-        onTap: onTap,
-        child: SizedBox(
-          height: 76,
-          child: CuGroupedCard(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-            radius: 14,
-            child: Column(
+  Widget build(BuildContext context) {
+    final textScale =
+        MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.5);
+    final tileHeight = 76.0 + (textScale - 1.0) * 26.0;
+    return CuPressable(
+      enableHaptic: true,
+      onTap: onTap,
+      child: SizedBox(
+        height: tileHeight,
+        child: CuGroupedCard(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          radius: 14,
+          child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Stack(
@@ -1077,8 +1085,9 @@ class _QuickTile extends StatelessWidget {
             ],
           ),
         ),
-        ),
-      );
+      ),
+    );
+  }
 }
 
 class _RiskWatchRow extends StatelessWidget {
@@ -1112,26 +1121,29 @@ class _RiskWatchRow extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: Row(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 3,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Flexible(
-                    child: Text(
-                      subject.subjectName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: CuType.rowTitle.copyWith(
-                        fontSize: 14.2,
-                        color: CuPalette.label(context),
-                      ),
+                  Text(
+                    subject.subjectName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: CuType.rowTitle.copyWith(
+                      fontSize: 14.2,
+                      color: CuPalette.label(context),
                     ),
                   ),
-                  if (isToday) ...[
-                    const SizedBox(width: 6),
-                    StatusPill(
-                      label: 'Today',
-                      color: CuPalette.blue(context),
+                  if (isToday)
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: StatusPill(
+                        label: 'Today',
+                        color: CuPalette.blue(context),
+                      ),
                     ),
-                  ],
                 ],
               ),
             ),

@@ -882,7 +882,7 @@ class SettingsPage extends ConsumerWidget {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'Enable notifications in Android Settings to receive class reminders.',
+                              'Enable notifications in Settings to receive class reminders.',
                             ),
                           ),
                         );

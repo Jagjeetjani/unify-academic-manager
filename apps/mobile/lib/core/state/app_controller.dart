@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:local_db/local_db.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -187,8 +188,70 @@ class AppController extends StateNotifier<AppState> {
   final MessMenuService _messMenuService = const MessMenuService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
+  bool _reloginInvalidCredentialsLatched = false;
+  int _consecutiveReloginFailures = 0;
+  DateTime? _reloginBlockedUntil;
   bool _firstLoginUserDone = false;
   Completer<void>? _firstLoginEnterCompleter;
+
+  static const Duration kReloginCooldown = Duration(minutes: 10);
+  static const int kMaxConsecutiveReloginFailures = 2;
+
+  /// True when silent auto-relogin is paused due to invalid credentials or
+  /// consecutive failures until explicit user sign-in or cooldown expiry.
+  bool get isReloginBlocked {
+    if (_reloginInvalidCredentialsLatched) return true;
+    final until = _reloginBlockedUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  void _resetReloginLatch() {
+    _reloginInvalidCredentialsLatched = false;
+    _consecutiveReloginFailures = 0;
+    _reloginBlockedUntil = null;
+  }
+
+  void _recordReloginFailure(PortalErrorCode? code) {
+    if (code == PortalErrorCode.invalidCredentials) {
+      _reloginInvalidCredentialsLatched = true;
+      _reloginBlockedUntil = null;
+      return;
+    }
+    _consecutiveReloginFailures++;
+    if (_consecutiveReloginFailures >= kMaxConsecutiveReloginFailures) {
+      _reloginBlockedUntil = DateTime.now().add(kReloginCooldown);
+    }
+  }
+
+  /// Evaluates whether [candidate] belongs to the same student account as [incomingUid].
+  static bool isSameStudentUid(AcademicSnapshot? candidate, String incomingUid) {
+    if (candidate == null) return false;
+    final prev = candidate.profile.uid.trim().toUpperCase();
+    final next = incomingUid.trim().toUpperCase();
+    if (prev.isEmpty || next.isEmpty) return false;
+    return prev == next;
+  }
+
+  /// Centralizes home-widget + local reminder rescheduling across boot and sync paths.
+  void _syncRemindersAndWidget(
+    AcademicSnapshot snap, {
+    AppPreferences? prefsOverride,
+    bool pushWidget = true,
+  }) {
+    final prefs = prefsOverride ?? state.preferences;
+    if (pushWidget) {
+      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
+    }
+    unawaited(
+      NotificationService.instance.syncAllReminders(
+        timetable: snap.timetable,
+        dateSheet: snap.dateSheet,
+        importantMessages: state.resolvedImportantMessages,
+        minutesBefore: prefs.classReminderMinutes,
+        enabled: prefs.classRemindersEnabled,
+      ),
+    );
+  }
 
   /// Called when the user finishes all 4 interactive setup cards, taps `Skip`,
   /// or taps `Enter Unify ->`. Releases the smart handoff straight into Home.
@@ -318,7 +381,7 @@ class AppController extends StateNotifier<AppState> {
 
   bool _shouldAttemptSilentRelogin(PortalFailure? failure, PortalAdapter adapter) {
     if (state.preferences.portalId != 'cuims_mohali') return false;
-    if (_reloginInProgress) return false;
+    if (_reloginInProgress || isReloginBlocked) return false;
     final ocrAllowed = state.preferences.autoSolveCaptcha &&
         (state.bundle?.ocrEnabled ?? true);
     if (!ocrAllowed) return false;
@@ -329,10 +392,10 @@ class AppController extends StateNotifier<AppState> {
   }
 
   /// Renews an existing [CuimsMohaliAdapter] session in place via Keystore creds
-  /// and silent offline OCR (`max 2 attempts`, `>= 0.72` confidence). Used for
+  /// and silent offline OCR (`max 3 attempts`, `>= 0.72` confidence). Used for
   /// one-shot mid-sync / mid-probe recovery when CUIMS poisons a session.
   Future<bool> _renewAdapterInPlace(CuimsMohaliAdapter adapter) async {
-    if (_reloginInProgress) return false;
+    if (_reloginInProgress || isReloginBlocked) return false;
     final ocrAllowed = state.preferences.autoSolveCaptcha &&
         (state.bundle?.ocrEnabled ?? true);
     if (!ocrAllowed) return false;
@@ -347,21 +410,35 @@ class AppController extends StateNotifier<AppState> {
         PortalCredentials(uid: saved.$1, password: saved.$2),
         captchaSolver: const _SilentOcrCaptchaSolver(),
       );
-      if (loginRes.isErr) return false;
+      if (loginRes.isErr) {
+        _recordReloginFailure(loginRes.failureOrNull?.code);
+        return false;
+      }
+      _resetReloginLatch();
       await _persistCookiesIfLive(adapter);
       return true;
     } finally {
       _reloginInProgress = false;
     }
   }
+
   /// Performs at most one silent re-login using Keystore-saved credentials and
   /// our pure-Dart Offline Hybrid OCR (`max 3 attempts`, confidence `>= 0.72`).
-  /// Clears stale cookies first and fails cleanly if credentials/OCR fail.
+  /// Latches immediately on `invalidCredentials` or after 2 consecutive failures
+  /// so polling cannot hammer CUIMS login or lock a student's account.
   Future<PortalResult<CuimsMohaliAdapter>> _silentReloginOnce({
     String stageLabel = 'Renewing CUIMS session...',
     bool silent = false,
   }) async {
-    if (_reloginInProgress) {
+    if (_reloginInvalidCredentialsLatched) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.invalidCredentials,
+          message: 'Password changed — Sign in again',
+        ),
+      );
+    }
+    if (_reloginInProgress || isReloginBlocked) {
       return const PortalErr(
         PortalFailure(
           code: PortalErrorCode.sessionExpired,
@@ -405,17 +482,19 @@ class AppController extends StateNotifier<AppState> {
       );
       if (loginRes.isErr) {
         final code = loginRes.failureOrNull?.code;
+        _recordReloginFailure(code);
         return PortalErr(
           PortalFailure(
             code: code == PortalErrorCode.invalidCredentials
                 ? PortalErrorCode.invalidCredentials
                 : PortalErrorCode.sessionExpired,
             message: code == PortalErrorCode.invalidCredentials
-                ? 'Saved password rejected — Sign in again'
+                ? 'Password changed — Sign in again'
                 : 'Session expired — Sign in',
           ),
         );
       }
+      _resetReloginLatch();
       await _persistCookiesIfLive(freshAdapter);
       return PortalOk(freshAdapter);
     } finally {
@@ -523,15 +602,8 @@ class AppController extends StateNotifier<AppState> {
     final prefs = state.preferences;
     unawaited(refreshMessMenu());
     if (savedSnap != null) {
-      unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
       unawaited(_maybeRequestNotificationPermissionOnce());
-      unawaited(
-        NotificationService.instance.scheduleExamReminders(
-          dateSheet: savedSnap.dateSheet,
-          importantMessages: state.resolvedImportantMessages,
-          enabled: prefs.classRemindersEnabled,
-        ),
-      );
+      _syncRemindersAndWidget(savedSnap, prefsOverride: prefs);
       if (prefs.portalId == 'cuims_mohali') {
         enqueueThreeTierStartupSync();
       }
@@ -657,6 +729,7 @@ class AppController extends StateNotifier<AppState> {
       return PortalErr(PortalFailure(code: f.code, message: friendly));
     }
 
+    _resetReloginLatch();
     await _persistCookiesIfLive(adapter);
     if (rememberCredentials) {
       await _creds.saveCuimsCredentials(uid: uid, password: password);
@@ -676,6 +749,7 @@ class AppController extends StateNotifier<AppState> {
     // Hold briefly at 1.0 so the completed 4-card Bento snaps visibly before Home.
     final ok = await _runFirstLoginPhase1(
       adapter: adapter,
+      incomingUid: uid.trim(),
       updatedPrefs: updatedPrefs,
     );
     if (!ok) {
@@ -694,11 +768,33 @@ class AppController extends StateNotifier<AppState> {
 
   Future<bool> _runFirstLoginPhase1({
     required CuimsMohaliAdapter adapter,
+    required String incomingUid,
     required AppPreferences updatedPrefs,
   }) async {
     try {
+      final switchingAccount = state.snapshot != null &&
+          !state.isDemoMode &&
+          !isSameStudentUid(state.snapshot, incomingUid);
+      if (switchingAccount) {
+        await _clearPreviousAccountFilesAndDb();
+        state = state.copyWith(
+          clearSnapshot: true,
+          alerts: const [],
+          readNoticeIds: const {},
+          importantMessages: const [],
+          preferences: state.preferences.copyWith(
+            lastSyncChangesJson: const [],
+            lastSyncChangesAtIso: '',
+          ),
+        );
+      }
+      final prevSnap =
+          (state.isDemoMode || switchingAccount || !isSameStudentUid(state.snapshot, incomingUid))
+              ? null
+              : state.snapshot;
+
       final res = await adapter.fetchCoreSnapshot(
-        previousSnapshot: state.isDemoMode ? null : state.snapshot,
+        previousSnapshot: prevSnap,
         onProgress: (stage, completed, total) {
           final low = stage.toLowerCase();
           final (label, prog) = switch (low) {
@@ -727,7 +823,11 @@ class AppController extends StateNotifier<AppState> {
       }
       await _persistCookiesIfLive(adapter);
       final snap = res.dataOrNull!;
-      final prevSnap = state.isDemoMode ? null : state.snapshot;
+      final uidMismatch = prevSnap != null && !isSameStudentUid(prevSnap, snap.profile.uid);
+      if (uidMismatch) {
+        await _clearPreviousAccountFilesAndDb();
+      }
+      final effectivePrevSnap = uidMismatch ? null : prevSnap;
       await _markSectionsSynced(['attendance', 'timetable', 'notices']);
 
       // Smart handoff: turn top pill green and wait cleanly if the user is
@@ -749,10 +849,13 @@ class AppController extends StateNotifier<AppState> {
       // Preserve every preference the user just tapped during interactive setup!
       final finalPrefs = state.preferences.copyWith(portalId: 'cuims_mohali');
       _db?.savePreferences(finalPrefs);
-      final nextPrefs = _recordSyncDiffForPrefs(finalPrefs, prevSnap, snap);
+      final nextPrefs = _recordSyncDiffForPrefs(finalPrefs, effectivePrevSnap, snap);
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
-      final impMsgs = await _saveImportantMessagesFromSnapshot(snap);
+      final impMsgs = await _saveImportantMessagesFromSnapshot(
+        snap,
+        allowReplaceWithEmpty: switchingAccount || uidMismatch,
+      );
 
       state = state.copyWith(
         isSyncing: false,
@@ -768,22 +871,8 @@ class AppController extends StateNotifier<AppState> {
       );
       _firstLoginEnterCompleter = null;
       _firstLoginUserDone = false;
-      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
       unawaited(refreshMessMenu());
-      unawaited(
-        NotificationService.instance.scheduleNextClassReminders(
-          timetable: snap.timetable,
-          minutesBefore: nextPrefs.classReminderMinutes,
-          enabled: nextPrefs.classRemindersEnabled,
-        ),
-      );
-      unawaited(
-        NotificationService.instance.scheduleExamReminders(
-          dateSheet: snap.dateSheet,
-          importantMessages: state.resolvedImportantMessages,
-          enabled: nextPrefs.classRemindersEnabled,
-        ),
-      );
+      _syncRemindersAndWidget(snap, prefsOverride: nextPrefs);
       if (newAlerts.isNotEmpty) {
         unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
       }
@@ -799,12 +888,29 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  Future<void> _clearPreviousAccountFilesAndDb() async {
+    _sectionLastSyncedAt.clear();
+    if (_syncTimestampsFile != null && await _syncTimestampsFile!.exists()) {
+      try {
+        await _syncTimestampsFile!.delete();
+      } catch (_) {}
+    }
+    if (_importantMessagesFile != null &&
+        await _importantMessagesFile!.exists()) {
+      try {
+        await _importantMessagesFile!.delete();
+      } catch (_) {}
+    }
+    _db?.clearAccountData();
+  }
+
   Future<void> refreshSnapshot({
     bool bypassCooldown = false,
     bool silent = false,
     double progressBase = 0.05,
     double progressSpan = 0.90,
   }) async {
+    if (state.isSyncing) return;
     if (!bypassCooldown && !_checkCooldown('full')) {
       if (!silent) await _settleUpToDate(const ['full']);
       return;
@@ -905,22 +1011,8 @@ class AppController extends StateNotifier<AppState> {
         importantMessages: impMsgs,
       );
       _bumpCompletedSeq(const ['full']);
-      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
       unawaited(refreshMessMenu());
-      unawaited(
-        NotificationService.instance.scheduleNextClassReminders(
-          timetable: snap.timetable,
-          minutesBefore: state.preferences.classReminderMinutes,
-          enabled: state.preferences.classRemindersEnabled,
-        ),
-      );
-      unawaited(
-        NotificationService.instance.scheduleExamReminders(
-          dateSheet: snap.dateSheet,
-          importantMessages: state.resolvedImportantMessages,
-          enabled: state.preferences.classRemindersEnabled,
-        ),
-      );
+      _syncRemindersAndWidget(snap, prefsOverride: state.preferences);
       if (newAlerts.isNotEmpty) {
         unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
       }
@@ -1005,6 +1097,7 @@ class AppController extends StateNotifier<AppState> {
       final nextPrefs = _recordSyncDiff(prevSnap, snap);
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
+      final impMsgs = await _saveImportantMessagesFromSnapshot(snap);
       state = state.copyWith(
         isSyncing: false,
         syncStage: '',
@@ -1013,8 +1106,9 @@ class AppController extends StateNotifier<AppState> {
         preferences: nextPrefs,
         alerts: alerts,
         syncWarnings: snap.syncWarnings,
+        importantMessages: impMsgs,
       );
-      unawaited(WidgetSyncService.pushTimetable(snap.timetable));
+      _syncRemindersAndWidget(snap, prefsOverride: nextPrefs);
       if (newAlerts.isNotEmpty) {
         unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
       }
@@ -1214,19 +1308,26 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<List<String>> _saveImportantMessagesFromSnapshot(
-    AcademicSnapshot snap,
-  ) async {
+    AcademicSnapshot snap, {
+    bool allowReplaceWithEmpty = false,
+  }) async {
     final msgs = snap.notices
         .where((n) => n.category.toLowerCase() == 'important')
         .map((n) => (n.body.trim().isNotEmpty ? n.body : n.title).trim())
         .where((s) => s.isNotEmpty)
         .toSet()
         .toList();
-    if (msgs.isEmpty) return state.importantMessages;
+    if (msgs.isEmpty && !allowReplaceWithEmpty) {
+      return state.importantMessages;
+    }
     final f = _importantMessagesFile;
     if (f != null) {
       try {
-        await f.writeAsString(jsonEncode(msgs), flush: true);
+        if (msgs.isEmpty && await f.exists()) {
+          await f.delete();
+        } else if (msgs.isNotEmpty) {
+          await f.writeAsString(jsonEncode(msgs), flush: true);
+        }
       } catch (_) {}
     }
     return msgs;
@@ -1453,13 +1554,10 @@ class AppController extends StateNotifier<AppState> {
         alerts: await _db?.listAlerts() ?? state.alerts,
         importantMessages: nextImpMsgs,
       );
-      if (section == 'notices' || section == 'dateSheet') {
-        unawaited(
-          NotificationService.instance.scheduleExamReminders(
-            dateSheet: merged.dateSheet,
-            importantMessages: state.resolvedImportantMessages,
-            enabled: state.preferences.classRemindersEnabled,
-          ),
+      if (section == 'timetable' || section == 'notices' || section == 'dateSheet') {
+        _syncRemindersAndWidget(
+          merged,
+          pushWidget: section == 'timetable',
         );
       }
       _bumpCompletedSeq([section]);
@@ -1605,13 +1703,10 @@ class AppController extends StateNotifier<AppState> {
         alerts: await _db?.listAlerts() ?? state.alerts,
         importantMessages: nextImpMsgs,
       );
-      if (section == 'notices' || section == 'dateSheet') {
-        unawaited(
-          NotificationService.instance.scheduleExamReminders(
-            dateSheet: updated.dateSheet,
-            importantMessages: state.resolvedImportantMessages,
-            enabled: state.preferences.classRemindersEnabled,
-          ),
+      if (section == 'timetable' || section == 'notices' || section == 'dateSheet') {
+        _syncRemindersAndWidget(
+          updated,
+          pushWidget: section == 'timetable',
         );
       }
       _bumpCompletedSeq([section]);
@@ -1837,13 +1932,23 @@ class AppController extends StateNotifier<AppState> {
     await _hydrateCookiesIfLive(adapter);
     var res = await adapter.fetchMessBarcode();
     if (res.isErr && _shouldAttemptSilentRelogin(res.failureOrNull, adapter)) {
-      final renewed = await _silentReloginOnce();
+      final renewed = await _silentReloginOnce(silent: true);
       if (renewed.isOk) {
         adapter = renewed.dataOrNull!;
         res = await adapter.fetchMessBarcode();
       } else {
         return PortalErr(renewed.failureOrNull!);
       }
+    }
+    if (res.isErr &&
+        res.failureOrNull?.code == PortalErrorCode.sessionExpired &&
+        _reloginInvalidCredentialsLatched) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.invalidCredentials,
+          message: 'Password changed — Sign in again',
+        ),
+      );
     }
     return res;
   }
@@ -2102,7 +2207,19 @@ class AppController extends StateNotifier<AppState> {
       backupEnvelope: envelope,
       passphrase: passphrase,
     );
-    final prefs = _db!.loadPreferences();
+    var prefs = _db!.loadPreferences();
+    if (prefs.biometricLockEnabled) {
+      var deviceSupported = false;
+      try {
+        deviceSupported = await LocalAuthentication().isDeviceSupported();
+      } catch (_) {
+        deviceSupported = false;
+      }
+      if (!deviceSupported) {
+        prefs = prefs.copyWith(biometricLockEnabled: false);
+        _db!.savePreferences(prefs);
+      }
+    }
     final restoredSnap = await _db!.loadSnapshot(prefs.portalId);
     _activeAdapter = _createAdapter(prefs.portalId, state.bundle ?? PortalBundle.cuimsDefault());
     state = state.copyWith(
@@ -2112,6 +2229,7 @@ class AppController extends StateNotifier<AppState> {
       alerts: await _db!.listAlerts(),
       readNoticeIds: _db!.readNoticeIds(),
       savedUid: restoredSnap?.profile.uid ?? state.savedUid,
+      messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
       clearError: true,
     );
   }
@@ -2127,7 +2245,9 @@ class AppController extends StateNotifier<AppState> {
     AcademicSnapshot? previous,
     AcademicSnapshot next,
   ) {
-    if (previous == null || previous.portalId != next.portalId) {
+    if (previous == null ||
+        previous.portalId != next.portalId ||
+        !isSameStudentUid(previous, next.profile.uid)) {
       return prefs;
     }
     final now = DateTime.now();
@@ -2211,36 +2331,22 @@ class AppController extends StateNotifier<AppState> {
   Future<void> signOut({bool wipeLocalData = false}) async {
     _cancelBackgroundQueue();
     completeFirstLoginSetup();
-    _sectionLastSyncedAt.clear();
-    if (_syncTimestampsFile != null && await _syncTimestampsFile!.exists()) {
-      try {
-        await _syncTimestampsFile!.delete();
-      } catch (_) {}
-    }
-    if (_importantMessagesFile != null &&
-        await _importantMessagesFile!.exists()) {
-      try {
-        await _importantMessagesFile!.delete();
-      } catch (_) {}
-    }
+    _resetReloginLatch();
+    _lastLecturePlanError = null;
+    await _clearPreviousAccountFilesAndDb();
     await _activeAdapter?.logout();
+    _activeAdapter = null;
     await _creds.clearCuimsCredentials();
     await _creds.clearSessionCookies();
     await LecturePlanCache.clearAll();
-    unawaited(
-      NotificationService.instance.scheduleExamReminders(
-        dateSheet: const [],
-        importantMessages: const [],
-        enabled: false,
-      ),
+    await NotificationService.instance.cancelAllReminders(
+      includeTasks: wipeLocalData,
     );
+    await BackgroundSyncService.schedule(0);
+    await WidgetSyncService.pushTimetable(const []);
     _lastRefreshByScope.clear();
     if (wipeLocalData) {
       _db?.wipeAll();
-    } else {
-      // Always clear account-scoped snapshots, alerts, and notice read states
-      // so the next student signing in never sees the previous student's data.
-      _db?.clearAccountData();
     }
     final clearedPrefs = wipeLocalData
         ? const AppPreferences()

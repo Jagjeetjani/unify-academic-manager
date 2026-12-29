@@ -70,11 +70,15 @@ const _kStopwords = <String>{
 const _kBoilerplateRejectKeywords = <String>[
   'pending documents',
   'document remarks',
-  'migration',
-  'scholarship',
-  'hostel',
-  'library',
+  'migration certificate',
   'character certificate',
+  'scholarship',
+  'hostel fee',
+  'hostel allotment',
+  'library due',
+  'library fine',
+  'fee payment',
+  'fee receipt',
   'submit your documents',
   'verification of documents',
 ];
@@ -126,47 +130,7 @@ const _kMonthNames = <String, int>{
 /// Parses CUIMS exam date strings (`"10 Dec 2026"`, `"08 Dec\n2026"`,
 /// `"28 November 2026"`, `dd-MM-yyyy`, `dd/MM/yyyy`, ISO `yyyy-MM-dd`)
 /// stripping `\r`, `\n`, `\t`, and `\u00A0`.
-DateTime? parseExamDateOnly(String raw) {
-  final rawDate = raw
-      .replaceAll('\u00A0', ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-  if (rawDate.isEmpty ||
-      rawDate.toUpperCase() == 'TBA' ||
-      rawDate == '-' ||
-      rawDate == '--') {
-    return null;
-  }
-
-  final iso = DateTime.tryParse(rawDate);
-  if (iso != null) return DateTime(iso.year, iso.month, iso.day);
-
-  // Match "10 Dec 2026" / "8 December 2026" / "10-Dec-2026"
-  final textMonth = RegExp(
-    r'^(\d{1,2})[\s\-/]+([A-Za-z]{3,9})[\s,\-/]+(\d{4})$',
-    caseSensitive: false,
-  ).firstMatch(rawDate);
-  if (textMonth != null) {
-    final d = int.tryParse(textMonth.group(1)!);
-    final mo = _kMonthNames[textMonth.group(2)!.toLowerCase()];
-    final y = int.tryParse(textMonth.group(3)!);
-    if (d != null && mo != null && y != null && d >= 1 && d <= 31) {
-      return DateTime(y, mo, d);
-    }
-  }
-
-  final numeric = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$')
-      .firstMatch(rawDate);
-  if (numeric != null) {
-    final d = int.tryParse(numeric.group(1)!);
-    final mo = int.tryParse(numeric.group(2)!);
-    final y = int.tryParse(numeric.group(3)!);
-    if (d != null && mo != null && y != null && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
-      return DateTime(y, mo, d);
-    }
-  }
-  return null;
-}
+DateTime? parseExamDateOnly(String raw) => IcsExporter.parseExamDate(raw);
 
 /// Parses an exam's date + start time into a local `DateTime`.
 DateTime? parseExamStartDateTime(ExamScheduleEntry e) {
@@ -318,8 +282,10 @@ String examSlotLabel(String rawSlot) {
 }
 
 /// Matches CUIMS wording strictly: `CBT` for Online-CBT, otherwise `Offline`.
+/// Restricts checks to `room` and `category` so offline courses with "Online"
+/// in their subject title are not mislabeled as CBT.
 String examModeLabel(ExamScheduleEntry e) {
-  final blob = '${e.room} ${e.category} ${e.subjectName}'.toLowerCase();
+  final blob = '${e.room} ${e.category}'.toLowerCase();
   if (blob.contains('cbt') || blob.contains('online')) return 'CBT';
   return 'Offline';
 }
@@ -388,9 +354,7 @@ List<String> _splitIntoSegments(List<String> messages) {
 
 bool _isBoilerplateMessage(String text) {
   final low = text.toLowerCase();
-  if (_kBoilerplateRejectKeywords.any((kw) => low.contains(kw))) return true;
-  if (RegExp(r'\bfees?\b').hasMatch(low)) return true;
-  return false;
+  return _kBoilerplateRejectKeywords.any((kw) => low.contains(kw));
 }
 
 bool isExamRelatedMessage(String text) {

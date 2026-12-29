@@ -243,6 +243,7 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
             self.queue.append((timeout: timeout, task: { done in
                 let watchdog = DispatchWorkItem { [weak self] in
                     self?.onNextPageFinished = nil
+                    self?.webView?.stopLoading()
                     result.success([
                         "ok": false,
                         "errorCode": "timeout",
@@ -1022,8 +1023,36 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
             window.__cupulseAsync = window.__cupulseAsync || {};
             window.__cupulseAsync[\(reqId)] = { done: false };
             fetch(\(qUrl), { credentials: 'include' }).then(function(r) {
+                var rUrl = (r.url || '').toLowerCase();
+                var ct = (r.headers.get('content-type') || '').toLowerCase();
+                if (rUrl.indexOf('login.aspx') >= 0) {
+                    window.__cupulseAsync[\(reqId)] = { done: true, ok: false, errorCode: 'sessionExpired', statusCode: r.status, error: 'Session expired.' };
+                    return;
+                }
+                if (rUrl.indexOf('error.html') >= 0 || r.status >= 400) {
+                    window.__cupulseAsync[\(reqId)] = { done: true, ok: false, errorCode: 'portalDown', statusCode: r.status, error: 'CUIMS returned HTTP ' + r.status + '.' };
+                    return;
+                }
                 return r.arrayBuffer().then(function(buf) {
                     var bytes = new Uint8Array(buf);
+                    if (bytes.byteLength === 0) {
+                        window.__cupulseAsync[\(reqId)] = { done: true, ok: false, errorCode: 'portalDown', statusCode: r.status, error: 'Empty binary response.' };
+                        return;
+                    }
+                    if (ct.indexOf('text/html') >= 0 || ct.indexOf('text/plain') >= 0) {
+                        var snippet = '';
+                        for (var k = 0; k < Math.min(bytes.byteLength, 4096); k++) snippet += String.fromCharCode(bytes[k]);
+                        var low = snippet.toLowerCase();
+                        var isLogin = low.indexOf('txtuserid') >= 0 || low.indexOf('txtloginpassword') >= 0;
+                        window.__cupulseAsync[\(reqId)] = {
+                            done: true,
+                            ok: false,
+                            errorCode: isLogin ? 'sessionExpired' : 'portalDown',
+                            statusCode: r.status,
+                            error: isLogin ? 'Session expired.' : 'Unexpected HTML response.'
+                        };
+                        return;
+                    }
                     var bin = '';
                     for (var i = 0; i < bytes.byteLength; i += 0x8000) {
                         bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -1031,7 +1060,7 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
                     window.__cupulseAsync[\(reqId)] = { done: true, ok: true, statusCode: r.status, base64: btoa(bin) };
                 });
             }).catch(function(e) {
-                window.__cupulseAsync[\(reqId)] = { done: true, ok: false, error: String(e) };
+                window.__cupulseAsync[\(reqId)] = { done: true, ok: false, errorCode: 'networkError', error: String(e) };
             });
             return true;
         })()
@@ -1064,7 +1093,8 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
                 } else {
                     finish([
                         "ok": false,
-                        "errorCode": "networkError",
+                        "statusCode": obj["statusCode"] as? Int ?? 0,
+                        "errorCode": obj["errorCode"] as? String ?? "networkError",
                         "message": obj["error"] as? String ?? "Binary fetch failed."
                     ])
                 }

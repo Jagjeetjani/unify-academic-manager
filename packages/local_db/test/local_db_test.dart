@@ -19,7 +19,7 @@ void main() {
       final env = await FieldCipher.encryptBackup(
         plaintextJson: '{"hello":"cu"}',
         passphrase: 'strong-passphrase-123',
-        iterations: 1000,
+        iterations: 10000,
       );
       expect(
         await FieldCipher.decryptBackup(
@@ -34,6 +34,43 @@ void main() {
           passphrase: 'wrong-passphrase',
         ),
         throwsA(isA<Object>()),
+      );
+    });
+
+    test('rejects out-of-bounds PBKDF2 iteration counts', () async {
+      await expectLater(
+        () => FieldCipher.encryptBackup(
+          plaintextJson: '{"hello":"cu"}',
+          passphrase: 'strong-passphrase-123',
+          iterations: 1,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        () => FieldCipher.encryptBackup(
+          plaintextJson: '{"hello":"cu"}',
+          passphrase: 'strong-passphrase-123',
+          iterations: 100000000,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+
+      final lowIterEnvelope =
+          '{"format":"cuabak","version":1,"kdf":"pbkdf2-sha256","iter":1,"salt":"AAAAAAAAAAAAAAAAAAAAAA==","nonce":"AAAAAAAAAAAAAAAA","cipher":"AAAA","tag":"AAAAAAAAAAAAAAAAAAAAAA=="}';
+      await expectLater(
+        () => FieldCipher.decryptBackup(
+          backupEnvelope: lowIterEnvelope,
+          passphrase: 'strong-passphrase-123',
+        ),
+        throwsA(isA<FormatException>()),
+      );
+      final hugeIterEnvelope = lowIterEnvelope.replaceFirst('"iter":1', '"iter":100000000');
+      await expectLater(
+        () => FieldCipher.decryptBackup(
+          backupEnvelope: hugeIterEnvelope,
+          passphrase: 'strong-passphrase-123',
+        ),
+        throwsA(isA<FormatException>()),
       );
     });
   });

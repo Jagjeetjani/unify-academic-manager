@@ -72,78 +72,79 @@ class MoreHubPage extends ConsumerWidget {
               const SizedBox(height: 12),
             ],
 
-            // Card 2 — Mess QR Pass Card (clean, standalone, 12dp gap below Card 1)
-            CuGroupedCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-              radius: 16,
-              onTap: () => showMessPassSheet(context),
-              child: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: CuPalette.blue(context).withValues(
-                        alpha: CuPalette.isDark(context) ? 0.22 : 0.12,
+            // Card 2 — Mess QR Pass Card (hidden for Day Scholars to match MainShell dock)
+            if (!prefs.isDayScholar)
+              CuGroupedCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                radius: 16,
+                onTap: () => showMessPassSheet(context),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: CuPalette.blue(context).withValues(
+                          alpha: CuPalette.isDark(context) ? 0.22 : 0.12,
+                        ),
+                        borderRadius: BorderRadius.circular(11),
                       ),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: Icon(
-                      Icons.qr_code_2_rounded,
-                      color: CuPalette.blue(context),
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Mess QR Pass',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: CuType.rowTitle.copyWith(
-                            fontSize: 15.5,
-                            color: CuPalette.label(context),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          messSubtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: CuPalette.secondaryLabel(context),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: CuPalette.blue(context),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: const Text(
-                      'Show QR',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                      child: Icon(
+                        Icons.qr_code_2_rounded,
+                        color: CuPalette.blue(context),
+                        size: 24,
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Mess QR Pass',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: CuType.rowTitle.copyWith(
+                              fontSize: 15.5,
+                              color: CuPalette.label(context),
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            messSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: CuPalette.secondaryLabel(context),
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: CuPalette.blue(context),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: const Text(
+                        'Show QR',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
 
             const CuSectionHeader(
               title: 'Academics & Campus',

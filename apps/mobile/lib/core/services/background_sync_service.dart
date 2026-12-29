@@ -6,7 +6,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:workmanager/workmanager.dart';
-import 'notification_service.dart';
 import 'secure_credentials.dart';
 import 'widget_sync_service.dart';
 
@@ -42,13 +41,18 @@ void cuPulseCallbackDispatcher() {
         return true;
       }
 
-      // Respect configured remote bundle URL with strict host allowlisting.
+      // Respect configured remote bundle URL with strict host allowlisting
+      // and optional Ed25519 detached signature verification.
       final bundleRaw = await rootBundle.loadString('assets/cuims_bundle.json');
       var bundle = PortalBundle.fromJsonString(bundleRaw);
       if (prefs.remoteBundleUrl.startsWith('https://')) {
+        const pinnedKey = String.fromEnvironment('UNIFY_BUNDLE_PUBKEY_B64');
+        const pinnedSig = String.fromEnvironment('UNIFY_BUNDLE_SIG_URL');
         final res = await RemoteBundleLoader().fetch(
           bundleUrl: prefs.remoteBundleUrl,
           fallback: bundle,
+          signatureUrl: pinnedSig.isEmpty ? null : pinnedSig,
+          ed25519PublicKeyBase64: pinnedKey.isEmpty ? null : pinnedKey,
           allowedBaseUrlHosts: CuimsMohaliAdapter.pinnedHosts,
         );
         bundle = res.bundle;
@@ -57,35 +61,29 @@ void cuPulseCallbackDispatcher() {
         }
       }
 
-      // Hydrate encrypted session cookies so background sync never spams CAPTCHAs.
-      final adapter = CuimsMohaliAdapter(bundle: bundle);
+      // Avoid multi-tab dart:io scraping in the background isolate because CUIMS
+      // strips Session["Menu"] and poisons sessions outside the Chromium WebView.
+      // Only refresh the offline widget timetable and perform a lightweight
+      // WebMethod session heartbeat (zero full .aspx bursts).
+      final cachedSnap = await db.loadSnapshot(prefs.portalId);
+      if (cachedSnap != null) {
+        await WidgetSyncService.pushTimetable(cachedSnap.timetable);
+      }
       final savedCookies = await creds.readSessionCookies();
       if (savedCookies == null || savedCookies.isEmpty) {
-        _bgLog('No saved session cookies; skipping background sync');
+        _bgLog('No saved session cookies; skipping background heartbeat');
         return true;
       }
+      final adapter = CuimsMohaliAdapter(bundle: bundle);
       adapter.hydrateCookiesJson(savedCookies);
-
-      if (await adapter.hasValidSession()) {
-        final prev = await db.loadSnapshot(prefs.portalId);
-        final snapRes = await adapter.fetchFullSnapshot(previousSnapshot: prev);
-        if (snapRes.isOk) {
-          final snap = snapRes.dataOrNull!;
-          await creds.saveSessionCookies(adapter.exportCookiesJson());
-          final alerts = await db.saveSnapshot(snap);
-          await WidgetSyncService.pushTimetable(snap.timetable);
-          if (alerts.isNotEmpty) {
-            await NotificationService.instance.initialize();
-            await NotificationService.instance.showDeltaAlerts(alerts);
-          }
-          if (snap.syncWarnings.isNotEmpty) {
-            _bgLog('Partial sync warnings: ${snap.syncWarnings.join("; ")}');
-          }
-        } else {
-          _bgLog('Sync failed: ${snapRes.failureOrNull?.message}');
-        }
+      final aliveRes = await adapter.postWebMethod(
+        '/StudentHome.aspx/CUBITMessages',
+        const {'Type': 'c'},
+      );
+      if (aliveRes.isErr) {
+        _bgLog('Background heartbeat skipped: ${aliveRes.failureOrNull?.message}');
       } else {
-        _bgLog('CUIMS session expired; skipping background fetch');
+        await creds.saveSessionCookies(adapter.exportCookiesJson());
       }
     } catch (e) {
       _bgLog('Background task failed gracefully', e);

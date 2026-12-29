@@ -320,7 +320,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         (state.isFirstLoginSync || _isCuimsSigningIn) && !showCaptcha;
     final reduced = isReducedMotion(context);
 
-    return Scaffold(
+    return PopScope(
+      canPop: !showSetupView,
+      child: Scaffold(
       backgroundColor: isDark ? CuPalette.darkCanvas : CuPalette.lightCanvas,
       body: SafeArea(
         child: AnimatedSwitcher(
@@ -762,6 +764,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           ),
         ),
         ),
+      ),
       ),
     );
   }

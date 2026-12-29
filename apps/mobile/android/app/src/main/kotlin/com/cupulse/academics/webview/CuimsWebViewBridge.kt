@@ -1130,8 +1130,36 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                 window.__cupulseAsync = window.__cupulseAsync || {};
                 window.__cupulseAsync[$reqId] = { done: false };
                 fetch($qUrl, { credentials: 'include' }).then(function(r) {
+                    var rUrl = (r.url || '').toLowerCase();
+                    var ct = (r.headers.get('content-type') || '').toLowerCase();
+                    if (rUrl.indexOf('login.aspx') >= 0) {
+                        window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'sessionExpired', statusCode: r.status, error: 'Session expired.' };
+                        return;
+                    }
+                    if (rUrl.indexOf('error.html') >= 0 || r.status >= 400) {
+                        window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'portalDown', statusCode: r.status, error: 'CUIMS returned HTTP ' + r.status + '.' };
+                        return;
+                    }
                     return r.arrayBuffer().then(function(buf) {
                         var bytes = new Uint8Array(buf);
+                        if (bytes.byteLength === 0) {
+                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'portalDown', statusCode: r.status, error: 'Empty binary response.' };
+                            return;
+                        }
+                        if (ct.indexOf('text/html') >= 0 || ct.indexOf('text/plain') >= 0) {
+                            var snippet = '';
+                            for (var k = 0; k < Math.min(bytes.byteLength, 4096); k++) snippet += String.fromCharCode(bytes[k]);
+                            var low = snippet.toLowerCase();
+                            var isLogin = low.indexOf('txtuserid') >= 0 || low.indexOf('txtloginpassword') >= 0;
+                            window.__cupulseAsync[$reqId] = {
+                                done: true,
+                                ok: false,
+                                errorCode: isLogin ? 'sessionExpired' : 'portalDown',
+                                statusCode: r.status,
+                                error: isLogin ? 'Session expired.' : 'Unexpected HTML response.'
+                            };
+                            return;
+                        }
                         var bin = '';
                         for (var i = 0; i < bytes.byteLength; i += 0x8000) {
                             bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -1139,7 +1167,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                         window.__cupulseAsync[$reqId] = { done: true, ok: true, statusCode: r.status, base64: btoa(bin) };
                     });
                 }).catch(function(e) {
-                    window.__cupulseAsync[$reqId] = { done: true, ok: false, error: String(e) };
+                    window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'networkError', error: String(e) };
                 });
                 return true;
             })()
@@ -1170,7 +1198,14 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                             ),
                         )
                     } else {
-                        finish(mapOf("ok" to false, "errorCode" to "networkError", "message" to obj.optString("error", "Binary fetch failed.")))
+                        finish(
+                            mapOf(
+                                "ok" to false,
+                                "statusCode" to obj.optInt("statusCode", 0),
+                                "errorCode" to obj.optString("errorCode", "networkError"),
+                                "message" to obj.optString("error", "Binary fetch failed."),
+                            ),
+                        )
                     }
                 } catch (_: Throwable) {
                     finish(mapOf("ok" to false, "errorCode" to "networkError", "message" to "Binary decode error."))

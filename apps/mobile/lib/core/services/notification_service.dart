@@ -64,7 +64,12 @@ class NotificationService {
       }
 
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const darwinInit = DarwinInitializationSettings();
+      // Defer iOS permission prompt until explicit user opt-in (never at cold boot).
+      const darwinInit = DarwinInitializationSettings(
+        requestAlertPermission: false,
+        requestBadgePermission: false,
+        requestSoundPermission: false,
+      );
       await _plugin.initialize(
         const InitializationSettings(android: androidInit, iOS: darwinInit),
       );
@@ -84,7 +89,7 @@ class NotificationService {
           badge: true,
           sound: true,
         );
-        return granted ?? true;
+        return granted ?? false;
       }
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -94,6 +99,49 @@ class NotificationService {
       _log('requestPermission failed', e);
       return false;
     }
+  }
+
+  /// Safe pending notification ceiling on iOS (Apple hard cap is 64).
+  static const int iosPendingNotificationBudget = 60;
+
+  /// Cancels scheduled class (`2000..49999`), exam (`50000..99999`), and
+  /// optionally planner task (`>= 100000`) reminders.
+  Future<void> cancelAllReminders({bool includeTasks = false}) async {
+    if (!_initialized) return;
+    try {
+      final pending = await _plugin.pendingNotificationRequests();
+      for (final req in pending) {
+        final isClassOrExam = req.id >= 2000 && req.id < 100000;
+        final isTask = req.id >= 100000;
+        if (isClassOrExam || (includeTasks && isTask)) {
+          await _plugin.cancel(req.id);
+        }
+      }
+    } catch (e) {
+      _log('cancelAllReminders failed', e);
+    }
+  }
+
+  /// Schedules exam reminders first (highest priority, nearest first) and then
+  /// repeating class reminders within iOS's 60-notification budget so Apple's
+  /// 64-pending cap never silently drops exam or task alerts.
+  Future<void> syncAllReminders({
+    required List<TimetableSlot> timetable,
+    required List<ExamScheduleEntry> dateSheet,
+    required List<String> importantMessages,
+    required int minutesBefore,
+    required bool enabled,
+  }) async {
+    await scheduleExamReminders(
+      dateSheet: dateSheet,
+      importantMessages: importantMessages,
+      enabled: enabled,
+    );
+    await scheduleNextClassReminders(
+      timetable: timetable,
+      minutesBefore: minutesBefore,
+      enabled: enabled,
+    );
   }
 
   Future<void> showDeltaAlerts(List<ChangeAlert> alerts) async {
@@ -129,14 +177,22 @@ class NotificationService {
     if (!_initialized) return;
     try {
       // Cancel all previously scheduled class reminders (IDs 2000..49999)
-      // keeping exam reminders (50000..99999) completely separate.
+      // keeping exam reminders (50000..99999) and tasks (>= 100000) separate.
       final pending = await _plugin.pendingNotificationRequests();
+      var reservedCount = 0;
       for (final req in pending) {
         if (req.id >= 2000 && req.id < 50000) {
           await _plugin.cancel(req.id);
+        } else if (req.id >= 50000) {
+          reservedCount++;
         }
       }
-      if (!enabled || timetable.isEmpty) return;
+      if (!enabled || minutesBefore <= 0 || timetable.isEmpty) return;
+      final isIos = !kIsWeb && Platform.isIOS;
+      final classBudget = isIos
+          ? (iosPendingNotificationBudget - reservedCount).clamp(0, iosPendingNotificationBudget)
+          : 48000;
+      if (classBudget <= 0) return;
 
       const dayMap = {
         'Mon': DateTime.monday,
@@ -159,7 +215,7 @@ class NotificationService {
       );
 
       final now = tz.TZDateTime.now(tz.local);
-      var id = 2000;
+      final candidates = <(tz.TZDateTime when, TimetableSlot slot)>[];
       for (final slot in timetable) {
         final targetWd = dayMap[slot.dayOfWeek];
         if (targetWd == null) continue;
@@ -178,6 +234,14 @@ class NotificationService {
         if (scheduled.isBefore(now)) {
           scheduled = scheduled.add(const Duration(days: 7));
         }
+        candidates.add((scheduled, slot));
+      }
+      candidates.sort((a, b) => a.$1.compareTo(b.$1));
+
+      var id = 2000;
+      var scheduledCount = 0;
+      for (final (scheduled, slot) in candidates) {
+        if (id >= 50000 || scheduledCount >= classBudget) break;
         await _plugin.zonedSchedule(
           id++,
           '${slot.subjectName} in $minutesBefore min',
@@ -188,6 +252,7 @@ class NotificationService {
           matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
           payload: 'class:${slot.dayOfWeek}:${slot.subjectCode}:${slot.startTime}',
         );
+        scheduledCount++;
       }
     } catch (e) {
       _log('scheduleNextClassReminders failed', e);
@@ -241,12 +306,21 @@ class NotificationService {
     if (!_initialized) return;
     try {
       final pending = await _plugin.pendingNotificationRequests();
+      var reservedCount = 0;
       for (final req in pending) {
         if (req.id >= 50000 && req.id < 100000) {
           await _plugin.cancel(req.id);
+        } else if (req.id >= 100000) {
+          reservedCount++;
         }
       }
       if (!enabled || dateSheet.isEmpty) return;
+
+      final isIos = !kIsWeb && Platform.isIOS;
+      final examBudget = isIos
+          ? (iosPendingNotificationBudget - reservedCount).clamp(0, iosPendingNotificationBudget)
+          : 50000;
+      if (examBudget <= 0) return;
 
       final roomMatches = matchExamRooms(dateSheet, importantMessages);
       final now = tz.TZDateTime.now(tz.local);
@@ -262,7 +336,7 @@ class NotificationService {
         iOS: DarwinNotificationDetails(),
       );
 
-      var id = 50000;
+      final events = <(tz.TZDateTime scheduled, ExamScheduleEntry exam, ExamRoomMatch? matched, String leadLabel)>[];
       for (final exam in dateSheet) {
         final start = parseExamStartDateTime(exam);
         if (start == null) continue;
@@ -277,29 +351,38 @@ class NotificationService {
         if (!examTz.isAfter(now)) continue;
 
         final matched = roomMatches[examMatchKey(exam)];
-        final leads = <(Duration, String)>[
-          (const Duration(hours: 24), 'tomorrow'),
-          (const Duration(hours: 2), 'in 2h'),
+        const leads = <(Duration, String)>[
+          (Duration(hours: 24), 'tomorrow'),
+          (Duration(hours: 2), 'in 2h'),
         ];
         for (final (lead, leadLabel) in leads) {
           final scheduled = examTz.subtract(lead);
           if (!scheduled.isAfter(now)) continue;
-          if (id >= 100000) break;
-          final msg = formatExamReminderContent(
-            exam: exam,
-            roomMatch: matched,
-            leadLabel: leadLabel,
-          );
-          await _plugin.zonedSchedule(
-            id++,
-            msg.title,
-            msg.body,
-            scheduled,
-            details,
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            payload: 'exam:${exam.subjectCode}:$leadLabel',
-          );
+          events.add((scheduled, exam, matched, leadLabel));
         }
+      }
+      // Prioritize nearest upcoming exam alerts first under iOS's 60-notification budget.
+      events.sort((a, b) => a.$1.compareTo(b.$1));
+
+      var id = 50000;
+      var scheduledCount = 0;
+      for (final (scheduled, exam, matched, leadLabel) in events) {
+        if (id >= 100000 || scheduledCount >= examBudget) break;
+        final msg = formatExamReminderContent(
+          exam: exam,
+          roomMatch: matched,
+          leadLabel: leadLabel,
+        );
+        await _plugin.zonedSchedule(
+          id++,
+          msg.title,
+          msg.body,
+          scheduled,
+          details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: 'exam:${exam.subjectCode}:$leadLabel',
+        );
+        scheduledCount++;
       }
     } catch (e) {
       _log('scheduleExamReminders failed', e);

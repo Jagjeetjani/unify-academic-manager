@@ -281,6 +281,7 @@ class _TaskEditorSheetState extends State<_TaskEditorSheet> {
                     firstDate: minDate,
                     lastDate: today.add(const Duration(days: 365)),
                   );
+                  if (!mounted) return;
                   if (picked != null) setState(() => _dueDate = picked);
                 },
                 icon: const Icon(Icons.calendar_today_outlined, size: 16),
