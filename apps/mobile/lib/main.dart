@@ -6,6 +6,7 @@ import 'package:local_db/local_db.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/state/app_controller.dart';
+import 'core/widgets/unify_logo.dart';
 import 'features/auth/boot_splash_page.dart';
 
 Future<void> main() async {
@@ -28,6 +29,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
   bool _bootDismissed = false;
   bool _fading = false;
   bool _postBootStarted = false;
+  bool _logoPrecached = false;
 
   late final AnimationController _bootFadeCtrl = AnimationController(
     vsync: this,
@@ -80,6 +82,15 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
       if (!mounted) return;
       _startBootFade();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_logoPrecached) {
+      _logoPrecached = true;
+      precacheImage(const AssetImage(UnifyLogoMark.assetPath), context);
+    }
   }
 
   void _runPostBootOnce() {

@@ -127,7 +127,7 @@ class _ControllableMessController extends _TestAppController {
 }
 
 void main() {
-  testWidgets('UnifyLogoMark renders cleanly across animation phases', (tester) async {
+  testWidgets('UnifyLogoMark renders seamless AppIcon asset across animation phases', (tester) async {
     for (final p in [0.0, 0.5, 1.0]) {
       await tester.pumpWidget(
         MaterialApp(
@@ -140,49 +140,67 @@ void main() {
       );
       await tester.pump();
       expect(find.byType(UnifyLogoMark), findsOneWidget);
+      final img = tester.widget<Image>(
+        find.descendant(
+          of: find.byType(UnifyLogoMark),
+          matching: find.byType(Image),
+        ),
+      );
+      expect(img.image, const AssetImage(UnifyLogoMark.assetPath));
+      expect(img.gaplessPlayback, isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(UnifyLogoMark),
+          matching: find.byType(CustomPaint),
+        ),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     }
   });
 
-  testWidgets('Unauthenticated launch renders minimal Unify LoginPage at 360dp (Light & Dark)', (tester) async {
-    tester.view.physicalSize = const Size(360, 800);
-    tester.view.devicePixelRatio = 1.0;
+  testWidgets('Unauthenticated launch renders minimal Unify LoginPage at 360dp & 393dp (Light & Dark)', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
 
-    for (final choice in [AppThemeChoice.light, AppThemeChoice.dark]) {
-      await tester.pumpWidget(
-        ProviderScope(
-          key: ValueKey('login_${choice.name}'),
-          overrides: [
-            appControllerProvider.overrideWith(
-              (_) => _TestAppController(
-                AppState(
-                  isInitialized: true,
-                  bundle: PortalBundle.cuimsDefault(),
-                  preferences: AppPreferences(themeChoice: choice),
+    for (final size in const [Size(360, 800), Size(393, 852)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+
+      for (final choice in [AppThemeChoice.light, AppThemeChoice.dark]) {
+        await tester.pumpWidget(
+          ProviderScope(
+            key: ValueKey('login_${size.width.toInt()}_${choice.name}'),
+            overrides: [
+              appControllerProvider.overrideWith(
+                (_) => _TestAppController(
+                  AppState(
+                    isInitialized: true,
+                    bundle: PortalBundle.cuimsDefault(),
+                    preferences: AppPreferences(themeChoice: choice),
+                  ),
                 ),
               ),
-            ),
-          ],
-          child: const CuPulseApp(),
-        ),
-      );
-      await tester.pumpAndSettle();
+            ],
+            child: const CuPulseApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.byType(UnifyLogoMark), findsOneWidget);
-      expect(find.text('Unify'), findsOneWidget);
-      expect(find.text('Unified Campus Hub'), findsOneWidget);
-      expect(find.text('University ID'), findsOneWidget);
-      expect(find.text('Password'), findsOneWidget);
-      expect(find.text('Sign In'), findsOneWidget);
-      expect(find.text('Demo Mode'), findsNothing);
-      expect(find.text('Restore .cuabak'), findsOneWidget);
-      // Debug diagnostics must NOT clutter the main login form
-      expect(find.text('Capture Debug Diagnostics'), findsNothing);
-      expect(tester.takeException(), isNull);
+        expect(find.byType(UnifyLogoMark), findsOneWidget);
+        expect(find.text('Unify'), findsOneWidget);
+        expect(find.text('Unified Campus Hub'), findsOneWidget);
+        expect(find.text('University ID'), findsOneWidget);
+        expect(find.text('Password'), findsOneWidget);
+        expect(find.text('Sign In'), findsOneWidget);
+        expect(find.text('Demo Mode'), findsNothing);
+        expect(find.text('Restore .cuabak'), findsOneWidget);
+        // Debug diagnostics must NOT clutter the main login form
+        expect(find.text('Capture Debug Diagnostics'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
     }
 
     // Opening debug icon sheet reveals diagnostics toggle cleanly

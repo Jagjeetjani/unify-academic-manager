@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/unify_logo.dart';
 
-/// 60fps launch splash playing the converging 'U' animation (`~860ms`)
+/// 60fps launch splash fading/settling the seamless `Unify` squircle logo (`~860ms`)
 /// followed by a crisp staggered fade + upward slide (`~290ms`) for `Unify`
 /// and `Unified Campus Hub`.
 class UnifyBootScreen extends StatefulWidget {
