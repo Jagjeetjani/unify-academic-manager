@@ -248,7 +248,11 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
     final activeSessionRaw = marks
         .map((m) => m.semester.trim())
         .firstWhere((s) => s.isNotEmpty, orElse: () => '');
-    final activeSession = activeSessionRaw.isEmpty
+    final isRawNumericSession = RegExp(
+      r'^(?:session\s*)?\d{4,}$',
+      caseSensitive: false,
+    ).hasMatch(activeSessionRaw);
+    final activeSession = (activeSessionRaw.isEmpty || isRawNumericSession)
         ? ''
         : (RegExp(r'^\d+$').hasMatch(activeSessionRaw)
             ? 'Sem $activeSessionRaw'
@@ -346,9 +350,29 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
       ];
     }
 
-    final delta = results.length >= 2
+    final cgpaDelta = results.length >= 2
         ? results.last.cgpa - results[results.length - 2].cgpa
         : null;
+    final sgpaDelta = results.length >= 2
+        ? results.last.sgpa - results[results.length - 2].sgpa
+        : null;
+    final String? deltaLabel;
+    final Color? deltaColor;
+    if (!blurred && cgpaDelta != null && cgpaDelta.abs() >= 0.005) {
+      deltaLabel = '${cgpaDelta >= 0 ? '+' : ''}${cgpaDelta.toStringAsFixed(2)}';
+      deltaColor = cgpaDelta >= 0
+          ? CuPalette.green(context)
+          : CuPalette.orange(context);
+    } else if (!blurred && sgpaDelta != null && sgpaDelta.abs() >= 0.005) {
+      deltaLabel =
+          'SGPA ${sgpaDelta >= 0 ? '+' : ''}${sgpaDelta.toStringAsFixed(2)}';
+      deltaColor = sgpaDelta >= 0
+          ? CuPalette.green(context)
+          : CuPalette.orange(context);
+    } else {
+      deltaLabel = null;
+      deltaColor = null;
+    }
     final activeIdx = results.isEmpty
         ? -1
         : (_selectedSemesterIndex ?? (results.length - 1))
@@ -425,19 +449,10 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
                   ],
                 ),
                 const Spacer(),
-                if (!blurred && delta != null)
+                if (deltaLabel != null && deltaColor != null)
                   StatusPill(
-                    label:
-                        '${delta >= 0 ? '+' : ''}${delta.toStringAsFixed(2)}',
-                    color: delta >= 0
-                        ? CuPalette.green(context)
-                        : CuPalette.orange(context),
-                  )
-                else if (!blurred && results.isNotEmpty)
-                  StatusPill(
-                    label:
-                        '${results.length} Semester${results.length == 1 ? '' : 's'}',
-                    color: CuPalette.blue(context),
+                    label: deltaLabel,
+                    color: deltaColor,
                   ),
               ],
             ),
@@ -479,9 +494,9 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
               ),
               const SizedBox(height: 10),
               SizedBox(
-                height: 118,
+                height: 122,
                 child: Padding(
-                  padding: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.only(right: 10),
                   child: Builder(builder: (_) {
                     _ensureTrendStarted();
                     final allGpa = [
@@ -490,11 +505,14 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
                     ];
                     final minGpa = allGpa.reduce((a, b) => a < b ? a : b);
                     final maxGpa = allGpa.reduce((a, b) => a > b ? a : b);
-                    final chartMinY = (minGpa - 0.5).clamp(4.0, 9.0).toDouble();
+                    // Snap Y bounds cleanly to 0.5 intervals so labels never collide.
+                    final chartMinY =
+                        (((minGpa - 0.25) * 2).floor() / 2.0).clamp(0.0, 9.0);
                     final chartMaxY =
-                        (maxGpa + 0.5).clamp(chartMinY + 1.0, 10.0).toDouble();
+                        (((maxGpa + 0.25) * 2).ceil() / 2.0)
+                            .clamp(chartMinY + 1.0, 10.0);
                     final yInterval =
-                        (chartMaxY - chartMinY) <= 1.8 ? 0.5 : 1.0;
+                        (chartMaxY - chartMinY) > 3.0 ? 1.0 : 0.5;
                     final blue = CuPalette.blue(context);
                     final pink = CuPalette.pink(context);
                     final ctrl = _trendCtrl;
@@ -511,6 +529,8 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
                       },
                       child: LineChart(
                       LineChartData(
+                        minX: -0.25,
+                        maxX: (results.length - 1) + 0.25,
                         minY: chartMinY,
                         maxY: chartMaxY,
                         lineTouchData: LineTouchData(
@@ -563,22 +583,17 @@ class _AcademicsPageState extends ConsumerState<AcademicsPage>
                           leftTitles: AxisTitles(
                             sideTitles: SideTitles(
                               showTitles: true,
-                              reservedSize: yInterval < 1.0 ? 32 : 26,
+                              reservedSize: 32,
                               interval: yInterval,
                               getTitlesWidget: (v, meta) {
-                                if (v < meta.min + 0.01 ||
-                                    v > meta.max - 0.01) {
-                                  if ((v - meta.min).abs() > 0.01 &&
-                                      (v - meta.max).abs() > 0.01) {
-                                    return const SizedBox.shrink();
-                                  }
+                                final steps = (v - chartMinY) / yInterval;
+                                if ((steps - steps.round()).abs() > 0.02) {
+                                  return const SizedBox.shrink();
                                 }
                                 return Padding(
                                   padding: const EdgeInsets.only(right: 6),
                                   child: Text(
-                                    yInterval < 1.0
-                                        ? v.toStringAsFixed(1)
-                                        : v.toInt().toString(),
+                                    v.toStringAsFixed(1),
                                     textAlign: TextAlign.right,
                                     style: TextStyle(
                                       fontSize: 10.5,
@@ -955,16 +970,20 @@ class _MarksAccordionRow extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 5),
                             child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Container(
-                                  width: 5,
-                                  height: 5,
-                                  decoration: BoxDecoration(
-                                    color: blurred
-                                        ? CuPalette.tertiaryLabel(context)
-                                        : marksScoreColor(
-                                            context, c.percentage),
-                                    shape: BoxShape.circle,
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Container(
+                                    width: 5,
+                                    height: 5,
+                                    decoration: BoxDecoration(
+                                      color: blurred
+                                          ? CuPalette.tertiaryLabel(context)
+                                          : marksScoreColor(
+                                              context, c.percentage),
+                                      shape: BoxShape.circle,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 9),

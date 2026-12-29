@@ -850,13 +850,6 @@ class SettingsPage extends ConsumerWidget {
                       color: CuPalette.label(context),
                     ),
                   ),
-                  subtitle: Text(
-                    'Offline OCR during login',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: CuPalette.secondaryLabel(context),
-                    ),
-                  ),
                   value: prefs.autoSolveCaptcha,
                   onChanged: (v) => ctrl.updatePreferences(
                     prefs.copyWith(autoSolveCaptcha: v),
@@ -1009,7 +1002,9 @@ class SettingsPage extends ConsumerWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'CUIMS Sync Status',
+                          'Sync Status',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: CuType.rowTitle.copyWith(
                             fontSize: 15,
                             color: CuPalette.label(context),
@@ -1048,47 +1043,51 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 4,
-                ),
-                child: Row(
-                  children: [
-                    CuAppIconBadge(
-                      icon: Icons.schedule_send_rounded,
-                      color: CuPalette.blue(context),
-                      size: 28,
-                      iconSize: 16,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'Auto-sync',
-                        style: CuType.rowTitle.copyWith(
-                          fontSize: 15,
-                          color: CuPalette.label(context),
+              InkWell(
+                key: const ValueKey('settings-auto-sync-row'),
+                onTap: () => _showAutoSyncSheet(context, prefs, ctrl),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  child: Row(
+                    children: [
+                      CuAppIconBadge(
+                        icon: Icons.schedule_send_rounded,
+                        color: CuPalette.blue(context),
+                        size: 28,
+                        iconSize: 16,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Auto-sync',
+                          style: CuType.rowTitle.copyWith(
+                            fontSize: 15,
+                            color: CuPalette.label(context),
+                          ),
                         ),
                       ),
-                    ),
-                    DropdownButton<int>(
-                      value: prefs.backgroundSyncHours,
-                      underline: const SizedBox(),
-                      items: const [
-                        DropdownMenuItem(value: 0, child: Text('Off')),
-                        DropdownMenuItem(value: 3, child: Text('3h')),
-                        DropdownMenuItem(value: 6, child: Text('6h')),
-                        DropdownMenuItem(value: 12, child: Text('12h')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) {
-                          ctrl.updatePreferences(
-                            prefs.copyWith(backgroundSyncHours: v),
-                          );
-                        }
-                      },
-                    ),
-                  ],
+                      Text(
+                        prefs.backgroundSyncHours == 0
+                            ? 'Off'
+                            : '${prefs.backgroundSyncHours}h',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: CuPalette.secondaryLabel(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: CuPalette.tertiaryLabel(context),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -1662,6 +1661,109 @@ Future<void> _showReminderLeadPicker(
                 }(),
               ],
             ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+Future<void> _showAutoSyncSheet(
+  BuildContext context,
+  AppPreferences prefs,
+  AppController ctrl,
+) async {
+  HapticFeedback.selectionClick();
+  const options = <(int, String)>[
+    (0, 'Off'),
+    (3, 'Every 3 hours'),
+    (6, 'Every 6 hours'),
+    (12, 'Every 12 hours'),
+  ];
+
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) {
+      final blue = CuPalette.blue(ctx);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          12,
+          0,
+          12,
+          16 + MediaQuery.paddingOf(ctx).bottom,
+        ),
+        child: Material(
+          color: CuPalette.cardBg(ctx),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: CuPalette.cardBorder(ctx), width: 0.6),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 10, bottom: 8),
+                    decoration: BoxDecoration(
+                      color: CuPalette.secondaryFill(ctx),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Text(
+                    'Auto-sync',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: CuPalette.label(ctx),
+                    ),
+                  ),
+                ),
+                Divider(height: 0.6, color: CuPalette.separator(ctx)),
+                for (var i = 0; i < options.length; i++) ...[
+                  if (i > 0)
+                    Divider(
+                      height: 0.6,
+                      indent: 16,
+                      color: CuPalette.separator(ctx),
+                    ),
+                  () {
+                    final (hours, label) = options[i];
+                    final isSelected = prefs.backgroundSyncHours == hours;
+                    return ListTile(
+                      title: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight:
+                              isSelected ? FontWeight.w700 : FontWeight.w500,
+                          color: isSelected ? blue : CuPalette.label(ctx),
+                        ),
+                      ),
+                      trailing: isSelected
+                          ? Icon(Icons.check_rounded, size: 20, color: blue)
+                          : null,
+                      onTap: () async {
+                        HapticFeedback.selectionClick();
+                        Navigator.of(ctx).pop();
+                        await ctrl.updatePreferences(
+                          prefs.copyWith(backgroundSyncHours: hours),
+                        );
+                      },
+                    );
+                  }(),
+                ],
+              ],
             ),
           ),
         ),

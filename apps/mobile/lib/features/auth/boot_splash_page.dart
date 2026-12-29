@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/unify_logo.dart';
 
-/// 60fps launch splash fading/settling the seamless `Unify` squircle logo (`~860ms`)
-/// followed by a crisp staggered fade + upward slide (`~290ms`) for `Unify`
-/// and `Unified Campus Hub`.
+/// 60fps cold-boot splash:
+/// - `0..520ms`: woven cyan-and-white ribbons draw in (`UnifyColdBootLogoMark`)
+/// - `520..660ms`: smooth `140ms` cross-dissolve into seamless `unify_app_icon.png`
+/// - `620..920ms`: crisp staggered fade + upward slide for `Unify` & `Unified Campus Hub`
+/// - `920..1150ms`: brief crisp settle before Pass 3N `220ms` `FadeTransition` to Home
 class UnifyBootScreen extends StatefulWidget {
   const UnifyBootScreen({
     super.key,
@@ -66,21 +68,26 @@ class _UnifyBootScreenState extends State<UnifyBootScreen>
         child: AnimatedBuilder(
           animation: _ctrl,
           builder: (_, __) {
-            final logoT = (_ctrl.value / 0.75).clamp(0.0, 1.0); // 0..862ms
+            final ms = _ctrl.value * 1150.0;
+            // 0..520ms ribbon weave-in
+            final ribbonT = (ms / 520.0).clamp(0.0, 1.0);
+            // 520..660ms (140ms) cross-dissolve into seamless unify_app_icon.png
+            final crossFadeT = ((ms - 520.0) / 140.0).clamp(0.0, 1.0);
+            // Staggered wordmark entrance
             final titleT = Curves.easeOutCubic.transform(
-              ((_ctrl.value - 0.70) / 0.25).clamp(0.0, 1.0),
+              ((ms - 620.0) / 240.0).clamp(0.0, 1.0),
             );
             final subT = Curves.easeOutCubic.transform(
-              ((_ctrl.value - 0.77) / 0.23).clamp(0.0, 1.0),
+              ((ms - 700.0) / 230.0).clamp(0.0, 1.0),
             );
 
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                UnifyLogoMark(
+                UnifyColdBootLogoMark(
                   size: 88,
-                  progress: logoT,
-                  showSquircle: true,
+                  ribbonProgress: ribbonT,
+                  crossFadeProgress: crossFadeT,
                 ),
                 const SizedBox(height: 20),
                 Opacity(

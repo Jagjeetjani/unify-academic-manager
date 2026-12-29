@@ -42,7 +42,9 @@ class SnapshotDiffEngine {
           id: nextId('mrk'),
           category: 'Marks',
           title: 'New marks published: ${cur.subjectName}',
-          body: '${cur.components.length} component(s) available.',
+          body: cur.components.length == 1
+              ? '1 assessment available'
+              : '${cur.components.length} assessments available',
           createdAtIso: ts,
         ));
         continue;

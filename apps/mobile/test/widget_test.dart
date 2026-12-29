@@ -293,7 +293,8 @@ void main() {
     expect(find.text('INTERNAL STANDING'), findsOneWidget);
     expect(find.byType(PolarPetalChart), findsOneWidget);
     expect(find.text('Sem 6'), findsOneWidget);
-    expect(find.text('4 Subjects · 12 Exams'), findsOneWidget);
+    expect(find.text('4 Subjects · 12 Assessments'), findsOneWidget);
+    expect(find.text('80% Target'), findsOneWidget);
     // Readable subject names inside InternalStandingCard, never raw course codes
     expect(
       find.descendant(
@@ -539,15 +540,16 @@ void main() {
     await tester.tap(find.text('Mon'));
     await tester.pumpAndSettle();
 
-    // Raw period count (3), 12h default format, cleaned room, merged lab pill & move divider
+    // Raw period count (3), 12h default format, cleaned room, SEPARATE cards (no merging) & move divider
     expect(find.textContaining('MON · 3 CLASSES'), findsOneWidget);
     expect(find.text('1:40'), findsOneWidget);
     expect(find.text('PM'), findsWidgets);
     expect(find.textContaining('Room Block-'), findsNothing);
     expect(find.textContaining('C1-208-A'), findsOneWidget);
-    expect(find.text('2 slots'), findsOneWidget);
+    expect(find.text('2 slots'), findsNothing);
+    expect(find.text('Testing Lab'), findsNWidgets(2));
     expect(find.text('Move: C1 → C3'), findsOneWidget);
-    expect(find.text('85%'), findsOneWidget);
+    expect(find.text('85%'), findsWidgets);
 
     // Tap class card to open ClassDetailSheet with Bunk Impact + save Quick Note
     await tester.tap(find.text('Software Testing'));
@@ -820,7 +822,10 @@ void main() {
     await tester.tap(find.bySemanticsLabel('More'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Campus'), findsOneWidget);
+    expect(find.text('Campus'), findsNothing);
+    expect(find.text('More'), findsNWidgets(2)); // header + dock pill
+    expect(find.text('Hostel & Mess'), findsNothing);
+    expect(find.text('Weekly Mess Menu'), findsOneWidget);
     expect(find.text('ID Pass'), findsOneWidget);
     expect(find.text('Mess QR Pass'), findsOneWidget);
     expect(find.text('Show QR'), findsOneWidget);
@@ -835,11 +840,11 @@ void main() {
     const profile = StudentProfile(
       uid: '23BCS00001',
       name: 'Sample Student',
-      program: 'B.E. CSE',
-      section: 'S1',
+      program: 'CS201::B.E. (CSE)',
+      section: '23BCS_KRG-3B',
       semester: '6',
       batch: '2023',
-      email: 'student@example.edu',
+      email: 'very.long.student.email@cumail.example.edu',
       mentorName: 'Dr. Sample Mentor',
       mentorEmail: 'mentor@example.edu',
       mentorPhone: '9000000000',
@@ -869,14 +874,26 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    Opacity frontOpacity() => tester.widget<Opacity>(
+          find.byKey(const ValueKey('digital-id-front-opacity')),
+        );
+    Opacity backOpacity() => tester.widget<Opacity>(
+          find.byKey(const ValueKey('digital-id-back-opacity')),
+        );
+
     expect(find.text('UNIFY · STUDENT ID'), findsOneWidget);
     expect(find.byType(Code128Barcode), findsOneWidget);
-    expect(find.text('Sample Student'), findsOneWidget);
-    expect(find.text('FACULTY MENTOR'), findsNothing);
+    expect(find.text('B.E. (CSE)'), findsWidgets);
+    expect(find.textContaining('CS201::'), findsNothing);
+    expect(find.text('23BCS_KRG-3B'), findsOneWidget);
+    expect(frontOpacity().opacity, 1.0);
+    expect(backOpacity().opacity, 0.0);
 
     await tester.tap(find.text('Sample Student'));
     await tester.pumpAndSettle();
 
+    expect(frontOpacity().opacity, 0.0);
+    expect(backOpacity().opacity, 1.0);
     expect(find.text('FACULTY MENTOR'), findsOneWidget);
     expect(find.text('Dr. Sample Mentor'), findsOneWidget);
     expect(find.text('Call'), findsOneWidget);
@@ -885,7 +902,9 @@ void main() {
 
     await tester.tap(find.byTooltip('Show Student ID'));
     await tester.pumpAndSettle();
-    expect(find.text('UNIFY · STUDENT ID'), findsOneWidget);
+    expect(frontOpacity().opacity, 1.0);
+    expect(backOpacity().opacity, 0.0);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Mess QR sheet opens from detached QR button cleanly without barcode', (tester) async {
@@ -1164,7 +1183,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Mess Menu'), findsOneWidget);
-    expect(find.text('Week of 2026-12-28'), findsOneWidget);
+    expect(find.text('Week of 28 Dec'), findsOneWidget);
 
     // Select Monday -> split snacks renders both Boys and Girls tags cleanly
     await tester.tap(find.text('Mon'));
@@ -1906,8 +1925,8 @@ void main() {
       expect(find.text('Block B4'), findsWidgets);
       expect(find.text('Block C3'), findsOneWidget);
       expect(find.text('Slot 30'), findsOneWidget);
-      expect(find.text('Offline'), findsWidgets);
-      expect(find.text('CBT'), findsOneWidget);
+      expect(find.textContaining('· Offline'), findsWidgets);
+      expect(find.textContaining('· CBT'), findsOneWidget);
       expect(find.text('Room B4'), findsNothing);
       expect(find.text('Seat 30'), findsNothing);
 

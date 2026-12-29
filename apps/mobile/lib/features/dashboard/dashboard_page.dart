@@ -372,7 +372,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _QuickTile(
-                      icon: Icons.event_note_rounded,
+                      icon: Icons.flight_takeoff_rounded,
                       color: CuPalette.teal(context),
                       label: 'Leaves',
                       onTap: () => context.push('/leaves'),

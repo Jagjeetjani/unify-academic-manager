@@ -556,30 +556,39 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                                   trackColor: CuPalette.secondaryFill(context),
                                 ),
                                 child: Center(
-                                  child: hideValues || stats.overallPercentage == null
+                                  child: hideValues
                                       ? Text(
-                                          hideValues ? '••' : '—',
+                                          '••',
                                           style: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
                                             color: overallColor,
                                           ),
                                         )
-                                      : CuAnimatedNumber(
-                                          value: stats.overallPercentage!,
-                                          duration: const Duration(milliseconds: 650),
-                                          builder: (_, v) => Text(
-                                            '${v.round()}%',
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: overallColor,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                      : stats.overallPercentage == null
+                                          ? Icon(
+                                              Icons.schedule_rounded,
+                                              size: 20,
+                                              color: CuPalette.tertiaryLabel(
+                                                  context),
+                                            )
+                                          : CuAnimatedNumber(
+                                              value: stats.overallPercentage!,
+                                              duration: const Duration(
+                                                  milliseconds: 650),
+                                              builder: (_, v) => Text(
+                                                '${v.round()}%',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: overallColor,
+                                                  fontFeatures: const [
+                                                    FontFeature
+                                                        .tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ),
                                 ),
                               ),
                             );
@@ -590,9 +599,9 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              hideValues || stats.overallPercentage == null
+                              hideValues
                                   ? Text(
-                                      hideValues ? '•••%' : '—',
+                                      '•••%',
                                       style: TextStyle(
                                         fontSize: 28,
                                         fontWeight: FontWeight.w700,
@@ -604,23 +613,37 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                                         ],
                                       ),
                                     )
-                                  : CuAnimatedNumber(
-                                      value: stats.overallPercentage!,
-                                      duration: const Duration(milliseconds: 650),
-                                      builder: (_, v) => Text(
-                                        '${v.toStringAsFixed(1)}%',
-                                        style: TextStyle(
-                                          fontSize: 28,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: -0.6,
-                                          height: 1.05,
-                                          color: overallColor,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
+                                  : stats.overallPercentage == null
+                                      ? Text(
+                                          'No classes yet',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: -0.35,
+                                            height: 1.15,
+                                            color: CuPalette.label(context),
+                                          ),
+                                        )
+                                      : CuAnimatedNumber(
+                                          value: stats.overallPercentage!,
+                                          duration:
+                                              const Duration(milliseconds: 650),
+                                          builder: (_, v) => Text(
+                                            '${v.toStringAsFixed(1)}%',
+                                            style: TextStyle(
+                                              fontSize: 28,
+                                              fontWeight: FontWeight.w700,
+                                              letterSpacing: -0.6,
+                                              height: 1.05,
+                                              color: overallColor,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures(),
+                                              ],
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                    ),
                               const SizedBox(height: 3),
                               Text(
                                 hideValues
@@ -649,6 +672,14 @@ class _AttendancePageState extends ConsumerState<AttendancePage>
                         final barT = Curves.easeOutCubic.transform(
                           (_revealCtrl.value / (500 / 650)).clamp(0.0, 1.0),
                         );
+                        if (stats.totalDelivered <= 0 && !hideValues) {
+                          return CuGoalTickProgressBar(
+                            progress: 0.0,
+                            goalPercent: globalTarget,
+                            color: CuPalette.secondaryLabel(context),
+                            height: 7,
+                          );
+                        }
                         return _ProportionalStatusBar(
                           shortCount: shortBandCount,
                           atGoalCount: atGoalBandCount,

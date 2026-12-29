@@ -144,7 +144,7 @@ class HostelMessPage extends ConsumerWidget {
               title: 'Weekly Mess Menu',
               trailing: Text(
                 (liveMenu != null && liveMenu.weekOf.isNotEmpty)
-                    ? 'Week of ${liveMenu.weekOf}'
+                    ? formatFriendlyWeekOf(liveMenu.weekOf)
                     : (state.bundle?.messMenuLabel ?? ''),
                 style: const TextStyle(fontSize: 11),
               ),

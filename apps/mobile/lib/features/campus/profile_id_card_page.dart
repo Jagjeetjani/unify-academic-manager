@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,10 +5,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
+import '../../core/widgets/cached_student_avatar.dart';
 import '../../core/widgets/code128_barcode.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../../core/widgets/unify_motion.dart';
 import 'campus_shared.dart';
+
+/// Strips redundant CUIMS course-code prefixes such as `"CS201::"` from program labels.
+String cleanProgramLabel(String raw) => raw
+    .trim()
+    .replaceFirst(RegExp(r'^[A-Za-z0-9._-]+::\s*'), '')
+    .trim();
 
 /// Pushed Apple Wallet-style 3D flip Student Digital ID & Faculty Mentor pass.
 class ProfileIdCardPage extends ConsumerStatefulWidget {
@@ -69,6 +75,47 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
     final hideValues = state.preferences.hideCgpa;
     final bottomPad = 28 + MediaQuery.paddingOf(context).bottom;
 
+    final cleanProgram = p != null ? cleanProgramLabel(p.program) : '';
+    final frontFace = p == null
+        ? null
+        : RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: _StudentFrontPass(
+                profile: p,
+                masked: hideValues && !_revealUid,
+                onToggleReveal: () {
+                  if (!hideValues) return;
+                  HapticFeedback.selectionClick();
+                  setState(() => _revealUid = !_revealUid);
+                },
+              ),
+            ),
+          );
+    final backFace = p == null
+        ? null
+        : RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: _MentorBackPass(
+                profile: p,
+                onCall: () => openCampusExternal(
+                  context,
+                  'tel:${p.mentorPhone}',
+                ),
+                onEmail: () => openCampusExternal(
+                  context,
+                  'mailto:${p.mentorEmail}',
+                ),
+                onCopyEmail: () => _copy('Mentor email', p.mentorEmail),
+                onCopyUid: () => _copy('UID', p.uid),
+                onRefresh: () => ref
+                    .read(appControllerProvider.notifier)
+                    .refreshSectionNow('profile'),
+              ),
+            ),
+          );
+
     return Scaffold(
       appBar: AppBar(
         leadingWidth: 96,
@@ -109,7 +156,8 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
           : ListView(
               padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
               children: [
-                // 3D Flip Apple Wallet Pass with Hero morph & flip light-sheen
+                // 3D Flip Apple Wallet Pass: both faces stay mounted in RepaintBoundary
+                // so avatars never unmount or flicker across taps or rotation.
                 Hero(
                   tag: 'unify-digital-id-card',
                   flightShuttleBuilder: (ctx, anim, dir, fromCtx, toCtx) =>
@@ -129,51 +177,40 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
                           final showingBack = angle >= math.pi / 2;
                           final sheenAlpha = math.sin(v * math.pi) * 0.22;
                           final sheenOffset = -1.4 + (v * 2.8);
-                          final face = showingBack
-                              ? Transform(
-                                  alignment: Alignment.center,
-                                  transform: Matrix4.rotationY(math.pi),
-                                  child: _MentorBackPass(
-                                    profile: p,
-                                    onCall: () => openCampusExternal(
-                                      context,
-                                      'tel:${p.mentorPhone}',
-                                    ),
-                                    onEmail: () => openCampusExternal(
-                                      context,
-                                      'mailto:${p.mentorEmail}',
-                                    ),
-                                    onCopyEmail: () =>
-                                        _copy('Mentor email', p.mentorEmail),
-                                    onCopyUid: () => _copy('UID', p.uid),
-                                    onRefresh: () => ref
-                                        .read(appControllerProvider.notifier)
-                                        .refreshSectionNow('profile'),
-                                  ),
-                                )
-                              : _StudentFrontPass(
-                                  profile: p,
-                                  masked: hideValues && !_revealUid,
-                                  onToggleReveal: () {
-                                    if (!hideValues) return;
-                                    HapticFeedback.selectionClick();
-                                    setState(() => _revealUid = !_revealUid);
-                                  },
-                                );
 
                           return Transform(
                             alignment: Alignment.center,
                             transform: Matrix4.identity()
                               ..setEntry(3, 2, 0.0012)
                               ..rotateY(angle),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(22),
-                              child: Stack(
-                                children: [
-                                  face,
-                                  if (sheenAlpha > 0.005)
-                                    Positioned.fill(
-                                      child: IgnorePointer(
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                IgnorePointer(
+                                  ignoring: showingBack,
+                                  child: Opacity(
+                                    key: const ValueKey('digital-id-front-opacity'),
+                                    opacity: showingBack ? 0.0 : 1.0,
+                                    child: frontFace!,
+                                  ),
+                                ),
+                                IgnorePointer(
+                                  ignoring: !showingBack,
+                                  child: Opacity(
+                                    key: const ValueKey('digital-id-back-opacity'),
+                                    opacity: showingBack ? 1.0 : 0.0,
+                                    child: Transform(
+                                      alignment: Alignment.center,
+                                      transform: Matrix4.rotationY(math.pi),
+                                      child: backFace!,
+                                    ),
+                                  ),
+                                ),
+                                if (sheenAlpha > 0.005)
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(22),
                                         child: DecoratedBox(
                                           decoration: BoxDecoration(
                                             gradient: LinearGradient(
@@ -189,8 +226,8 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
                                         ),
                                       ),
                                     ),
-                                ],
-                              ),
+                                  ),
+                              ],
                             ),
                           );
                         },
@@ -250,8 +287,8 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
                   CuInsetGroupedList(
                     dividerIndent: 14,
                     children: [
-                      if (p.program.trim().isNotEmpty)
-                        _DetailRow(label: 'Program', value: p.program.trim()),
+                      if (cleanProgram.isNotEmpty)
+                        _DetailRow(label: 'Program', value: cleanProgram),
                       if (hostel != null && hostel.isAllocated)
                         _DetailRow(
                           label: 'Hostel / Room',
@@ -266,6 +303,8 @@ class _ProfileIdCardPageState extends ConsumerState<ProfileIdCardPage>
                         _DetailRow(
                           label: 'University Email',
                           value: p.email.trim(),
+                          singleLineFit: true,
+                          labelWidth: 104,
                           onTap: () => _copy('Email', p.email),
                           trailingIcon: Icons.copy_rounded,
                         ),
@@ -323,13 +362,14 @@ class _StudentFrontPass extends StatelessWidget {
   Widget build(BuildContext context) {
     final cleanSem = profile.semester.trim();
     final showSem = cleanSem.isNotEmpty && cleanSem != '0';
-    final meta = <(String, String)>[
-      if (showSem) ('SEMESTER', cleanSem),
-      if (profile.section.trim().isNotEmpty) ('SECTION', profile.section.trim()),
+    final meta = <(String, String, int)>[
+      if (showSem) ('SEMESTER', cleanSem, 2),
+      if (profile.section.trim().isNotEmpty)
+        ('SECTION', profile.section.trim(), 5),
       if (profile.batch.trim().isNotEmpty)
-        ('BATCH', profile.batch.trim())
+        ('BATCH', profile.batch.trim(), 3)
       else
-        ('STATUS', 'Active'),
+        ('STATUS', 'Active', 3),
     ];
     final displayUid = masked
         ? (profile.uid.length > 4
@@ -406,11 +446,13 @@ class _StudentFrontPass extends StatelessWidget {
 
           Row(
             children: [
-              _PassAvatar(
+              CachedStudentAvatar(
                 name: profile.name,
                 photoBase64: profile.photoBase64,
                 photoUrl: profile.photoUrl,
-                accent: const Color(0xFF0A84FF),
+                size: 52,
+                fallbackBgColor: const Color(0xFF0A84FF).withValues(alpha: 0.25),
+                fontSize: 17,
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -442,10 +484,10 @@ class _StudentFrontPass extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (profile.program.trim().isNotEmpty) ...[
+                    if (cleanProgramLabel(profile.program).isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
-                        profile.program.trim(),
+                        cleanProgramLabel(profile.program),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -464,13 +506,17 @@ class _StudentFrontPass extends StatelessWidget {
             const SizedBox(height: 16),
             Row(
               children: [
-                for (final (k, v) in meta)
+                for (var i = 0; i < meta.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
                   Expanded(
+                    flex: meta[i].$3,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          k,
+                          meta[i].$1,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.45),
                             fontSize: 9.5,
@@ -479,20 +525,25 @@ class _StudentFrontPass extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          v,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            meta[i].$2,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                       ],
                     ),
                   ),
+                ],
               ],
             ),
           ],
@@ -650,11 +701,11 @@ class _MentorBackPass extends StatelessWidget {
           ] else ...[
             Row(
               children: [
-                _PassAvatar(
+                CachedStudentAvatar(
                   name: profile.mentorName,
-                  photoBase64: '',
-                  photoUrl: '',
-                  accent: const Color(0xFF0A84FF),
+                  size: 52,
+                  fallbackBgColor: const Color(0xFF0A84FF).withValues(alpha: 0.25),
+                  fontSize: 17,
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -806,93 +857,22 @@ class _PassActionPill extends StatelessWidget {
       );
 }
 
-class _PassAvatar extends StatelessWidget {
-  const _PassAvatar({
-    required this.name,
-    required this.photoBase64,
-    required this.photoUrl,
-    required this.accent,
-  });
-
-  final String name;
-  final String photoBase64;
-  final String photoUrl;
-  final Color accent;
-
-  String _initials() {
-    final parts = name
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (parts.isEmpty) return 'CU';
-    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-  }
-
-  Widget _fallback() => CircleAvatar(
-        radius: 26,
-        backgroundColor: accent.withValues(alpha: 0.25),
-        child: Text(
-          _initials(),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final b64 = photoBase64.trim();
-    if (b64.isNotEmpty) {
-      try {
-        final cleaned = b64.contains(',') ? b64.split(',').last : b64;
-        final Uint8List bytes = base64Decode(cleaned);
-        if (bytes.isNotEmpty) {
-          return ClipOval(
-            child: Image.memory(
-              bytes,
-              width: 52,
-              height: 52,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _fallback(),
-            ),
-          );
-        }
-      } catch (_) {
-        return _fallback();
-      }
-    }
-    final url = photoUrl.trim();
-    if (url.startsWith('https://')) {
-      return ClipOval(
-        child: Image.network(
-          url,
-          width: 52,
-          height: 52,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _fallback(),
-        ),
-      );
-    }
-    return _fallback();
-  }
-}
-
 class _DetailRow extends StatelessWidget {
   const _DetailRow({
     required this.label,
     required this.value,
     this.onTap,
     this.trailingIcon,
+    this.singleLineFit = false,
+    this.labelWidth = 116,
   });
 
   final String label;
   final String value;
   final VoidCallback? onTap;
   final IconData? trailingIcon;
+  final bool singleLineFit;
+  final double labelWidth;
 
   @override
   Widget build(BuildContext context) => InkWell(
@@ -902,26 +882,44 @@ class _DetailRow extends StatelessWidget {
           child: Row(
             children: [
               SizedBox(
-                width: 116,
+                width: labelWidth,
                 child: Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12.8,
                     color: CuPalette.secondaryLabel(context),
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  value,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: CuPalette.label(context),
-                  ),
-                ),
+                child: singleLineFit
+                    ? FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: TextStyle(
+                            fontSize: 13.2,
+                            fontWeight: FontWeight.w600,
+                            color: CuPalette.label(context),
+                          ),
+                        ),
+                      )
+                    : Text(
+                        value,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: CuPalette.label(context),
+                        ),
+                      ),
               ),
               if (trailingIcon != null) ...[
                 const SizedBox(width: 6),

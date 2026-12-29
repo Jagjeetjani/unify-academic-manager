@@ -18,38 +18,57 @@ Color marksScoreColor(BuildContext context, double pct) {
 }
 
 /// Formats a subject's full name into a clean, human-readable perimeter label
-/// without ever emitting course codes or ugly mid-word truncations.
+/// without ever emitting course codes, orphan suffixes (`- I`), or mid-word clips.
 String formatPetalLabel(String fullName) {
   var s = fullName.trim().replaceAll(RegExp(r'\s+'), ' ');
   if (s.isEmpty) return 'Subject';
 
+  // Always strip trailing Roman/numeric part suffixes so "- I" never wraps onto its own line.
+  s = s
+      .replaceFirst(RegExp(r'\s*[-–:]\s*(?:I{1,3}|IV|V|VI|\d+)$', caseSensitive: false), '')
+      .replaceFirst(RegExp(r'\s*\((?:I{1,3}|IV|V|VI|\d+)\)$', caseSensitive: false), '')
+      .trim();
+
   final lower = s.toLowerCase();
   if (lower.startsWith('universal human values')) return 'Ethics & Values';
   if (lower.contains('critical enquiry') && lower.contains('research')) {
-    return 'Research Methodology';
+    return 'Research Methods';
   }
   if (lower.contains('probability') && lower.contains('statistic')) {
-    return 'Probability & Stats';
+    return 'Prob. & Stats';
   }
-  if (lower.contains('database management system')) {
-    return 'Database Management';
+  if (lower.contains('database management system')) return 'DBMS';
+  if (lower.contains('object oriented') || lower.contains('object-oriented')) {
+    return 'OOP';
   }
-  if (lower.contains('entrepreneurship mindset')) return 'Entrepreneurship';
-  if (lower.contains('design') && lower.contains('algorithms')) {
+  if (lower.contains('organization') && lower.contains('architecture')) {
+    return 'Comp. Org.';
+  }
+  if (lower.contains('data structure') && lower.contains('algorithm')) {
+    return 'DSA';
+  }
+  if (lower.contains('design') && lower.contains('algorithm')) {
     return 'Algorithm Design';
   }
-
-  // Strip trailing Roman / numeric part suffixes only for long names.
-  if (s.length > 18) {
-    s = s.replaceFirst(RegExp(r'\s*[-–]\s*(?:I{1,3}|IV|V|\d+)$'), '').trim();
+  if (lower.contains('operating system')) return 'OS';
+  if (lower.contains('computer network')) return 'Comp. Networks';
+  if (lower.contains('software engineering')) return 'Software Engg.';
+  if (lower.contains('discrete math')) return 'Discrete Maths';
+  if (lower.contains('theory of computation')) return 'Theory of Comp.';
+  if (lower.contains('entrepreneurship mindset')) return 'Entrepreneurship';
+  if (lower.contains('artificial intelligence')) return 'AI';
+  if (lower.contains('machine learning')) return 'Machine Learning';
+  if (lower.contains('digital electronics')) return 'Digital Elec.';
+  if (lower.contains('full stack') || lower.contains('web development')) {
+    return 'Web Dev.';
   }
-  if (s.length > 18) {
-    s = s.replaceAll(RegExp(r'\s+and\s+', caseSensitive: false), ' & ');
-  }
 
-  if (s.length > 22) {
+  s = s.replaceAll(RegExp(r'\s+and\s+', caseSensitive: false), ' & ');
+
+  if (s.length > 16) {
     const replacements = <String, String>{
       'Computer': 'Comp.',
+      'Organization': 'Org.',
       'Programming': 'Prog.',
       'Engineering': 'Engg.',
       'Management': 'Mgmt.',
@@ -59,8 +78,11 @@ String formatPetalLabel(String fullName) {
       'Architecture': 'Arch.',
       'Intelligence': 'Intel.',
       'Technology': 'Tech.',
+      'Systems': 'Sys.',
+      'Applications': 'Apps',
       'Introduction to': 'Intro to',
       'Fundamentals of': 'Fundamentals',
+      'Principles of': 'Principles',
     };
     for (final entry in replacements.entries) {
       s = s.replaceAll(
@@ -259,9 +281,9 @@ class _PolarPetalChartState extends State<PolarPetalChart>
         final width = constraints.maxWidth.isFinite && constraints.maxWidth > 0
             ? constraints.maxWidth
             : 300.0;
-        final labelReserve = (width * 0.245).clamp(72.0, 96.0);
-        final outerRadius = ((width - labelReserve * 2) / 2).clamp(64.0, 96.0);
-        final hubRadius = (outerRadius * 0.35).clamp(27.0, 36.0);
+        final labelReserve = (width * 0.26).clamp(78.0, 104.0);
+        final outerRadius = ((width - labelReserve * 2) / 2).clamp(60.0, 92.0);
+        final hubRadius = (outerRadius * 0.35).clamp(26.0, 35.0);
         final chartHeight = (outerRadius + 14 + 44) * 2;
         final center = Offset(width / 2, chartHeight / 2);
 
@@ -534,18 +556,18 @@ class _PolarPetalPainter extends CustomPainter {
           ? TextAlign.left
           : (cosA < -0.28 ? TextAlign.right : TextAlign.center);
       final maxLabelW = (textAlign == TextAlign.center
-              ? (size.width * 0.34)
+              ? (size.width * 0.36)
               : (cosA > 0
-                  ? (size.width - leaderEnd.dx - 7)
-                  : (leaderEnd.dx - 7)))
-          .clamp(58.0, 96.0);
+                  ? (size.width - leaderEnd.dx - 6)
+                  : (leaderEnd.dx - 6)))
+          .clamp(62.0, 102.0);
 
       final shortName = formatPetalLabel(m.subjectName);
       final nameTp = TextPainter(
         text: TextSpan(
           text: shortName,
           style: TextStyle(
-            fontSize: selWeight > 0.5 ? 10.8 : 10.2,
+            fontSize: selWeight > 0.5 ? 10.4 : 9.8,
             fontWeight: selWeight > 0.5 ? FontWeight.w700 : FontWeight.w500,
             color: selWeight > 0.5 ? labelColor : secondaryColor,
             height: 1.15,
@@ -746,6 +768,7 @@ class _PolarPetalPainter extends CustomPainter {
     }
 
     // 3. Soft translucent overlay of the 80% Target dashed ring so it reads through petals.
+    // The "80% Target" label itself lives cleanly in the card legend below so it never overlaps wedges.
     _drawDashedCircle(
       canvas,
       center,
@@ -757,43 +780,7 @@ class _PolarPetalPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round,
     );
 
-    // 4. Tiny "80% Target" caption along upper-right gap
-    if (bloomProgress > 0.4) {
-      const capAngle = -math.pi * 0.25;
-      final capPos = Offset(
-        center.dx + math.cos(capAngle) * r80,
-        center.dy + math.sin(capAngle) * r80,
-      );
-      final capTp = TextPainter(
-        text: TextSpan(
-          text: '80% Target',
-          style: TextStyle(
-            fontSize: 9.0,
-            fontWeight: FontWeight.w700,
-            color: secondaryColor,
-            letterSpacing: 0.1,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-
-      final pillRect = Rect.fromCenter(
-        center: capPos,
-        width: capTp.width + 8,
-        height: capTp.height + 3,
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(pillRect, const Radius.circular(6)),
-        Paint()..color = cardColor.withValues(alpha: isDark ? 0.88 : 0.92),
-      );
-      capTp.paint(
-        canvas,
-        Offset(pillRect.left + 4, pillRect.top + 1.5),
-      );
-    }
-
-    // 5. Leader lines & crisp 2-line perimeter labels
+    // 4. Leader lines & crisp 2-line perimeter labels
     for (final d in labelDrafts) {
       final selWeight = _selectionWeightFor(marks[d.index].subjectCode);
       final linePaint = Paint()

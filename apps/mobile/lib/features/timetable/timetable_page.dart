@@ -90,7 +90,17 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         .where((s) => s.dayOfWeek == _selectedDay)
         .toList()
       ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
-    final mergedSlots = mergeConsecutiveSlots(dayRawSlots);
+    // Keep every CUIMS period separate (1:1 card per slot matching header class count).
+    final daySlots = [
+      for (final s in dayRawSlots)
+        MergedTimetableSlot(
+          entries: [s],
+          startMinutes: s.startMinutes,
+          endMinutes: s.endMinutes,
+          startTime: s.startTime,
+          endTime: s.endTime,
+        ),
+    ];
 
     return Scaffold(
       appBar: AppBar(
@@ -220,7 +230,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                     child: KeyedSubtree(
                       key: ValueKey('tt-day-$_selectedDay'),
                       child: _buildDaySchedule(
-                        mergedSlots,
+                        daySlots,
                         attendance: snap.attendance,
                         targetPercent: prefs.targetAttendance,
                         subjectGoals: prefs.subjectGoals,
@@ -533,7 +543,6 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       children: days.map((d) {
         final rawSlots = all.where((s) => s.dayOfWeek == d).toList()
           ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
-        final merged = mergeConsecutiveSlots(rawSlots);
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: CuGroupedCard(
@@ -567,12 +576,12 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                     ),
                   ],
                 ),
-                if (merged.isNotEmpty) ...[
+                if (rawSlots.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
-                    children: merged
+                    children: rawSlots
                         .map((s) => Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 8,
@@ -587,8 +596,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                               ),
                               child: Text(
                                 '${formatClassTime(s.startTime, use24Hour: use24Hour)} '
-                                '${s.subjectName.split(" ").first} (${formatRoomLabel(s.room)})'
-                                '${s.isMerged ? " · ${s.slotCount}×" : ""}',
+                                '${s.subjectName.split(" ").first} (${formatRoomLabel(s.room)})',
                                 style: const TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,

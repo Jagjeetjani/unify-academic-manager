@@ -315,7 +315,9 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
         : 'Hostel Meal Pass';
     final mealPillText = meal.isActive
         ? '${meal.mealName} · ${meal.remainingLabel}'
-        : 'Next · ${meal.nextMealLabel} ${meal.nextMealTime}';
+        : (meal.isTomorrow
+            ? 'Tomorrow · ${meal.nextMealLabel} ${meal.nextMealTime}'
+            : 'Next · ${meal.nextMealLabel} ${meal.nextMealTime}');
     final mealColor =
         meal.isActive ? CuPalette.green(context) : CuPalette.blue(context);
     final tokenStatusText = hasValidToken
@@ -678,7 +680,9 @@ class _MessPassSheetState extends ConsumerState<MessPassSheet>
                               Text(
                                 meal.isActive
                                     ? 'ON THE MENU · ${meal.mealName.toUpperCase()}'
-                                    : 'NEXT ON MENU · ${meal.nextMealLabel.toUpperCase()}',
+                                    : (meal.isTomorrow
+                                        ? 'TOMORROW · ${meal.nextMealLabel.toUpperCase()}'
+                                        : 'NEXT ON MENU · ${meal.nextMealLabel.toUpperCase()}'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(

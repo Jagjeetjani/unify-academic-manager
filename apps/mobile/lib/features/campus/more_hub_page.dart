@@ -1,16 +1,18 @@
-import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:local_db/local_db.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
+import '../../core/widgets/cached_student_avatar.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../mess/mess_menu_models.dart';
 import '../mess/mess_pass_helpers.dart';
 import '../mess/mess_pass_sheet.dart';
 import '../mess/weekly_mess_menu_sheet.dart';
 import '../shell/main_shell.dart';
+import 'campus_shared.dart';
+import 'profile_id_card_page.dart';
 
 class MoreHubPage extends ConsumerWidget {
   const MoreHubPage({super.key});
@@ -35,11 +37,14 @@ class MoreHubPage extends ConsumerWidget {
       use24Hour: prefs.use24HourTime,
       messMenu: state.messMenu,
     );
+    final receiptCount = filterDownloadableReceipts(snap?.feeSummary).length;
     final messSubtitle = prefs.isDayScholar
         ? 'Hostel residents only'
         : (meal.isActive
-            ? '${meal.mealName} · ${meal.remainingLabel}${prefs.messMaxBrightness ? ' · Auto-brightness' : ''}'
-            : 'Next: ${meal.nextMealLabel} ${meal.nextMealTime}${prefs.messMaxBrightness ? ' · Auto-brightness' : ''}');
+            ? '${meal.mealName} · ${meal.remainingLabel}'
+            : (meal.isTomorrow
+                ? 'Tomorrow: ${meal.nextMealLabel} · ${meal.nextMealTime}'
+                : 'Next: ${meal.nextMealLabel} · ${meal.nextMealTime}'));
     final settingsSubtitle =
         '${_themeLabel(prefs.themeChoice)} · ${prefs.use24HourTime ? '24h' : '12h'} · Sync & Backup';
 
@@ -50,7 +55,7 @@ class MoreHubPage extends ConsumerWidget {
           padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
           children: [
             Text(
-              'Campus',
+              'More',
               style: CuType.largeTitle.copyWith(
                 color: CuPalette.label(context),
               ),
@@ -62,10 +67,13 @@ class MoreHubPage extends ConsumerWidget {
               _DigitalIdPreviewCard(
                 name: profile.name,
                 uid: profile.uid,
-                program: profile.program.isNotEmpty
-                    ? profile.program
-                    : profile.section,
+                program: cleanProgramLabel(
+                  profile.program.isNotEmpty
+                      ? profile.program
+                      : profile.section,
+                ),
                 photoBase64: profile.photoBase64,
+                photoUrl: profile.photoUrl,
                 masked: prefs.hideCgpa,
                 onTap: () => context.push('/profile'),
               ),
@@ -180,7 +188,7 @@ class MoreHubPage extends ConsumerWidget {
                   badgeColor: CuPalette.orange(context),
                   title: 'Weekly Mess Menu',
                   subtitle: state.messMenu?.weekOf.isNotEmpty == true
-                      ? 'Week of ${state.messMenu!.weekOf}'
+                      ? formatFriendlyWeekOf(state.messMenu!.weekOf)
                       : 'View daily meals',
                   onTap: () => showWeeklyMessMenuSheet(context),
                 ),
@@ -188,9 +196,7 @@ class MoreHubPage extends ConsumerWidget {
                   icon: Icons.receipt_long_rounded,
                   badgeColor: CuPalette.teal(context),
                   title: 'Fees & Receipts',
-                  trailingText: (snap?.feeSummary?.receipts.length ?? 0) > 0
-                      ? '${snap!.feeSummary!.receipts.length}'
-                      : null,
+                  trailingText: receiptCount > 0 ? '$receiptCount' : null,
                   onTap: () => context.push('/fees'),
                 ),
               ],
@@ -217,12 +223,6 @@ class MoreHubPage extends ConsumerWidget {
                       ? '${snap!.courses.length}'
                       : null,
                   onTap: () => context.push('/courses'),
-                ),
-                _CampusRow(
-                  icon: Icons.restaurant_menu_rounded,
-                  badgeColor: CuPalette.orange(context),
-                  title: 'Hostel & Mess',
-                  onTap: () => context.push('/hostel'),
                 ),
                 _CampusRow(
                   icon: Icons.task_alt_rounded,
@@ -274,6 +274,7 @@ class _DigitalIdPreviewCard extends StatelessWidget {
     required this.uid,
     required this.program,
     required this.photoBase64,
+    this.photoUrl = '',
     required this.masked,
     required this.onTap,
   });
@@ -282,53 +283,9 @@ class _DigitalIdPreviewCard extends StatelessWidget {
   final String uid;
   final String program;
   final String photoBase64;
+  final String photoUrl;
   final bool masked;
   final VoidCallback onTap;
-
-  String _initials() {
-    final parts =
-        name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
-    if (parts.isEmpty) return 'CU';
-    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-  }
-
-  Widget _avatar() {
-    final b64 = photoBase64.trim();
-    if (b64.isNotEmpty) {
-      try {
-        final cleaned = b64.contains(',') ? b64.split(',').last : b64;
-        final Uint8List bytes = base64Decode(cleaned);
-        if (bytes.isNotEmpty) {
-          return ClipOval(
-            child: Image.memory(
-              bytes,
-              width: 44,
-              height: 44,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _fallback(),
-            ),
-          );
-        }
-      } catch (_) {
-        return _fallback();
-      }
-    }
-    return _fallback();
-  }
-
-  Widget _fallback() => CircleAvatar(
-        radius: 22,
-        backgroundColor: Colors.white.withValues(alpha: 0.16),
-        child: Text(
-          _initials(),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -376,7 +333,14 @@ class _DigitalIdPreviewCard extends StatelessWidget {
             ),
             child: Row(
               children: [
-                _avatar(),
+                CachedStudentAvatar(
+                  name: name,
+                  photoBase64: photoBase64,
+                  photoUrl: photoUrl,
+                  size: 44,
+                  fallbackBgColor: Colors.white.withValues(alpha: 0.16),
+                  fontSize: 15,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(

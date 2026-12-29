@@ -381,7 +381,26 @@ class _ExamCard extends StatelessWidget {
                         ),
                         if (isCompleted) ...[
                           const SizedBox(width: 6),
-                          StatusPill(label: 'Completed ✓', color: green),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: green.withValues(
+                                alpha: isDark ? 0.22 : 0.12,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'Completed ✓',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: green,
+                              ),
+                            ),
+                          ),
                         ] else if (!isNextExam && item.dayDiff != null) ...[
                           const SizedBox(width: 6),
                           StatusPill(
@@ -393,7 +412,7 @@ class _ExamCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Wrap(
-                      spacing: 6,
+                      spacing: 5,
                       runSpacing: 3,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
@@ -403,29 +422,25 @@ class _ExamCard extends StatelessWidget {
                           color: secondary,
                         ),
                         Text(
-                          timeLabel,
+                          [
+                            timeLabel,
+                            if (e.subjectCode.trim().isNotEmpty)
+                              e.subjectCode.trim(),
+                            mode,
+                          ].join(' · '),
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w500,
                             color: secondary,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
-                        if (e.subjectCode.trim().isNotEmpty)
-                          Text(
-                            '· ${e.subjectCode.trim()}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: CuPalette.tertiaryLabel(context),
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          ),
                       ],
                     ),
-                    const SizedBox(height: 9),
+                    const SizedBox(height: 8),
                     Wrap(
                       spacing: 6,
-                      runSpacing: 6,
+                      runSpacing: 5,
                       children: [
                         if (stageBadge.stage.isNotEmpty)
                           _MetaChip(
@@ -457,13 +472,6 @@ class _ExamCard extends StatelessWidget {
                             label: slotChip,
                             color: orange,
                           ),
-                        _MetaChip(
-                          icon: mode == 'CBT'
-                              ? Icons.laptop_mac_rounded
-                              : Icons.edit_note_rounded,
-                          label: mode,
-                          color: mode == 'CBT' ? indigo : secondary,
-                        ),
                       ],
                     ),
                   ],

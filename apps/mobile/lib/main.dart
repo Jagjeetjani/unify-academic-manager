@@ -6,6 +6,7 @@ import 'package:local_db/local_db.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/state/app_controller.dart';
+import 'core/widgets/cached_student_avatar.dart';
 import 'core/widgets/unify_logo.dart';
 import 'features/auth/boot_splash_page.dart';
 
@@ -90,6 +91,14 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
     if (!_logoPrecached) {
       _logoPrecached = true;
       precacheImage(const AssetImage(UnifyLogoMark.assetPath), context);
+      final prof = ref.read(appControllerProvider).snapshot?.profile;
+      if (prof != null) {
+        CachedStudentAvatar.precachePhoto(
+          context,
+          photoBase64: prof.photoBase64,
+          photoUrl: prof.photoUrl,
+        );
+      }
     }
   }
 
@@ -131,6 +140,22 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
     final darkTheme =
         choice == AppThemeChoice.amoled ? CuTheme.amoled() : CuTheme.dark();
     final themeMode = CuTheme.themeModeFor(choice);
+
+    ref.listen<String>(
+      appControllerProvider.select(
+        (s) =>
+            '${s.snapshot?.profile.photoBase64 ?? ''}|${s.snapshot?.profile.photoUrl ?? ''}',
+      ),
+      (_, next) {
+        final prof = ref.read(appControllerProvider).snapshot?.profile;
+        if (prof == null || !mounted) return;
+        CachedStudentAvatar.precachePhoto(
+          context,
+          photoBase64: prof.photoBase64,
+          photoUrl: prof.photoUrl,
+        );
+      },
+    );
 
     return MaterialApp.router(
       title: 'Unify',

@@ -95,15 +95,26 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
     );
   }
 
+  String _humanSessionLabel(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty) return '';
+    // Suppress raw internal numeric session codes such as "Session 26271" or "26271".
+    if (RegExp(r'^(?:session\s*)?\d{4,}$', caseSensitive: false).hasMatch(clean)) {
+      return '';
+    }
+    return clean;
+  }
+
   @override
   Widget build(BuildContext context) {
     final avgPct = _computeWeightedAverage();
-    final totalExams =
+    final totalAssessments =
         widget.marks.fold<int>(0, (sum, m) => sum + m.components.length);
     final isDark = CuPalette.isDark(context);
     final highest = _highestSubject();
     final lowest = _lowestSubject();
     final selected = _resolvedSelected();
+    final sessionLabel = _humanSessionLabel(widget.sessionLabel);
     final heroColor = widget.blurred
         ? CuPalette.label(context)
         : marksScoreColor(context, avgPct);
@@ -165,7 +176,7 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (widget.sessionLabel.isNotEmpty)
+                      if (sessionLabel.isNotEmpty)
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 9,
@@ -177,7 +188,7 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
-                            widget.sessionLabel,
+                            sessionLabel,
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -188,10 +199,10 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
                             ),
                           ),
                         ),
-                      if (widget.sessionLabel.isNotEmpty)
+                      if (sessionLabel.isNotEmpty)
                         const SizedBox(height: 3),
                       Text(
-                        '${widget.marks.length} Subject${widget.marks.length == 1 ? '' : 's'} · $totalExams Exam${totalExams == 1 ? '' : 's'}',
+                        '${widget.marks.length} Subject${widget.marks.length == 1 ? '' : 's'} · $totalAssessments Assessment${totalAssessments == 1 ? '' : 's'}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -221,7 +232,7 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
 
           // Nightingale Polar Petal Rose Chart (minimal side padding for crisp 360dp labels)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
             child: PolarPetalChart(
               marks: widget.marks,
               averagePercentage: avgPct,
@@ -229,6 +240,44 @@ class _InternalStandingCardState extends State<InternalStandingCard> {
               topSubjectCode: highest?.subjectCode,
               blurred: widget.blurred,
               onSelectPetal: (code) => setState(() => _selectedPetalCode = code),
+            ),
+          ),
+
+          // Non-overlapping dashed target ring legend cleanly below the chart
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 18,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (var i = 0; i < 3; i++)
+                        Container(
+                          width: 4.5,
+                          height: 1.5,
+                          decoration: BoxDecoration(
+                            color: CuPalette.secondaryLabel(context)
+                                .withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '80% Target',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: CuPalette.secondaryLabel(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
             ),
           ),
 
@@ -356,8 +405,8 @@ class _SelectionDetailPill extends StatelessWidget {
                         ),
                         TextSpan(
                           text: blurred
-                              ? ' · ••% · $examCount exam${examCount == 1 ? '' : 's'}'
-                              : ' · ${marks.percentage.toStringAsFixed(1)}% · $examCount exam${examCount == 1 ? '' : 's'}',
+                              ? ' · ••% · $examCount assessment${examCount == 1 ? '' : 's'}'
+                              : ' · ${marks.percentage.toStringAsFixed(1)}% · $examCount assessment${examCount == 1 ? '' : 's'}',
                         ),
                       ],
                     ),

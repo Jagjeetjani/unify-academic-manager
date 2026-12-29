@@ -293,7 +293,7 @@ class _WeeklyMessMenuSheetState extends ConsumerState<WeeklyMessMenuSheet> {
     final dayMenu = menu?.dayForKey(dayKey);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final subtitle = (menu != null && menu.weekOf.isNotEmpty)
-        ? 'Week of ${menu.weekOf}'
+        ? formatFriendlyWeekOf(menu.weekOf)
         : 'Weekly Hostel Menu';
 
     return Container(

@@ -284,6 +284,19 @@ MealMenuItem? resolveMealItem(
   return item.isNotEmpty ? item : null;
 }
 
+/// Formats an ISO week-start date (e.g. `"2026-12-28"`) cleanly as `"Week of 28 Dec"`.
+String formatFriendlyWeekOf(String raw) {
+  final clean = raw.trim();
+  if (clean.isEmpty) return '';
+  final parsed = DateTime.tryParse(clean);
+  if (parsed == null) return 'Week of $clean';
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  return 'Week of ${parsed.day} ${months[parsed.month - 1]}';
+}
+
 /// Returns `true` when [fetchedAtIso] parses cleanly and is younger than [ttl].
 bool isMessMenuCacheFresh(
   String fetchedAtIso, {

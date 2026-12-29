@@ -305,7 +305,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Live Mess Meal Code'), findsNothing);
-    expect(find.text('Week of 2026-12-28'), findsOneWidget);
+    expect(find.text('Week of 28 Dec'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
