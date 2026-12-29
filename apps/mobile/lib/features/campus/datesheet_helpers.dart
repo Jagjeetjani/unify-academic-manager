@@ -70,8 +70,10 @@ const _kStopwords = <String>{
 const _kBoilerplateRejectKeywords = <String>[
   'pending documents',
   'document remarks',
-  'migration certificate',
+  'migration',
   'scholarship',
+  'hostel',
+  'library',
   'character certificate',
   'submit your documents',
   'verification of documents',
@@ -84,6 +86,8 @@ const _kExamContextKeywords = <String>[
   'seating',
   'room',
   'venue',
+  'hall',
+  'lab',
   'reporting',
   'date sheet',
   'datesheet',
@@ -92,10 +96,128 @@ const _kExamContextKeywords = <String>[
   'cbt',
 ];
 
+const _kMonthNames = <String, int>{
+  'jan': 1,
+  'january': 1,
+  'feb': 2,
+  'february': 2,
+  'mar': 3,
+  'march': 3,
+  'apr': 4,
+  'april': 4,
+  'may': 5,
+  'jun': 6,
+  'june': 6,
+  'jul': 7,
+  'july': 7,
+  'aug': 8,
+  'august': 8,
+  'sep': 9,
+  'sept': 9,
+  'september': 9,
+  'oct': 10,
+  'october': 10,
+  'nov': 11,
+  'november': 11,
+  'dec': 12,
+  'december': 12,
+};
+
+/// Parses CUIMS exam date strings (`"10 Dec 2026"`, `"08 Dec\n2026"`,
+/// `"28 November 2026"`, `dd-MM-yyyy`, `dd/MM/yyyy`, ISO `yyyy-MM-dd`)
+/// stripping `\r`, `\n`, `\t`, and `\u00A0`.
+DateTime? parseExamDateOnly(String raw) {
+  final rawDate = raw
+      .replaceAll('\u00A0', ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (rawDate.isEmpty ||
+      rawDate.toUpperCase() == 'TBA' ||
+      rawDate == '-' ||
+      rawDate == '--') {
+    return null;
+  }
+
+  final iso = DateTime.tryParse(rawDate);
+  if (iso != null) return DateTime(iso.year, iso.month, iso.day);
+
+  // Match "10 Dec 2026" / "8 December 2026" / "10-Dec-2026"
+  final textMonth = RegExp(
+    r'^(\d{1,2})[\s\-/]+([A-Za-z]{3,9})[\s,\-/]+(\d{4})$',
+    caseSensitive: false,
+  ).firstMatch(rawDate);
+  if (textMonth != null) {
+    final d = int.tryParse(textMonth.group(1)!);
+    final mo = _kMonthNames[textMonth.group(2)!.toLowerCase()];
+    final y = int.tryParse(textMonth.group(3)!);
+    if (d != null && mo != null && y != null && d >= 1 && d <= 31) {
+      return DateTime(y, mo, d);
+    }
+  }
+
+  final numeric = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$')
+      .firstMatch(rawDate);
+  if (numeric != null) {
+    final d = int.tryParse(numeric.group(1)!);
+    final mo = int.tryParse(numeric.group(2)!);
+    final y = int.tryParse(numeric.group(3)!);
+    if (d != null && mo != null && y != null && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return DateTime(y, mo, d);
+    }
+  }
+  return null;
+}
+
+/// Parses an exam's date + start time into a local `DateTime`.
+DateTime? parseExamStartDateTime(ExamScheduleEntry e) {
+  final base = parseExamDateOnly(e.date);
+  if (base == null) return null;
+
+  var startMins = 9 * 60 + 30;
+  final slot = e.timeSlot
+      .replaceAll('\u00A0', ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final tMatch = RegExp(
+    r'(\d{1,2}:\d{2}\s*(?:AM|PM)?)',
+    caseSensitive: false,
+  ).firstMatch(slot);
+  if (tMatch != null) {
+    startMins = parseTimeMinutes(tMatch.group(1)!);
+  }
+  return DateTime(
+    base.year,
+    base.month,
+    base.day,
+    startMins ~/ 60,
+    startMins % 60,
+  );
+}
+
+/// Splits formatted `ExamScheduleEntry.category` (`"Final"`, `"MST-1"`,
+/// `"Final · Reappear"`, `"Reappear"`) into crisp stage & qualifier badges.
+({String stage, String qualifier}) parseExamStageBadge(String rawCategory) {
+  final clean = rawCategory
+      .replaceAll('\u00A0', ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (clean.isEmpty || clean == '-') return (stage: '', qualifier: '');
+  final parts = clean
+      .split('·')
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.length >= 2) {
+    return (stage: parts[0], qualifier: parts[1]);
+  }
+  return (stage: parts.first, qualifier: '');
+}
+
 /// Formats ALL CAPS CUIMS exam names into crisp Title Case while preserving
 /// academic acronyms (`II`, `III`, `AI`, `ML`, `OS`, `DBMS`, `OOP`, `CBT`).
 String formatExamTitleCase(String raw) {
-  final trimmed = raw.replaceAll('\u00A0', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  final trimmed =
+      raw.replaceAll('\u00A0', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   if (trimmed.isEmpty) return '';
   final words = trimmed.split(' ');
   final out = <String>[];
@@ -130,7 +252,8 @@ String formatExamTime12Hour(String timeSlot) {
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
   if (raw.isEmpty || raw == '-') return 'Time TBA';
-  final parts = raw.split(RegExp(r'\s*[-–—]\s*|\s+to\s+', caseSensitive: false));
+  final parts =
+      raw.split(RegExp(r'\s*[-–—]\s*|\s+to\s+', caseSensitive: false));
   final cleanParts = parts.where((p) => p.trim().isNotEmpty).toList();
   if (cleanParts.length >= 2) {
     final s = formatClassTime(cleanParts[0].trim(), use24Hour: false);
@@ -170,7 +293,6 @@ String formatExamBlock(String venue) {
     return '';
   }
 
-  // Strip wrapper phrases like "Online Exam Link (...)"
   final stripped = clean
       .replaceAll(RegExp(r'online\s+exam\s+link', caseSensitive: false), '')
       .replaceAll(RegExp(r'[()]'), '')
@@ -202,21 +324,40 @@ String examModeLabel(ExamScheduleEntry e) {
   return 'Offline';
 }
 
-/// Structured match extracted conservatively from CUIMS `Important Message`.
+/// Structured match extracted silently from CUIMS `Important Message` items.
 class ExamRoomMatch {
   const ExamRoomMatch({
     required this.rooms,
+    this.labelPrefix = 'Room',
     this.block = '',
     this.sourceMessage = '',
+    this.confidence = 0,
   });
 
-  /// Extracted room numbers/labels (e.g. `['305']` or `['305', '306']`).
+  /// Extracted room/hall/lab numbers or identifiers (e.g. `['305']`).
   final List<String> rooms;
+  /// Display prefix (`'Room'`, `'Hall'`, or `'Lab'`).
+  final String labelPrefix;
   /// Optional block override like `'Block B4'`.
   final String block;
   final String sourceMessage;
+  final int confidence;
 
-  String get roomChipLabel => rooms.isEmpty ? '' : 'Room ${rooms.join(', ')}';
+  String get roomChipLabel =>
+      rooms.isEmpty ? '' : '$labelPrefix ${rooms.join(', ')}';
+}
+
+/// Returns the user-facing room status chip label for Date Sheet, Home hero,
+/// and Exam Reminders: confirmed room label when matched, `'Room: TBA'` for
+/// upcoming/unannounced exams, or empty string for completed exams without a match.
+String examRoomDisplayLabel(
+  ExamRoomMatch? match, {
+  required bool isCompleted,
+}) {
+  if (match != null && match.roomChipLabel.isNotEmpty) {
+    return match.roomChipLabel;
+  }
+  return isCompleted ? '' : 'Room: TBA';
 }
 
 String _normalizeCode(String code) =>
@@ -228,7 +369,6 @@ List<String> _splitIntoSegments(List<String> messages) {
     final normalized =
         msg.replaceAll('\u00A0', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     if (normalized.isEmpty) continue;
-    // Split numbered items first, then sentence/semicolon boundaries.
     final numbered = normalized.split(RegExp(r'(?=(?:^|\s)\d+\.\s+)'));
     for (final item in numbered) {
       final cleaned = item.replaceFirst(RegExp(r'^\d+\.\s*'), '').trim();
@@ -238,7 +378,6 @@ List<String> _splitIntoSegments(List<String> messages) {
         final t = c.trim();
         if (t.length >= 8) segments.add(t);
       }
-      // Keep full numbered item as fallback if room sits across two sentences.
       if (clauses.length > 1) {
         segments.add(cleaned);
       }
@@ -249,7 +388,9 @@ List<String> _splitIntoSegments(List<String> messages) {
 
 bool _isBoilerplateMessage(String text) {
   final low = text.toLowerCase();
-  return _kBoilerplateRejectKeywords.any((kw) => low.contains(kw));
+  if (_kBoilerplateRejectKeywords.any((kw) => low.contains(kw))) return true;
+  if (RegExp(r'\bfees?\b').hasMatch(low)) return true;
+  return false;
 }
 
 bool isExamRelatedMessage(String text) {
@@ -258,27 +399,52 @@ bool isExamRelatedMessage(String text) {
   return _kExamContextKeywords.any((kw) => low.contains(kw));
 }
 
-List<String> _extractRooms(String segment) {
-  final rooms = <String>[];
-  final seen = <String>{};
-  final pattern = RegExp(
-    r'(?:room\s*(?:no\.?|number)?|r\.?\s*no\.?)\s*[-:]?\s*([A-Za-z0-9-]+(?:\s*(?:,|&|and|/)\s*[A-Za-z0-9-]+)*)',
-    caseSensitive: false,
-  );
-  for (final m in pattern.allMatches(segment)) {
-    final rawGroup = (m.group(1) ?? '').trim();
-    final parts = rawGroup.split(RegExp(r'\s*(?:,|&|and|/)\s*', caseSensitive: false));
-    for (final part in parts) {
-      final clean = part.replaceAll(RegExp(r'[.,;:)]+$'), '').trim();
-      if (clean.isNotEmpty &&
-          RegExp(r'\d').hasMatch(clean) &&
-          clean.length <= 10 &&
-          seen.add(clean.toUpperCase())) {
-        rooms.add(clean.toUpperCase());
+({String prefix, List<String> rooms})? _extractRooms(String segment) {
+  final patterns = <(String, RegExp)>[
+    (
+      'Room',
+      RegExp(
+        r'(?:room\s*(?:no\.?|number)?|r\.?\s*no\.?)\s*[-:]?\s*([A-Za-z0-9-]+(?:\s*(?:,|&|and|/)\s*[A-Za-z0-9-]+)*)',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      'Hall',
+      RegExp(
+        r'\bhall\s*(?:no\.?)?\s*[-:]?\s*([A-Za-z0-9-]+(?:\s*(?:,|&|and|/)\s*[A-Za-z0-9-]+)*)',
+        caseSensitive: false,
+      ),
+    ),
+    (
+      'Lab',
+      RegExp(
+        r'\blab\s*(?:no\.?)?\s*[-:]?\s*([A-Za-z0-9-]+(?:\s*(?:,|&|and|/)\s*[A-Za-z0-9-]+)*)',
+        caseSensitive: false,
+      ),
+    ),
+  ];
+
+  for (final (prefix, regex) in patterns) {
+    final rooms = <String>[];
+    final seen = <String>{};
+    for (final m in regex.allMatches(segment)) {
+      final rawGroup = (m.group(1) ?? '').trim();
+      final parts = rawGroup.split(
+        RegExp(r'\s*(?:,|&|and|/)\s*', caseSensitive: false),
+      );
+      for (final part in parts) {
+        final clean = part.replaceAll(RegExp(r'[.,;:)]+$'), '').trim();
+        if (clean.isNotEmpty &&
+            RegExp(r'\d').hasMatch(clean) &&
+            clean.length <= 10 &&
+            seen.add(clean.toUpperCase())) {
+          rooms.add(clean.toUpperCase());
+        }
       }
     }
+    if (rooms.isNotEmpty) return (prefix: prefix, rooms: rooms);
   }
-  return rooms;
+  return null;
 }
 
 String _extractBlockFromSegment(String segment) {
@@ -290,6 +456,58 @@ String _extractBlockFromSegment(String segment) {
   final id = m.group(1)!.replaceAll(RegExp(r'[.,;:)]+$'), '');
   if (id.isEmpty) return '';
   return 'Block ${id.toUpperCase()}';
+}
+
+class _ExtractedDate {
+  const _ExtractedDate({this.year, required this.month, required this.day});
+  final int? year;
+  final int month;
+  final int day;
+
+  bool matches(DateTime examDate) {
+    if (month != examDate.month || day != examDate.day) return false;
+    if (year != null && year != examDate.year) return false;
+    return true;
+  }
+}
+
+List<_ExtractedDate> _extractDatesFromSegment(String segment) {
+  final out = <_ExtractedDate>[];
+
+  // ISO yyyy-MM-dd
+  for (final m in RegExp(r'\b(\d{4})-(\d{1,2})-(\d{1,2})\b').allMatches(segment)) {
+    final y = int.tryParse(m.group(1)!);
+    final mo = int.tryParse(m.group(2)!);
+    final d = int.tryParse(m.group(3)!);
+    if (y != null && mo != null && d != null && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      out.add(_ExtractedDate(year: y, month: mo, day: d));
+    }
+  }
+
+  // Numeric dd-MM-yyyy or dd/MM/yyyy
+  for (final m in RegExp(r'\b(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b').allMatches(segment)) {
+    final d = int.tryParse(m.group(1)!);
+    final mo = int.tryParse(m.group(2)!);
+    final y = int.tryParse(m.group(3)!);
+    if (y != null && mo != null && d != null && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      out.add(_ExtractedDate(year: y, month: mo, day: d));
+    }
+  }
+
+  // Named month: "10 Dec 2026", "10-Dec-2026", or "10 Dec"
+  for (final m in RegExp(
+    r'\b(\d{1,2})[\s\-]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:[\s,\-]+(\d{4}))?\b',
+    caseSensitive: false,
+  ).allMatches(segment)) {
+    final d = int.tryParse(m.group(1)!);
+    final mo = _kMonthNames[m.group(2)!.toLowerCase()];
+    final y = m.group(3) != null ? int.tryParse(m.group(3)!) : null;
+    if (d != null && mo != null && d >= 1 && d <= 31) {
+      out.add(_ExtractedDate(year: y, month: mo, day: d));
+    }
+  }
+
+  return out;
 }
 
 bool _matchesSubjectName(String segmentLower, String subjectName) {
@@ -309,11 +527,20 @@ bool _matchesSubjectName(String segmentLower, String subjectName) {
   return hits >= 2 && (hits / tokens.length) >= 0.8;
 }
 
-/// Conservatively matches room allotments from CUIMS `Important Message` items
-/// keyed by normalized course code (`_normalizeCode(entry.subjectCode)`).
+/// Multi-signal room & block verifier from CUIMS `Important Message` items,
+/// keyed by normalized course code (`examMatchKey(entry)`).
 ///
-/// Strictly ignores `Pending Documents` / `Document Remarks` / boilerplate
-/// notices even when they mention `"Block"` or `"Room No."`.
+/// Signals:
+/// 1. Hard-rejects boilerplate (`pending documents`, `document remarks`,
+///    `migration`, `scholarship`, `hostel`, `fee`, `library`).
+/// 2. Subject Code / Course ID match (normalized, hyphens/spaces stripped).
+/// 3. Strong Subject Name match (significant-token overlap).
+/// 4. Exam Date check: conflicting date rejects the match; matching date boosts
+///    confidence.
+///
+/// Confirmed iff:
+/// `(codeMatch && !dateConflict) || (nameMatch && (dateMatch || explicitExamKeyword) && !dateConflict)`
+/// AND a room/hall/lab number is extracted.
 Map<String, ExamRoomMatch> matchExamRooms(
   List<ExamScheduleEntry> exams,
   List<String> messages,
@@ -325,26 +552,52 @@ Map<String, ExamRoomMatch> matchExamRooms(
   for (final exam in exams) {
     final normCode = _normalizeCode(exam.subjectCode);
     if (normCode.isEmpty) continue;
+    final examDate = parseExamDateOnly(exam.date);
 
+    ExamRoomMatch? best;
     for (final seg in segments) {
       if (_isBoilerplateMessage(seg)) continue;
       final segNormCode = _normalizeCode(seg);
       final segLower = seg.toLowerCase();
 
       final codeMatch = normCode.length >= 5 && segNormCode.contains(normCode);
-      final hasExamCtx = _kExamContextKeywords.any((kw) => segLower.contains(kw));
-      final nameMatch = hasExamCtx && _matchesSubjectName(segLower, exam.subjectName);
+      final hasExamCtx =
+          _kExamContextKeywords.any((kw) => segLower.contains(kw));
+      final nameMatch = _matchesSubjectName(segLower, exam.subjectName);
 
-      if (!codeMatch && !nameMatch) continue;
-      final rooms = _extractRooms(seg);
-      if (rooms.isEmpty) continue;
-      final block = _extractBlockFromSegment(seg);
-      out[normCode] = ExamRoomMatch(
-        rooms: rooms,
-        block: block,
-        sourceMessage: seg,
-      );
-      break;
+      final segDates = _extractDatesFromSegment(seg);
+      var dateMatch = false;
+      var dateConflict = false;
+      if (examDate != null && segDates.isNotEmpty) {
+        dateMatch = segDates.any((d) => d.matches(examDate));
+        dateConflict = !dateMatch;
+      }
+
+      final confirmed = (codeMatch && !dateConflict) ||
+          (nameMatch && (dateMatch || hasExamCtx) && !dateConflict);
+      if (!confirmed) continue;
+
+      final extracted = _extractRooms(seg);
+      if (extracted == null) continue;
+
+      final confidence = (codeMatch ? 10 : 0) +
+          (nameMatch ? 6 : 0) +
+          (dateMatch ? 4 : 0) +
+          (hasExamCtx ? 2 : 0);
+
+      if (best == null || confidence > best.confidence) {
+        best = ExamRoomMatch(
+          rooms: extracted.rooms,
+          labelPrefix: extracted.prefix,
+          block: _extractBlockFromSegment(seg),
+          sourceMessage: seg,
+          confidence: confidence,
+        );
+      }
+    }
+
+    if (best != null) {
+      out[normCode] = best;
     }
   }
 

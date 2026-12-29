@@ -6,8 +6,25 @@ import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
+import '../../features/campus/datesheet_helpers.dart';
 
-/// Manages local delta-change alerts and upcoming class / homework reminders.
+/// Formatted exam reminder title/body produced deterministically from Date Sheet
+/// + silent `Important Message` room matching.
+class ExamReminderContent {
+  const ExamReminderContent({
+    required this.title,
+    required this.body,
+    required this.roomLabel,
+    required this.roomConfirmed,
+  });
+
+  final String title;
+  final String body;
+  final String roomLabel;
+  final bool roomConfirmed;
+}
+
+/// Manages local delta-change alerts and upcoming class / exam / homework reminders.
 class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
@@ -111,10 +128,11 @@ class NotificationService {
   }) async {
     if (!_initialized) return;
     try {
-      // Cancel all previously scheduled class reminders (IDs 2000..99999) without a 60-slot cap.
+      // Cancel all previously scheduled class reminders (IDs 2000..49999)
+      // keeping exam reminders (50000..99999) completely separate.
       final pending = await _plugin.pendingNotificationRequests();
       for (final req in pending) {
-        if (req.id >= 2000 && req.id < 100000) {
+        if (req.id >= 2000 && req.id < 50000) {
           await _plugin.cancel(req.id);
         }
       }
@@ -173,6 +191,118 @@ class NotificationService {
       }
     } catch (e) {
       _log('scheduleNextClassReminders failed', e);
+    }
+  }
+
+  /// Pure-Dart formatter for exam reminders so UI, notifications, and unit tests
+  /// share exact stage, Block, Slot, and `Room: TBA` / confirmed room text.
+  static ExamReminderContent formatExamReminderContent({
+    required ExamScheduleEntry exam,
+    required ExamRoomMatch? roomMatch,
+    required String leadLabel,
+  }) {
+    final stageBadge = parseExamStageBadge(exam.category);
+    final stagePrefix =
+        stageBadge.stage.isNotEmpty ? '${stageBadge.stage} · ' : '';
+    final qualSuffix = stageBadge.qualifier.isNotEmpty
+        ? ' (${stageBadge.qualifier})'
+        : '';
+    final titleName = formatExamTitleCase(exam.subjectName);
+    final roomConfirmed =
+        roomMatch != null && roomMatch.roomChipLabel.isNotEmpty;
+    final roomLabel = examRoomDisplayLabel(roomMatch, isCompleted: false);
+    final blockLabel = (roomMatch != null && roomMatch.block.isNotEmpty)
+        ? roomMatch.block
+        : formatExamBlock(exam.room);
+    final slotLabel = examSlotLabel(exam.seatNo);
+    final details = [
+      if (blockLabel.isNotEmpty) blockLabel,
+      if (slotLabel.isNotEmpty) slotLabel,
+      if (roomLabel.isNotEmpty) roomLabel,
+      formatExamTime12Hour(exam.timeSlot),
+    ].join(' · ');
+
+    return ExamReminderContent(
+      title: '$stagePrefix$titleName$qualSuffix ($leadLabel)',
+      body: details,
+      roomLabel: roomLabel,
+      roomConfirmed: roomConfirmed,
+    );
+  }
+
+  /// Schedules/refreshes local exam reminders (IDs 50000..99999) using the
+  /// silent multi-signal room matcher so confirmed rooms replace `Room: TBA`
+  /// automatically whenever `Important Message` notices update.
+  Future<void> scheduleExamReminders({
+    required List<ExamScheduleEntry> dateSheet,
+    required List<String> importantMessages,
+    required bool enabled,
+  }) async {
+    if (!_initialized) return;
+    try {
+      final pending = await _plugin.pendingNotificationRequests();
+      for (final req in pending) {
+        if (req.id >= 50000 && req.id < 100000) {
+          await _plugin.cancel(req.id);
+        }
+      }
+      if (!enabled || dateSheet.isEmpty) return;
+
+      final roomMatches = matchExamRooms(dateSheet, importantMessages);
+      final now = tz.TZDateTime.now(tz.local);
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'cupulse_exams',
+          'Exam Reminders',
+          channelDescription:
+              'Upcoming exam alerts with stage, block, slot, and room updates',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(),
+      );
+
+      var id = 50000;
+      for (final exam in dateSheet) {
+        final start = parseExamStartDateTime(exam);
+        if (start == null) continue;
+        final examTz = tz.TZDateTime(
+          tz.local,
+          start.year,
+          start.month,
+          start.day,
+          start.hour,
+          start.minute,
+        );
+        if (!examTz.isAfter(now)) continue;
+
+        final matched = roomMatches[examMatchKey(exam)];
+        final leads = <(Duration, String)>[
+          (const Duration(hours: 24), 'tomorrow'),
+          (const Duration(hours: 2), 'in 2h'),
+        ];
+        for (final (lead, leadLabel) in leads) {
+          final scheduled = examTz.subtract(lead);
+          if (!scheduled.isAfter(now)) continue;
+          if (id >= 100000) break;
+          final msg = formatExamReminderContent(
+            exam: exam,
+            roomMatch: matched,
+            leadLabel: leadLabel,
+          );
+          await _plugin.zonedSchedule(
+            id++,
+            msg.title,
+            msg.body,
+            scheduled,
+            details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            payload: 'exam:${exam.subjectCode}:$leadLabel',
+          );
+        }
+      }
+    } catch (e) {
+      _log('scheduleExamReminders failed', e);
     }
   }
 

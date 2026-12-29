@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../attendance/attendance_helpers.dart';
+import '../campus/datesheet_helpers.dart';
 import '../mess/mess_menu_models.dart';
 import '../mess/mess_pass_helpers.dart';
 import '../timetable/timetable_helpers.dart';
@@ -47,6 +48,10 @@ class HomeHeroCardData {
     this.goalPercent,
     this.dockedStrip,
     this.mealMenuItem,
+    this.examStageBadge,
+    this.examQualifierBadge,
+    this.roomStatusLabel,
+    this.roomConfirmed = false,
   });
 
   final HomeContextMode mode;
@@ -64,13 +69,17 @@ class HomeHeroCardData {
   final double? goalPercent;
   final HomeDockedStrip? dockedStrip;
   final MealMenuItem? mealMenuItem;
+  final String? examStageBadge;
+  final String? examQualifierBadge;
+  final String? roomStatusLabel;
+  final bool roomConfirmed;
 }
 
 /// Pure-Dart priority resolver for the adaptive time-aware `Home` hero card stack.
 /// Priority order:
-/// 1. Exam Mode (today or `<= 72h`)
+/// 1. Exam Mode (live or `<= 48h` / 2 days before first upcoming exam)
 /// 2. Class Mode (live now or starting within `<= 60m`)
-/// 3. Meal Mode (hosteller only, active meal window, no class currently running)
+/// 3. Meal Mode (hosteller only, active or upcoming meal window, no live class)
 /// 4. Morning Briefing / Off-Hours (`dayBrief`)
 class HomeContextResolver {
   const HomeContextResolver._();
@@ -119,97 +128,22 @@ class HomeContextResolver {
     return '$pct%';
   }
 
-  static const _monthNames = <String, int>{
-    'jan': 1,
-    'january': 1,
-    'feb': 2,
-    'february': 2,
-    'mar': 3,
-    'march': 3,
-    'apr': 4,
-    'april': 4,
-    'may': 5,
-    'jun': 6,
-    'june': 6,
-    'jul': 7,
-    'july': 7,
-    'aug': 8,
-    'august': 8,
-    'sep': 9,
-    'sept': 9,
-    'september': 9,
-    'oct': 10,
-    'october': 10,
-    'nov': 11,
-    'november': 11,
-    'dec': 12,
-    'december': 12,
-  };
-
   /// Parses CUIMS exam date strings (`"10 Dec 2026"`, `"08 Dec\n2026"`,
   /// `"28 November 2026"`, `dd-MM-yyyy`, `dd/MM/yyyy`, ISO `yyyy-MM-dd`)
   /// stripping `\r`, `\n`, `\t`, and `\u00A0`, then combines with `timeSlot`.
-  static DateTime? parseExamStart(ExamScheduleEntry e) {
-    final rawDate = e.date
-        .replaceAll('\u00A0', ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    if (rawDate.isEmpty ||
-        rawDate.toUpperCase() == 'TBA' ||
-        rawDate == '-' ||
-        rawDate == '--') {
-      return null;
-    }
+  static DateTime? parseExamStart(ExamScheduleEntry e) =>
+      parseExamStartDateTime(e);
 
-    DateTime? base = DateTime.tryParse(rawDate);
-    if (base == null) {
-      // Match "10 Dec 2026" / "8 December 2026" / "10-Dec-2026"
-      final textMonth = RegExp(
-        r'^(\d{1,2})[\s\-/]+([A-Za-z]{3,9})[\s,\-/]+(\d{4})$',
-        caseSensitive: false,
-      ).firstMatch(rawDate);
-      if (textMonth != null) {
-        final d = int.tryParse(textMonth.group(1)!);
-        final mo = _monthNames[textMonth.group(2)!.toLowerCase()];
-        final y = int.tryParse(textMonth.group(3)!);
-        if (d != null && mo != null && y != null && d >= 1 && d <= 31) {
-          base = DateTime(y, mo, d);
-        }
-      }
+  static String _fmtExamCountdown(int minsAway) {
+    if (minsAway <= 0) return 'EXAM LIVE';
+    if (minsAway < 60) return 'IN ${minsAway}M';
+    if (minsAway < 24 * 60) {
+      final h = minsAway ~/ 60;
+      final m = minsAway % 60;
+      return m > 0 ? 'IN ${h}H ${m}M' : 'IN ${h}H';
     }
-    if (base == null) {
-      final numeric = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$')
-          .firstMatch(rawDate);
-      if (numeric != null) {
-        final d = int.tryParse(numeric.group(1)!);
-        final mo = int.tryParse(numeric.group(2)!);
-        final y = int.tryParse(numeric.group(3)!);
-        if (d != null && mo != null && y != null && mo >= 1 && mo <= 12) {
-          base = DateTime(y, mo, d);
-        }
-      }
-    }
-    if (base == null) return null;
-
-    var startMins = 9 * 60 + 30;
-    final slot = e.timeSlot
-        .replaceAll('\u00A0', ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    final tMatch = RegExp(
-      r'(\d{1,2}:\d{2}\s*(?:AM|PM)?)',
-      caseSensitive: false,
-    ).firstMatch(slot);
-    if (tMatch != null) {
-      startMins = parseTimeMinutes(tMatch.group(1)!);
-    }
-    return DateTime(
-      base.year,
-      base.month,
-      base.day,
-      startMins ~/ 60,
-      startMins % 60,
-    );
+    final days = (minsAway / 1440).round().clamp(1, 30);
+    return days == 1 ? 'IN 1 DAY' : 'IN $days DAYS';
   }
 
   /// Returns normalized uppercase subject codes of short subjects scheduled today.
@@ -259,6 +193,7 @@ class HomeContextResolver {
     required AppPreferences prefs,
     required bool hasHostelMess,
     WeeklyMessMenu? messMenu,
+    List<String> importantMessages = const [],
   }) {
     final use24 = prefs.use24HourTime;
     final nowMins = now.hour * 60 + now.minute;
@@ -286,37 +221,49 @@ class HomeContextResolver {
     final cards = <HomeHeroCardData>[];
 
     // ------------------------------------------------------------------
-    // Priority 1 — Exam Mode (today or <= 72 hours)
+    // Priority 1 — Exam Mode (live or <= 48 hours / 2 days before exam)
     // ------------------------------------------------------------------
     final upcomingExams = <(DateTime, ExamScheduleEntry)>[];
     for (final ex in datesheetEntries) {
       final start = parseExamStart(ex);
       if (start == null) continue;
       final diffMins = start.difference(now).inMinutes;
-      // Include ongoing exams within 3 hours past start and upcoming within 72h
-      if (diffMins >= -180 && diffMins <= 72 * 60) {
+      // Include ongoing exams within 3 hours past start and upcoming within 48h
+      if (diffMins >= -180 && diffMins <= 48 * 60) {
         upcomingExams.add((start, ex));
       }
     }
     upcomingExams.sort((a, b) => a.$1.compareTo(b.$1));
 
     if (upcomingExams.isNotEmpty) {
+      final roomMatches = matchExamRooms(datesheetEntries, importantMessages);
       final (exStart, ex) = upcomingExams.first;
       final isToday = exStart.year == now.year &&
           exStart.month == now.month &&
           exStart.day == now.day;
       final minsAway = exStart.difference(now).inMinutes;
-      final timeLabel = ex.timeSlot.trim().isNotEmpty
-          ? ex.timeSlot.trim()
-          : formatClassTime(
-              '${exStart.hour * 60 + exStart.minute}',
-              use24Hour: use24,
-            );
+      final matched = roomMatches[examMatchKey(ex)];
+      final roomConfirmed = matched != null && matched.roomChipLabel.isNotEmpty;
+      final roomLabel = examRoomDisplayLabel(matched, isCompleted: false);
+      final stageBadge = parseExamStageBadge(ex.category);
+      final blockLabel = (matched != null && matched.block.isNotEmpty)
+          ? matched.block
+          : formatExamBlock(ex.room);
+      final slotLabel = examSlotLabel(ex.seatNo);
+      final timeLabel = use24
+          ? (ex.timeSlot.trim().isNotEmpty
+              ? ex.timeSlot.trim()
+              : formatClassTime(
+                  '${exStart.hour * 60 + exStart.minute}',
+                  use24Hour: true,
+                ))
+          : formatExamTime12Hour(ex.timeSlot);
+      final examTitle = formatExamTitleCase(ex.subjectName);
       final metaParts = [
         DateFormat('EEE, MMM d').format(exStart),
         timeLabel,
-        if (ex.room.trim().isNotEmpty) formatRoomLabel(ex.room),
-        if (ex.seatNo.trim().isNotEmpty) 'Seat ${ex.seatNo.trim()}',
+        if (blockLabel.isNotEmpty) blockLabel,
+        if (slotLabel.isNotEmpty) slotLabel,
       ];
 
       HomeDockedStrip? docked;
@@ -330,7 +277,7 @@ class HomeContextResolver {
         final (nextStart, nextEx) = upcomingExams[1];
         docked = HomeDockedStrip(
           text:
-              'Next · ${DateFormat('MMM d').format(nextStart)} · ${nextEx.subjectName}',
+              'Next · ${DateFormat('MMM d').format(nextStart)} · ${formatExamTitleCase(nextEx.subjectName)}',
           action: HomeDockedAction.datesheet,
         );
       }
@@ -338,17 +285,20 @@ class HomeContextResolver {
       cards.add(HomeHeroCardData(
         mode: HomeContextMode.exam,
         kicker: isToday ? 'EXAM TODAY' : 'NEXT EXAM',
-        badgeLabel: isToday
-            ? (minsAway <= 0 ? 'IN PROGRESS' : 'IN ${_fmtCountdown(minsAway)}')
-            : 'IN ${_fmtCountdown(minsAway)}',
+        badgeLabel: _fmtExamCountdown(minsAway),
         accentTone: isToday ? HomeAccentTone.red : HomeAccentTone.indigo,
-        title: ex.subjectName,
+        title: examTitle,
         subtitle: metaParts.join(' · '),
         rightBadgeLabel: ex.subjectCode.trim().isNotEmpty
             ? ex.subjectCode.trim()
             : null,
         rightBadgeTone: HomeAccentTone.indigo,
         dockedStrip: docked,
+        examStageBadge: stageBadge.stage.isNotEmpty ? stageBadge.stage : null,
+        examQualifierBadge:
+            stageBadge.qualifier.isNotEmpty ? stageBadge.qualifier : null,
+        roomStatusLabel: roomLabel.isNotEmpty ? roomLabel : null,
+        roomConfirmed: roomConfirmed,
       ));
     }
 

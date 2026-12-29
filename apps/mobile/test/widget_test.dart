@@ -1200,22 +1200,34 @@ void main() {
       expect(find.text('Verifying session…'), findsOneWidget);
       expect(find.text('TIP'), findsNothing);
       expect(find.text("What's your attendance target?"), findsOneWidget);
+      // Card 1 starts unselected with a subtle Preferred badge.
+      expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+      expect(find.text('Preferred'), findsOneWidget);
 
       await tester.tap(find.text('80% (Safe)'));
       await tester.pumpAndSettle();
       expect(prefs.targetAttendance, 80.0);
 
       expect(find.text('Where do you stay?'), findsOneWidget);
+      // Card 2 starts unselected with zero Preferred bias.
+      expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+      expect(find.text('Preferred'), findsNothing);
       await tester.tap(find.text('Day Scholar'));
       await tester.pumpAndSettle();
       expect(prefs.stayMode, 'dayScholar');
 
       expect(find.text('Choose your vibe'), findsOneWidget);
+      // Card 3 starts unselected with Preferred badge on AMOLED Black.
+      expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+      expect(find.text('Preferred'), findsOneWidget);
       await tester.tap(find.text('AMOLED Black'));
       await tester.pumpAndSettle();
       expect(prefs.themeChoice, AppThemeChoice.amoled);
 
       expect(find.text('Remind me before classes?'), findsOneWidget);
+      // Card 4 starts unselected with Preferred badge on 10 min before.
+      expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+      expect(find.text('Preferred'), findsOneWidget);
       await tester.tap(find.text('15 min before'));
       await tester.pumpAndSettle();
       expect(prefs.classRemindersEnabled, isTrue);
@@ -1225,6 +1237,35 @@ void main() {
       // Finished cards before Phase 1 completes -> shows Almost ready…
       expect(find.text('Almost ready…'), findsOneWidget);
       expect(tester.takeException(), isNull);
+
+      // Skip preserves existing defaults without forcing overrides.
+      var skippedPrefs = const AppPreferences(targetAttendance: 82.0, stayMode: 'girls');
+      var skipDone = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey('setup-skip-$width'),
+          theme: CuTheme.light(),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: FirstLoginSyncView(
+                stage: 'Syncing attendance…',
+                progress: 0.5,
+                phase1Complete: false,
+                preferences: skippedPrefs,
+                onUpdatePreferences: (next) => skippedPrefs = next,
+                onCompleteSetup: () => skipDone++,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+      expect(skipDone, 1);
+      expect(skippedPrefs.targetAttendance, 82.0);
+      expect(skippedPrefs.stayMode, 'girls');
 
       // Phase 1 completes while user is still on cards -> shows Workspace Ready ✓ & Enter Unify →
       await tester.pumpWidget(
@@ -1250,6 +1291,30 @@ void main() {
       expect(find.text('Enter Unify →'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+
+    // Normal-mode (animations enabled) smoke check pumps through staggered entrance
+    // and tactile selection/advance while UnifyLogoMark(isBusy: true) animates.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CuTheme.amoled(),
+        home: const Scaffold(
+          body: FirstLoginSyncView(
+            stage: 'Syncing timetable…',
+            progress: 0.65,
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
+    expect(find.text('Preferred'), findsOneWidget);
+    await tester.tap(find.text('75% (CU Min)'));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(find.text('Where do you stay?'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Adaptive TextPainter dock sizes Home tighter than Attendance & hides QR button for Day Scholars', (tester) async {
@@ -1608,97 +1673,73 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Redesigned Exam Date Sheet parses Nov/Dec 2026 dates, Block/Slot/Mode chips & conservative Room matcher at 360dp & 393dp', (tester) async {
+  testWidgets('Redesigned Exam Date Sheet shows stage badges, Room TBA->confirmed, silent smart matcher & no Important Messages UI at 360dp & 393dp', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
 
-    // 8 past Nov/Dec 2026 exams matching real CUIMS "d MMM yyyy" + nbsp/newline quirks
-    const pastExams = [
+    final now = DateTime.now();
+    final futureA = now.add(const Duration(days: 5));
+    final futureB = now.add(const Duration(days: 7));
+    String fmtDate(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    // Mix of upcoming (with & without confirmed room) + past Nov/Dec 2026 exams
+    final mixedExams = [
       ExamScheduleEntry(
+        subjectCode: '25CSX-301',
+        subjectName: 'DISTRIBUTED SYSTEMS',
+        date: fmtDate(futureA),
+        timeSlot: '09:30',
+        room: 'B4',
+        seatNo: '14',
+        category: 'Final',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '25CSX-302',
+        subjectName: 'CLOUD COMPUTING',
+        date: fmtDate(futureB),
+        timeSlot: '13:30',
+        room: 'C1',
+        seatNo: '22',
+        category: 'MST-1 · Reappear',
+      ),
+      const ExamScheduleEntry(
         subjectCode: '25CSX-101',
         subjectName: 'DATA STRUCTURES AND ALGORITHMS',
         date: '10 Dec 2026',
         timeSlot: '13:30',
         room: 'B4',
         seatNo: '30',
-        category: 'Regular',
+        category: 'Final',
       ),
-      ExamScheduleEntry(
-        subjectCode: '25CSX-102',
-        subjectName: 'OPERATING SYSTEMS OS',
-        date: '08 Dec\n2026',
-        timeSlot: '13:30',
-        room: 'B4',
-        seatNo: '26',
-        category: 'Regular',
-      ),
-      ExamScheduleEntry(
+      const ExamScheduleEntry(
         subjectCode: '25CSX-103',
         subjectName: 'COMPUTER NETWORKS CBT',
         date: '07 Dec\u00A02026',
         timeSlot: '13:30',
         room: 'Online Exam Link (Block no.- C3)',
         seatNo: '24',
-        category: 'Regular',
-      ),
-      ExamScheduleEntry(
-        subjectCode: '25CSX-104',
-        subjectName: 'MACHINE LEARNING AND AI',
-        date: '04 Dec 2026',
-        timeSlot: '13:30',
-        room: 'Online-CBT (Block C1)',
-        seatNo: '20',
-        category: 'Regular',
-      ),
-      ExamScheduleEntry(
-        subjectCode: '25CSX-105',
-        subjectName: 'DATABASE SYSTEMS DBMS',
-        date: '01 Dec 2026',
-        timeSlot: '09:30',
-        room: 'B4',
-        seatNo: '18',
-        category: 'Regular',
-      ),
-      ExamScheduleEntry(
-        subjectCode: '25CSX-106',
-        subjectName: 'DISCRETE MATHEMATICS',
-        date: '28 Nov 2026',
-        timeSlot: '09:30',
-        room: 'B4',
-        seatNo: '15',
-        category: 'Regular',
-      ),
-      ExamScheduleEntry(
-        subjectCode: '25CSX-107',
-        subjectName: 'OBJECT ORIENTED PROGRAMMING OOP',
-        date: '25 Nov 2026',
-        timeSlot: '13:30',
-        room: 'B4',
-        seatNo: '12',
-        category: 'Regular',
-      ),
-      ExamScheduleEntry(
-        subjectCode: '25CSX-108',
-        subjectName: 'SOFTWARE ENGINEERING',
-        date: '23 Nov 2026',
-        timeSlot: '09:30',
-        room: 'B4',
-        seatNo: '10',
-        category: 'Regular',
+        category: 'Final',
       ),
     ];
 
-    const impMessages = [
+    final impMessages = [
       'Pending Documents: Submit migration certificate at Block-B1 (Room No.208).',
-      'Exam seating notice: 25CSX-101 Data Structures will be held in Room No. 305, Block B4.',
+      'Hostel Notice: Maintenance at Room No. 404 today.',
+      'Library Notice: Return books near Room 102.',
+      'Fee Notice: Pay semester fee at Room 110.',
+      // Conflicting date for 25CSX-302 -> MUST be rejected!
+      'Exam seating notice: 25CSX-302 Cloud Computing on 01 Jan 2025 in Room No. 999.',
+      // Valid code + matching date for 25CSX-301 -> MUST match Room 305!
+      'Exam seating notice: 25CSX-301 Distributed Systems on ${fmtDate(futureA)} will be held in Room No. 305, Block B4.',
     ];
 
     final demoRes = await tester.runAsync(
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
-    final snap = demoRes!.dataOrNull!.copyWith(dateSheet: pastExams);
+    final snap = demoRes!.dataOrNull!.copyWith(dateSheet: mixedExams);
 
     for (final width in [360.0, 393.0]) {
       tester.view.physicalSize = Size(width, 852);
@@ -1706,7 +1747,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          key: ValueKey('datesheet-3i-$width'),
+          key: ValueKey('datesheet-3j-$width'),
           overrides: [
             appControllerProvider.overrideWith(
               (_) => _TestAppController(
@@ -1727,50 +1768,55 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Zero TBA/UPCOMING — all 8 past Nov/Dec 2026 exams fall under COMPLETED.
-      expect(find.text('UPCOMING'), findsNothing);
-      expect(find.text('DATE TBA'), findsNothing);
-      expect(find.text('NEXT EXAM'), findsNothing);
+      // Upcoming + Completed sections, zero Important Messages card/button/hint text
+      expect(find.text('UPCOMING'), findsOneWidget);
       expect(find.text('COMPLETED'), findsOneWidget);
-      expect(find.text('All exams completed'), findsOneWidget);
-      expect(find.text('10'), findsOneWidget);
-      expect(find.text('08'), findsOneWidget);
-      expect(find.text('DEC'), findsWidgets);
-      expect(find.text('TBA'), findsNothing);
+      expect(find.text('NEXT EXAM'), findsOneWidget);
+      expect(find.textContaining('Important Messages'), findsNothing);
+      expect(find.textContaining('Exam only'), findsNothing);
+      expect(find.textContaining('Room shared 1–2 days before exam'), findsNothing);
+
+      // Exam stage & qualifier badges
+      expect(find.text('Final'), findsWidgets);
+      expect(find.text('MST-1'), findsOneWidget);
+      expect(find.text('Reappear'), findsOneWidget);
 
       // Block / Slot / Mode chips — never "Room B4" or "Seat 30"
       expect(find.text('Block B4'), findsWidgets);
       expect(find.text('Block C3'), findsOneWidget);
       expect(find.text('Slot 30'), findsOneWidget);
       expect(find.text('Offline'), findsWidgets);
-      expect(find.text('CBT'), findsWidgets);
+      expect(find.text('CBT'), findsOneWidget);
       expect(find.text('Room B4'), findsNothing);
       expect(find.text('Seat 30'), findsNothing);
-      expect(find.text('Written'), findsNothing);
 
-      // Conservative matcher attaches Room 305 ONLY to 25CSX-101, ignores Pending Documents Room 208
+      // Confirmed Room 305 on 25CSX-301, Room: TBA on unmatched upcoming 25CSX-302,
+      // and zero boilerplate/conflicting-date leaks (no 208, 404, 102, 110, 999)
       expect(find.text('Room 305'), findsOneWidget);
+      expect(find.text('Room: TBA'), findsOneWidget);
       expect(find.textContaining('Room 208'), findsNothing);
-
-      // Collapsible Important Messages card merges persisted messages (2) + snapshot Important notice (1)
-      expect(find.text('Important Messages (3)'), findsOneWidget);
-      expect(find.text('2 exam'), findsOneWidget);
-      await tester.tap(find.text('Important Messages (3)'));
-      await tester.pumpAndSettle();
-      expect(find.text('Exam only (2)'), findsOneWidget);
-      expect(find.text('All (3)'), findsOneWidget);
-      expect(find.textContaining('Pending Documents'), findsNothing);
-      await tester.tap(find.text('All (3)'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Pending Documents'), findsOneWidget);
+      expect(find.textContaining('Room 404'), findsNothing);
+      expect(find.textContaining('Room 999'), findsNothing);
       expect(tester.takeException(), isNull);
     }
 
-    // Pure unit assertions on room matcher & upcoming TBA separation
-    final matched = matchExamRooms(pastExams, impMessages);
-    expect(matched.keys, equals(['25CSX101']));
-    expect(matched['25CSX101']!.roomChipLabel, 'Room 305');
-    expect(matched['25CSX101']!.block, 'Block B4');
+    // Pure multi-signal matcher checks (including Hall/Lab + date conflict rejection)
+    final matched = matchExamRooms(mixedExams, impMessages);
+    expect(matched.keys, equals(['25CSX301']));
+    expect(matched['25CSX301']!.roomChipLabel, 'Room 305');
+    expect(matched['25CSX301']!.block, 'Block B4');
+
+    // Completed exam without a match suppresses Room: TBA
+    expect(examRoomDisplayLabel(null, isCompleted: true), isEmpty);
+    expect(examRoomDisplayLabel(null, isCompleted: false), 'Room: TBA');
+
+    // Name + date match without course code extracts Hall prefix cleanly
+    final hallMatch = matchExamRooms(
+      [mixedExams[1]],
+      ['Exam seating: Cloud Computing on ${fmtDate(futureB)} in Hall A2, Block C2.'],
+    );
+    expect(hallMatch['25CSX302']?.roomChipLabel, 'Hall A2');
+    expect(hallMatch['25CSX302']?.block, 'Block C2');
   });
 
   testWidgets('Settings hides Sync Diagnostics row & reveals it on 5-tap footer easter egg', (tester) async {

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:portal_engine/portal_engine.dart';
@@ -98,13 +97,9 @@ class DateSheetPage extends ConsumerWidget {
             ? ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
-                children: [
-                  if (messages.isNotEmpty) ...[
-                    _ImportantMessagesCard(messages: messages),
-                    const SizedBox(height: 16),
-                  ],
-                  const SizedBox(height: 90),
-                  const EmptyHint(
+                children: const [
+                  SizedBox(height: 110),
+                  EmptyHint(
                     icon: Icons.event_note_outlined,
                     title: 'No exam schedule yet',
                     subtitle: 'Pull to refresh to check CUIMS date sheet.',
@@ -115,10 +110,6 @@ class DateSheetPage extends ConsumerWidget {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
                 children: [
-                  if (messages.isNotEmpty) ...[
-                    _ImportantMessagesCard(messages: messages),
-                    const SizedBox(height: 12),
-                  ],
                   if (upcoming.isEmpty && tba.isEmpty && completed.isNotEmpty) ...[
                     CuGroupedCard(
                       padding: const EdgeInsets.symmetric(
@@ -233,138 +224,6 @@ class DateSheetPage extends ConsumerWidget {
   }
 }
 
-class _ImportantMessagesCard extends StatefulWidget {
-  const _ImportantMessagesCard({required this.messages});
-  final List<String> messages;
-
-  @override
-  State<_ImportantMessagesCard> createState() => _ImportantMessagesCardState();
-}
-
-class _ImportantMessagesCardState extends State<_ImportantMessagesCard> {
-  bool _expanded = false;
-  bool _showAll = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final examMsgs = widget.messages.where(isExamRelatedMessage).toList();
-    final visible = _showAll
-        ? widget.messages
-        : (examMsgs.isNotEmpty ? examMsgs : widget.messages);
-    final hasOther = examMsgs.isNotEmpty && examMsgs.length < widget.messages.length;
-    final orange = CuPalette.orange(context);
-    final isDark = CuPalette.isDark(context);
-
-    return CuGroupedCard(
-      padding: EdgeInsets.zero,
-      radius: 16,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: () {
-              HapticFeedback.selectionClick();
-              setState(() => _expanded = !_expanded);
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: orange.withValues(alpha: isDark ? 0.22 : 0.12),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Icon(Icons.campaign_rounded, size: 16, color: orange),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Important Messages (${widget.messages.length})',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: CuPalette.label(context),
-                      ),
-                    ),
-                  ),
-                  if (examMsgs.isNotEmpty) ...[
-                    StatusPill(
-                      label: '${examMsgs.length} exam',
-                      color: orange,
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                  Icon(
-                    _expanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: CuPalette.secondaryLabel(context),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_expanded) ...[
-            Divider(height: 0.6, color: CuPalette.separator(context)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (hasOther) ...[
-                    Wrap(
-                      spacing: 6,
-                      children: [
-                        ChoiceChip(
-                          label: Text('Exam only (${examMsgs.length})'),
-                          selected: !_showAll,
-                          onSelected: (_) => setState(() => _showAll = false),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        ChoiceChip(
-                          label: Text('All (${widget.messages.length})'),
-                          selected: _showAll,
-                          onSelected: (_) => setState(() => _showAll = true),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  for (var i = 0; i < visible.length; i++) ...[
-                    if (i > 0)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Divider(
-                          height: 0.6,
-                          color: CuPalette.separator(context),
-                        ),
-                      ),
-                    Text(
-                      visible[i],
-                      style: TextStyle(
-                        fontSize: 12.8,
-                        height: 1.38,
-                        color: CuPalette.label(context),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
 class _ExamCard extends StatelessWidget {
   const _ExamCard({
     required this.item,
@@ -386,21 +245,22 @@ class _ExamCard extends StatelessWidget {
     final blue = CuPalette.blue(context);
     final green = CuPalette.green(context);
     final indigo = CuPalette.indigoColor(context);
+    final orange = CuPalette.orange(context);
     final secondary = CuPalette.secondaryLabel(context);
 
     final dayText = dt != null ? DateFormat('dd').format(dt) : '--';
     final monthText =
         dt != null ? DateFormat('MMM').format(dt).toUpperCase() : 'TBA';
     final mode = examModeLabel(e);
+    final stageBadge = parseExamStageBadge(e.category);
     final blockChip = (roomMatch != null && roomMatch!.block.isNotEmpty)
         ? roomMatch!.block
         : formatExamBlock(e.room);
     final slotChip = examSlotLabel(e.seatNo);
-    final roomChip = roomMatch?.roomChipLabel ?? '';
+    final roomConfirmed = roomMatch != null && roomMatch!.roomChipLabel.isNotEmpty;
+    final roomChip = examRoomDisplayLabel(roomMatch, isCompleted: isCompleted);
     final timeLabel = formatExamTime12Hour(e.timeSlot);
     final title = formatExamTitleCase(e.subjectName);
-    final showRoomPendingHint =
-        !isCompleted && dt != null && roomChip.isEmpty;
 
     final cardContent = CuGroupedCard(
       padding: const EdgeInsets.fromLTRB(13, 13, 13, 13),
@@ -548,11 +408,23 @@ class _ExamCard extends StatelessWidget {
                       spacing: 6,
                       runSpacing: 6,
                       children: [
+                        if (stageBadge.stage.isNotEmpty)
+                          _MetaChip(
+                            icon: Icons.flag_rounded,
+                            label: stageBadge.stage,
+                            color: indigo,
+                          ),
+                        if (stageBadge.qualifier.isNotEmpty)
+                          _MetaChip(
+                            icon: Icons.history_edu_rounded,
+                            label: stageBadge.qualifier,
+                            color: orange,
+                          ),
                         if (roomChip.isNotEmpty)
                           _MetaChip(
                             icon: Icons.meeting_room_rounded,
                             label: roomChip,
-                            color: green,
+                            color: roomConfirmed ? green : secondary,
                           ),
                         if (blockChip.isNotEmpty)
                           _MetaChip(
@@ -564,7 +436,7 @@ class _ExamCard extends StatelessWidget {
                           _MetaChip(
                             icon: Icons.tag_rounded,
                             label: slotChip,
-                            color: CuPalette.orange(context),
+                            color: orange,
                           ),
                         _MetaChip(
                           icon: mode == 'CBT'
@@ -575,16 +447,6 @@ class _ExamCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    if (showRoomPendingHint) ...[
-                      const SizedBox(height: 7),
-                      Text(
-                        'Room shared 1–2 days before exam',
-                        style: TextStyle(
-                          fontSize: 11.2,
-                          color: CuPalette.tertiaryLabel(context),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),

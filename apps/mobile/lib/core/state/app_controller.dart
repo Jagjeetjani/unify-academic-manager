@@ -507,6 +507,13 @@ class AppController extends StateNotifier<AppState> {
       if (savedSnap != null) {
         unawaited(WidgetSyncService.pushTimetable(savedSnap.timetable));
         unawaited(_maybeRequestNotificationPermissionOnce());
+        unawaited(
+          NotificationService.instance.scheduleExamReminders(
+            dateSheet: savedSnap.dateSheet,
+            importantMessages: state.resolvedImportantMessages,
+            enabled: prefs.classRemindersEnabled,
+          ),
+        );
         if (prefs.portalId == 'cuims_mohali') {
           enqueueThreeTierStartupSync();
         }
@@ -572,6 +579,13 @@ class AppController extends StateNotifier<AppState> {
         NotificationService.instance.scheduleNextClassReminders(
           timetable: snap.timetable,
           minutesBefore: updatedPrefs.classReminderMinutes,
+          enabled: updatedPrefs.classRemindersEnabled,
+        ),
+      );
+      unawaited(
+        NotificationService.instance.scheduleExamReminders(
+          dateSheet: snap.dateSheet,
+          importantMessages: state.resolvedImportantMessages,
           enabled: updatedPrefs.classRemindersEnabled,
         ),
       );
@@ -752,6 +766,13 @@ class AppController extends StateNotifier<AppState> {
           enabled: nextPrefs.classRemindersEnabled,
         ),
       );
+      unawaited(
+        NotificationService.instance.scheduleExamReminders(
+          dateSheet: snap.dateSheet,
+          importantMessages: state.resolvedImportantMessages,
+          enabled: nextPrefs.classRemindersEnabled,
+        ),
+      );
       if (newAlerts.isNotEmpty) {
         unawaited(NotificationService.instance.showDeltaAlerts(newAlerts));
       }
@@ -879,6 +900,13 @@ class AppController extends StateNotifier<AppState> {
         NotificationService.instance.scheduleNextClassReminders(
           timetable: snap.timetable,
           minutesBefore: state.preferences.classReminderMinutes,
+          enabled: state.preferences.classRemindersEnabled,
+        ),
+      );
+      unawaited(
+        NotificationService.instance.scheduleExamReminders(
+          dateSheet: snap.dateSheet,
+          importantMessages: state.resolvedImportantMessages,
           enabled: state.preferences.classRemindersEnabled,
         ),
       );
@@ -1406,13 +1434,23 @@ class AppController extends StateNotifier<AppState> {
       if (section == 'timetable') {
         unawaited(WidgetSyncService.pushTimetable(merged.timetable));
       }
+      final nextImpMsgs = section == 'notices'
+          ? await _saveImportantMessagesFromSnapshot(merged)
+          : state.importantMessages;
       state = state.copyWith(
         snapshot: merged,
         alerts: await _db?.listAlerts() ?? state.alerts,
-        importantMessages: section == 'notices'
-            ? await _saveImportantMessagesFromSnapshot(merged)
-            : state.importantMessages,
+        importantMessages: nextImpMsgs,
       );
+      if (section == 'notices' || section == 'dateSheet') {
+        unawaited(
+          NotificationService.instance.scheduleExamReminders(
+            dateSheet: merged.dateSheet,
+            importantMessages: state.resolvedImportantMessages,
+            enabled: state.preferences.classRemindersEnabled,
+          ),
+        );
+      }
       _bumpCompletedSeq([section]);
       return true;
     } catch (_) {
@@ -1545,13 +1583,26 @@ class AppController extends StateNotifier<AppState> {
       final updated = res.dataOrNull!;
       await _db?.saveSnapshot(updated);
       await _markSectionsSynced([section]);
+      final nextImpMsgs = section == 'notices'
+          ? await _saveImportantMessagesFromSnapshot(updated)
+          : state.importantMessages;
       state = state.copyWith(
         isSyncing: false,
         syncStage: '',
         syncProgress: 1.0,
         snapshot: updated,
         alerts: await _db?.listAlerts() ?? state.alerts,
+        importantMessages: nextImpMsgs,
       );
+      if (section == 'notices' || section == 'dateSheet') {
+        unawaited(
+          NotificationService.instance.scheduleExamReminders(
+            dateSheet: updated.dateSheet,
+            importantMessages: state.resolvedImportantMessages,
+            enabled: state.preferences.classRemindersEnabled,
+          ),
+        );
+      }
       _bumpCompletedSeq([section]);
     } catch (e) {
       state = state.copyWith(
@@ -1719,6 +1770,13 @@ class AppController extends StateNotifier<AppState> {
         minutesBefore: next.classReminderMinutes,
         enabled: next.classRemindersEnabled,
       );
+      if (prev.classRemindersEnabled != next.classRemindersEnabled) {
+        await NotificationService.instance.scheduleExamReminders(
+          dateSheet: state.snapshot?.dateSheet ?? const [],
+          importantMessages: state.resolvedImportantMessages,
+          enabled: next.classRemindersEnabled,
+        );
+      }
     }
   }
 
@@ -2158,6 +2216,13 @@ class AppController extends StateNotifier<AppState> {
     await _creds.clearCuimsCredentials();
     await _creds.clearSessionCookies();
     await LecturePlanCache.clearAll();
+    unawaited(
+      NotificationService.instance.scheduleExamReminders(
+        dateSheet: const [],
+        importantMessages: const [],
+        enabled: false,
+      ),
+    );
     _lastRefreshByScope.clear();
     if (wipeLocalData) {
       _db?.wipeAll();

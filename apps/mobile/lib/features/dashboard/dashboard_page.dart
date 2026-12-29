@@ -128,6 +128,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       prefs: prefs,
       hasHostelMess: hasHostelMess,
       messMenu: state.messMenu,
+      importantMessages: state.resolvedImportantMessages,
     );
     final safePage = _heroPage.clamp(0, (heroCards.length - 1).clamp(0, 10));
 
@@ -662,6 +663,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   double _estimateHeroHeight(HomeHeroCardData data) {
     var h = 156.0;
+    if (data.mode == HomeContextMode.exam) h += 32.0;
     if (data.mealMenuItem != null && data.mealMenuItem!.isNotEmpty) {
       h += data.mealMenuItem!.isSplit ? 46.0 : 36.0;
     }
@@ -839,7 +841,7 @@ class _HeroContextCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       data.subtitle,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12.5,
@@ -847,6 +849,38 @@ class _HeroContextCard extends StatelessWidget {
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
+                    if (data.mode == HomeContextMode.exam &&
+                        ((data.examStageBadge?.isNotEmpty ?? false) ||
+                            (data.examQualifierBadge?.isNotEmpty ?? false) ||
+                            (data.roomStatusLabel?.isNotEmpty ?? false))) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 5,
+                        children: [
+                          if (data.examStageBadge != null &&
+                              data.examStageBadge!.isNotEmpty)
+                            StatusPill(
+                              label: data.examStageBadge!,
+                              color: CuPalette.indigoColor(context),
+                            ),
+                          if (data.examQualifierBadge != null &&
+                              data.examQualifierBadge!.isNotEmpty)
+                            StatusPill(
+                              label: data.examQualifierBadge!,
+                              color: CuPalette.orange(context),
+                            ),
+                          if (data.roomStatusLabel != null &&
+                              data.roomStatusLabel!.isNotEmpty)
+                            StatusPill(
+                              label: data.roomStatusLabel!,
+                              color: data.roomConfirmed
+                                  ? CuPalette.green(context)
+                                  : CuPalette.secondaryLabel(context),
+                            ),
+                        ],
+                      ),
+                    ],
                     if (data.mode == HomeContextMode.meal &&
                         data.mealMenuItem != null &&
                         data.mealMenuItem!.isNotEmpty) ...[

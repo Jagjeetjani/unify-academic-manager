@@ -1047,8 +1047,13 @@ class CuimsParsers {
           mode: mode,
         );
         final slotNo = _pickSlotNo(newSlot: cells[6], oldSlot: cells[4]);
+        final formattedCategory = _formatExamCategory(
+          examType: cells[0],
+          dateSheetType: cells[1],
+          fallback: category,
+        );
         entries.add(ExamScheduleEntry(
-          category: cells[0].isNotEmpty ? cells[0] : category,
+          category: formattedCategory,
           subjectCode: cells[2],
           subjectName: cells[3],
           seatNo: slotNo,
@@ -1077,6 +1082,48 @@ class CuimsParsers {
       }
     }
     return entries;
+  }
+
+  static String _formatExamCategory({
+    required String examType,
+    required String dateSheetType,
+    required String fallback,
+  }) {
+    String cleanMeaningful(String raw) {
+      final c = WebFormsHelper.cleanText(raw);
+      final low = c.toLowerCase();
+      if (low.isEmpty || low == '-' || low == '--' || low == 'na' || low == 'n/a') {
+        return '';
+      }
+      return c;
+    }
+
+    String normalizeStage(String raw) {
+      if (raw.isEmpty) return '';
+      final low = raw.toLowerCase();
+      if (low == 'final') return 'Final';
+      if (low == 'regular') return 'Regular';
+      if (low == 'reappear') return 'Reappear';
+      if (low == 'improvement') return 'Improvement';
+      if (low == 'practical') return 'Practical';
+      if (low == 'mid-term' || low == 'midterm') return 'Mid-Term';
+      if (RegExp(r'^mst[\s\-_]?1$').hasMatch(low)) return 'MST-1';
+      if (RegExp(r'^mst[\s\-_]?2$').hasMatch(low)) return 'MST-2';
+      return raw;
+    }
+
+    final stage = normalizeStage(cleanMeaningful(dateSheetType));
+    final type = normalizeStage(cleanMeaningful(examType));
+    if (stage.isNotEmpty) {
+      if (type.isNotEmpty &&
+          type.toLowerCase() != 'regular' &&
+          type.toLowerCase() != stage.toLowerCase()) {
+        return '$stage · $type';
+      }
+      return stage;
+    }
+    if (type.isNotEmpty) return type;
+    return fallback;
   }
 
   static String _pickSlotNo({required String newSlot, required String oldSlot}) {

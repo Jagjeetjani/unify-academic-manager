@@ -1,3 +1,5 @@
+import 'package:cu_pulse/core/services/notification_service.dart';
+import 'package:cu_pulse/features/campus/datesheet_helpers.dart';
 import 'package:cu_pulse/features/dashboard/home_context_resolver.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_db/local_db.dart';
@@ -50,31 +52,93 @@ void main() {
   ];
 
   group('HomeContextResolver', () {
-    test('prioritizes Exam Mode (<= 72h) over Class and Meal modes', () {
-      final cards = HomeContextResolver.resolve(
-        now: DateTime(2026, 12, 28, 12, 15), // Mon during Lunch & live Algorithms class
+    test('prioritizes Exam Mode (<= 48h) over Class and Meal modes with stage & Room TBA/confirmed', () {
+      const upcomingExam = ExamScheduleEntry(
+        subjectCode: '23CST-101',
+        subjectName: 'ALGORITHMS',
+        date: '2026-12-29',
+        timeSlot: '09:30 AM - 12:30 PM',
+        room: 'Block-B1',
+        seatNo: 'A-12',
+        category: 'Final',
+      );
+
+      final tbaCards = HomeContextResolver.resolve(
+        now: DateTime(2026, 12, 28, 12, 15), // ~21h 15m before exam
         timetableEntries: timetable,
         attendanceSubjects: attendance,
-        datesheetEntries: const [
-          ExamScheduleEntry(
-            subjectCode: '23CST-101',
-            subjectName: 'Algorithms',
-            date: '2026-12-29',
-            timeSlot: '09:30 AM - 12:30 PM',
-            room: 'Block-B1',
-            seatNo: 'A-12',
-          ),
-        ],
+        datesheetEntries: const [upcomingExam],
         prefs: prefs,
         hasHostelMess: true,
       );
 
-      expect(cards.first.mode, HomeContextMode.exam);
-      expect(cards.first.kicker, 'NEXT EXAM');
-      expect(cards.first.title, 'Algorithms');
-      expect(cards.first.subtitle, contains('Seat A-12'));
-      expect(cards.first.dockedStrip?.action, HomeDockedAction.qr);
-      expect(cards.any((c) => c.mode == HomeContextMode.classHours), isTrue);
+      expect(tbaCards.first.mode, HomeContextMode.exam);
+      expect(tbaCards.first.kicker, 'NEXT EXAM');
+      expect(tbaCards.first.badgeLabel, 'IN 21H 15M');
+      expect(tbaCards.first.title, 'Algorithms');
+      expect(tbaCards.first.subtitle, contains('Block B1'));
+      expect(tbaCards.first.subtitle, contains('Slot A-12'));
+      expect(tbaCards.first.examStageBadge, 'Final');
+      expect(tbaCards.first.roomStatusLabel, 'Room: TBA');
+      expect(tbaCards.first.roomConfirmed, isFalse);
+      expect(tbaCards.first.dockedStrip?.action, HomeDockedAction.qr);
+      expect(tbaCards.any((c) => c.mode == HomeContextMode.classHours), isTrue);
+
+      // Once Important Message confirms room & updated block for the same exam date
+      final confirmedCards = HomeContextResolver.resolve(
+        now: DateTime(2026, 12, 27, 10, 0), // ~47h 30m before exam -> IN 2 DAYS
+        timetableEntries: timetable,
+        attendanceSubjects: attendance,
+        datesheetEntries: const [upcomingExam],
+        prefs: prefs,
+        hasHostelMess: false,
+        importantMessages: const [
+          'Pending Documents: Submit migration certificate at Block-B1 Room No. 208.',
+          'Exam Seating Notice: 23CST-101 Algorithms on 29 Dec 2026 in Room No. 305, Block B4.',
+        ],
+      );
+      expect(confirmedCards.first.badgeLabel, 'IN 2 DAYS');
+      expect(confirmedCards.first.roomStatusLabel, 'Room 305');
+      expect(confirmedCards.first.roomConfirmed, isTrue);
+      expect(confirmedCards.first.subtitle, contains('Block B4'));
+
+      // > 48h away does NOT trigger Exam Mode
+      final farCards = HomeContextResolver.resolve(
+        now: DateTime(2026, 12, 27, 6, 0), // 51h 30m before exam
+        timetableEntries: timetable,
+        attendanceSubjects: attendance,
+        datesheetEntries: const [upcomingExam],
+        prefs: prefs,
+        hasHostelMess: false,
+      );
+      expect(farCards.any((c) => c.mode == HomeContextMode.exam), isFalse);
+
+      // Exam reminder formatter reflects stage, Block, Slot, and Room: TBA -> Room 305
+      final tbaReminder = NotificationService.formatExamReminderContent(
+        exam: upcomingExam,
+        roomMatch: null,
+        leadLabel: 'tomorrow',
+      );
+      expect(tbaReminder.title, contains('Final'));
+      expect(tbaReminder.body, contains('Block B1'));
+      expect(tbaReminder.body, contains('Slot A-12'));
+      expect(tbaReminder.body, contains('Room: TBA'));
+      expect(tbaReminder.roomConfirmed, isFalse);
+
+      final matches = matchExamRooms(
+        const [upcomingExam],
+        const [
+          'Exam Seating Notice: 23CST-101 Algorithms on 29 Dec 2026 in Room No. 305, Block B4.',
+        ],
+      );
+      final confirmedReminder = NotificationService.formatExamReminderContent(
+        exam: upcomingExam,
+        roomMatch: matches[examMatchKey(upcomingExam)],
+        leadLabel: 'in 2h',
+      );
+      expect(confirmedReminder.body, contains('Block B4'));
+      expect(confirmedReminder.body, contains('Room 305'));
+      expect(confirmedReminder.roomConfirmed, isTrue);
     });
 
     test('prioritizes live Class over active Meal with next class attendance %', () {

@@ -1177,14 +1177,49 @@ void main() {
         </body></html>
       ''');
       expect(exams, hasLength(3));
+      expect(exams[0].category, 'Final');
       expect(exams[0].date, '10 Dec 2026');
       expect(exams[0].seatNo, '30');
       expect(exams[0].room, 'B4');
+      expect(exams[1].category, 'Final');
       expect(exams[1].date, '08 Dec 2026');
       expect(exams[1].seatNo, '29'); // New SlotNo preferred over SlotNo 26
       expect(exams[1].room, 'Online-CBT (Block C3)');
+      expect(exams[2].category, 'Final');
       expect(exams[2].date, '28 Nov 2026');
       expect(exams[2].seatNo, '18'); // '-' ignored cleanly
+
+      final stageExams = parsers.parseDateSheet('''
+        <html><body>
+          <div id="ContentPlaceHolder1_wucStudentDateSheet_upPnale">
+            <table>
+              <tr>
+                <th>Exam Type</th><th>datesheettype</th><th>Course code</th><th>Course Name</th>
+                <th>SlotNo</th><th>UID</th><th>New SlotNo</th><th>Exam Date</th>
+                <th>Exam Timing</th><th>Exam Venue</th><th>Mode OF Exam</th><th>Error Reporting</th>
+              </tr>
+              <tr>
+                <td>Regular</td><td>mst 1</td><td>25CSX-201</td><td>ALGORITHMS</td>
+                <td>12</td><td>DEMO</td><td>&nbsp;</td><td>12 Feb 2027</td>
+                <td>09:30</td><td>B2</td><td>Offline</td><td>-</td>
+              </tr>
+              <tr>
+                <td>Reappear</td><td>MST-2</td><td>25CSX-202</td><td>OPERATING SYSTEMS</td>
+                <td>14</td><td>DEMO</td><td>&nbsp;</td><td>14 Mar 2027</td>
+                <td>13:30</td><td>C1</td><td>Offline</td><td>-</td>
+              </tr>
+              <tr>
+                <td>Improvement</td><td>Final</td><td>25CSX-203</td><td>DATABASES</td>
+                <td>19</td><td>DEMO</td><td>&nbsp;</td><td>20 May 2027</td>
+                <td>09:30</td><td>B4</td><td>Offline</td><td>-</td>
+              </tr>
+            </table>
+          </div>
+        </body></html>
+      ''');
+      expect(stageExams[0].category, 'MST-1');
+      expect(stageExams[1].category, 'MST-2 · Reappear');
+      expect(stageExams[2].category, 'Final · Improvement');
 
       final impMsgs = parsers.parseImportantMessagesHtml('''
         <html><body>
