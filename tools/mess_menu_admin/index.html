@@ -6,6 +6,7 @@
 <title>Unify — Mess Menu Studio</title>
 <style>
   :root {
+    color-scheme: light;
     --bg: #f2f2f7;
     --card: #ffffff;
     --label: #1c1c1e;
@@ -20,6 +21,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root {
+      color-scheme: dark;
       --bg: #000000;
       --card: #1c1c1e;
       --label: #ffffff;
@@ -48,7 +50,27 @@
   input[type="text"], input[type="date"], input[type="time"], textarea, select {
     width: 100%; border-radius: 10px; border: 1px solid var(--sep); background: var(--bg);
     color: var(--label); padding: 9px 11px; font-size: 14px; outline: none;
+    color-scheme: light;
   }
+  @media (prefers-color-scheme: dark) {
+    input[type="date"], input[type="time"] {
+      color-scheme: dark;
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+  }
+  input[type="date"], input[type="time"] {
+    cursor: pointer;
+    position: relative;
+    pointer-events: auto;
+    min-height: 40px;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.9;
+    padding: 2px;
+  }
+  .timings-head { display: grid; grid-template-columns: 110px 1fr 1fr; gap: 8px; font-size: 11px; font-weight: 600; color: var(--sub); margin-top: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
   textarea { resize: vertical; min-height: 54px; }
   .segmented { display: inline-flex; background: var(--bg); padding: 3px; border-radius: 11px; border: 1px solid var(--sep); gap: 2px; }
   .segmented button { background: transparent; color: var(--sub); padding: 6px 12px; font-size: 12.5px; border-radius: 8px; }
@@ -92,9 +114,10 @@
     <div>
       <div class="card">
         <div class="row">
-          <label class="field">Week Of (Monday)
-            <input type="date" id="weekOf" onchange="menu.weekOf=this.value; renderPreview()">
-          </label>
+          <div class="field" style="display:flex; flex-direction:column; gap:5px; font-size:12px; font-weight:600; color:var(--sub); flex:1; min-width:160px;">
+            <label for="weekOf">Week Of (Monday)</label>
+            <input type="date" id="weekOf" onclick="openNativePicker(this)" oninput="menu.weekOf=this.value; renderPreview()" onchange="menu.weekOf=this.value; renderPreview()">
+          </div>
           <div style="display:flex; flex-direction:column; gap:5px;">
             <span style="font-size:12px; font-weight:600; color:var(--sub);">Global Mode</span>
             <div class="segmented">
@@ -198,12 +221,68 @@ function logMsg(msg, isErr=false) {
   el.classList.toggle('err', isErr);
 }
 
+function openNativePicker(el) {
+  try {
+    if (el && typeof el.showPicker === 'function') {
+      el.showPicker();
+    }
+  } catch (_) {
+    // Fallback gracefully to native input click handling when browser blocks showPicker.
+  }
+}
+
+function to24HhMm(raw, fallback) {
+  const s = String(raw || '').trim();
+  const m24 = s.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (m24) return `${String(m24[1]).padStart(2,'0')}:${m24[2]}`;
+  const m12 = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (m12) {
+    let h = parseInt(m12[1], 10);
+    const min = m12[2];
+    const p = m12[3].toUpperCase();
+    if (p === 'PM' && h < 12) h += 12;
+    if (p === 'AM' && h === 12) h = 0;
+    return `${String(h).padStart(2,'0')}:${min}`;
+  }
+  return fallback;
+}
+
+function parseTimingEntry(raw, fallback) {
+  if (raw && typeof raw === 'object') {
+    return {
+      start: to24HhMm(raw.start, fallback.start),
+      end: to24HhMm(raw.end, fallback.end),
+    };
+  }
+  if (typeof raw === 'string') {
+    const parts = raw.split(/\s*[–—-]\s*/);
+    if (parts.length >= 2) {
+      return {
+        start: to24HhMm(parts[0], fallback.start),
+        end: to24HhMm(parts[1], fallback.end),
+      };
+    }
+  }
+  return Object.assign({}, fallback);
+}
+
+function normalizeWeekOf(raw) {
+  const s = String(raw || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : currentMondayIso();
+}
+
 function ensureShape(data) {
   const out = Object.assign({}, menu, data || {});
-  out.weekOf = out.weekOf || currentMondayIso();
+  out.weekOf = normalizeWeekOf(out.weekOf);
   out.notice = out.notice || '';
-  out.timings = Object.assign({}, menu.timings, out.timings || {});
-  out.weekendTimings = Object.assign({}, menu.weekendTimings, out.weekendTimings || {});
+  const normTimings = {};
+  const normWeekend = {};
+  MEALS.forEach(m => {
+    normTimings[m] = parseTimingEntry((out.timings || {})[m], menu.timings[m]);
+    normWeekend[m] = parseTimingEntry((out.weekendTimings || {})[m], menu.weekendTimings[m]);
+  });
+  out.timings = normTimings;
+  out.weekendTimings = normWeekend;
   out.days = out.days || {};
   DAYS.forEach(d => {
     out.days[d] = out.days[d] || {};
@@ -308,11 +387,13 @@ function renderTimings() {
   document.getElementById('timeWeekend').classList.toggle('active', timingTab==='weekend');
   const map = timingTab === 'weekend' ? menu.weekendTimings : menu.timings;
   const targetKey = timingTab === 'weekend' ? 'weekendTimings' : 'timings';
-  document.getElementById('timingsEditor').innerHTML = MEALS.map(m => `
+  document.getElementById('timingsEditor').innerHTML =
+    `<div class="timings-head"><span>Meal</span><span>Start</span><span>End</span></div>` +
+    MEALS.map(m => `
     <div class="timings-grid">
       <strong>${MEAL_LABEL[m]}</strong>
-      <input type="time" value="${map[m].start}" onchange="menu.${targetKey}.${m}.start=this.value; renderPreview()">
-      <input type="time" value="${map[m].end}" onchange="menu.${targetKey}.${m}.end=this.value; renderPreview()">
+      <input type="time" aria-label="${MEAL_LABEL[m]} start time" value="${map[m].start}" onclick="openNativePicker(this)" oninput="menu.${targetKey}.${m}.start=this.value; renderPreview()" onchange="menu.${targetKey}.${m}.start=this.value; renderPreview()">
+      <input type="time" aria-label="${MEAL_LABEL[m]} end time" value="${map[m].end}" onclick="openNativePicker(this)" oninput="menu.${targetKey}.${m}.end=this.value; renderPreview()" onchange="menu.${targetKey}.${m}.end=this.value; renderPreview()">
     </div>`).join('');
 }
 
