@@ -1,5 +1,6 @@
 name: Build Unify Unsigned iOS IPA
 
+# Manual trigger for building an unsigned Sideloadly-ready IPA on macOS.
 on:
   workflow_dispatch:
 
