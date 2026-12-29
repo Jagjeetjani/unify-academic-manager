@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:portal_engine/portal_engine.dart';
@@ -7,122 +8,10 @@ import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../dashboard/home_context_resolver.dart';
-import '../timetable/timetable_helpers.dart';
 import 'campus_shared.dart';
+import 'datesheet_helpers.dart';
 
-const _kExamAcronyms = <String>{
-  'II',
-  'III',
-  'IV',
-  'VI',
-  'VII',
-  'VIII',
-  'AI',
-  'ML',
-  'DL',
-  'OS',
-  'DBMS',
-  'OOP',
-  'OOPS',
-  'CBT',
-  'SQL',
-  'DSA',
-  'IOT',
-  'CN',
-  'SE',
-  'COA',
-  'UI',
-  'UX',
-  'API',
-  'HTML',
-  'CSS',
-  'PHP',
-  'AWS',
-  'NLP',
-  'CV',
-  'LAB',
-};
-
-const _kLowerConnectors = <String>{
-  'of',
-  'and',
-  'in',
-  'for',
-  'to',
-  'with',
-  'on',
-  'by',
-  'at',
-  'a',
-  'an',
-};
-
-/// Formats ALL CAPS CUIMS exam names into crisp Title Case while preserving
-/// common academic acronyms (`II`, `III`, `AI`, `ML`, `OS`, `DBMS`, `OOP`, `CBT`).
-String formatExamTitleCase(String raw) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return '';
-  final words = trimmed.split(RegExp(r'\s+'));
-  final out = <String>[];
-  for (var i = 0; i < words.length; i++) {
-    final w = words[i];
-    final cleanUpper = w.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
-    if (_kExamAcronyms.contains(cleanUpper)) {
-      out.add(w.toUpperCase());
-      continue;
-    }
-    final lower = w.toLowerCase();
-    if (i > 0 && _kLowerConnectors.contains(lower)) {
-      out.add(lower);
-      continue;
-    }
-    // Preserve hyphenated sub-parts cleanly (e.g. "OBJECT-ORIENTED").
-    final parts = w.split('-').map((p) {
-      if (p.isEmpty) return p;
-      final pu = p.replaceAll(RegExp(r'[^A-Za-z0-9]'), '').toUpperCase();
-      if (_kExamAcronyms.contains(pu)) return p.toUpperCase();
-      if (p.length == 1) return p.toUpperCase();
-      return '${p[0].toUpperCase()}${p.substring(1).toLowerCase()}';
-    }).join('-');
-    out.add(parts);
-  }
-  return out.join(' ');
-}
-
-/// Formats raw exam timeSlot values cleanly into 12-hour format (`9:30 AM – 12:30 PM`).
-String formatExamTime12Hour(String timeSlot) {
-  final raw = timeSlot.trim();
-  if (raw.isEmpty) return 'Time TBA';
-  final parts = raw.split(RegExp(r'\s*[-–—]\s*|\s+to\s+', caseSensitive: false));
-  final cleanParts = parts.where((p) => p.trim().isNotEmpty).toList();
-  if (cleanParts.length >= 2) {
-    final s = formatClassTime(cleanParts[0].trim(), use24Hour: false);
-    final e = formatClassTime(cleanParts[1].trim(), use24Hour: false);
-    return '$s – $e';
-  }
-  return formatClassTime(raw, use24Hour: false);
-}
-
-/// Detects `CBT` vs `Written` from room, category, or subject metadata.
-String examModeLabel(ExamScheduleEntry e) {
-  final blob = '${e.room} ${e.category} ${e.subjectName}'.toLowerCase();
-  if (blob.contains('cbt') || blob.contains('online')) return 'CBT';
-  return 'Written';
-}
-
-String _formatExamRoomChip(String rawRoom) {
-  final clean = rawRoom.trim();
-  if (clean.isEmpty) return '';
-  final lower = clean.toLowerCase();
-  if (lower.startsWith('room ') || lower.startsWith('block ')) {
-    return clean;
-  }
-  final formatted = formatRoomLabel(clean);
-  if (formatted.isEmpty) return '';
-  final fLow = formatted.toLowerCase();
-  if (fLow.startsWith('room ') || fLow.startsWith('block ')) return formatted;
-  return 'Room $formatted';
-}
+export 'datesheet_helpers.dart';
 
 String _countdownLabel(int daysLeft) {
   if (daysLeft <= 0) return 'Today';
@@ -149,39 +38,33 @@ class DateSheetPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(appControllerProvider);
     final exams = state.snapshot?.dateSheet ?? const <ExamScheduleEntry>[];
+    final messages = state.resolvedImportantMessages;
+    final roomMatches = matchExamRooms(exams, messages);
     final now = DateTime.now();
     final todayDate = DateTime(now.year, now.month, now.day);
 
     final upcoming = <_ParsedExam>[];
+    final tba = <_ParsedExam>[];
     final completed = <_ParsedExam>[];
     for (final e in exams) {
       final start = HomeContextResolver.parseExamStart(e);
-      final dayDiff = start == null
-          ? null
-          : DateTime(start.year, start.month, start.day)
-              .difference(todayDate)
-              .inDays;
+      if (start == null) {
+        tba.add(_ParsedExam(entry: e, start: null, dayDiff: null));
+        continue;
+      }
+      final dayDiff = DateTime(start.year, start.month, start.day)
+          .difference(todayDate)
+          .inDays;
       final item = _ParsedExam(entry: e, start: start, dayDiff: dayDiff);
-      if (dayDiff != null && dayDiff < 0) {
+      if (dayDiff < 0) {
         completed.add(item);
       } else {
         upcoming.add(item);
       }
     }
 
-    // Upcoming nearest-first; completed most-recent-first.
-    upcoming.sort((a, b) {
-      if (a.start == null && b.start == null) return 0;
-      if (a.start == null) return 1;
-      if (b.start == null) return -1;
-      return a.start!.compareTo(b.start!);
-    });
-    completed.sort((a, b) {
-      if (a.start == null && b.start == null) return 0;
-      if (a.start == null) return 1;
-      if (b.start == null) return -1;
-      return b.start!.compareTo(a.start!);
-    });
+    upcoming.sort((a, b) => a.start!.compareTo(b.start!));
+    completed.sort((a, b) => b.start!.compareTo(a.start!));
 
     final bottomPad = 24 + MediaQuery.paddingOf(context).bottom;
 
@@ -214,9 +97,14 @@ class DateSheetPage extends ConsumerWidget {
         child: exams.isEmpty
             ? ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                children: const [
-                  SizedBox(height: 120),
-                  EmptyHint(
+                padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
+                children: [
+                  if (messages.isNotEmpty) ...[
+                    _ImportantMessagesCard(messages: messages),
+                    const SizedBox(height: 16),
+                  ],
+                  const SizedBox(height: 90),
+                  const EmptyHint(
                     icon: Icons.event_note_outlined,
                     title: 'No exam schedule yet',
                     subtitle: 'Pull to refresh to check CUIMS date sheet.',
@@ -227,7 +115,11 @@ class DateSheetPage extends ConsumerWidget {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
                 children: [
-                  if (upcoming.isEmpty && completed.isNotEmpty) ...[
+                  if (messages.isNotEmpty) ...[
+                    _ImportantMessagesCard(messages: messages),
+                    const SizedBox(height: 12),
+                  ],
+                  if (upcoming.isEmpty && tba.isEmpty && completed.isNotEmpty) ...[
                     CuGroupedCard(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -288,7 +180,28 @@ class DateSheetPage extends ConsumerWidget {
                       if (i > 0) const SizedBox(height: 10),
                       _ExamCard(
                         item: upcoming[i],
+                        roomMatch: roomMatches[examMatchKey(upcoming[i].entry)],
                         isNextExam: i == 0,
+                        isCompleted: false,
+                      ),
+                    ],
+                  ],
+                  if (tba.isNotEmpty) ...[
+                    CuSectionHeader(
+                      title: 'DATE TBA',
+                      padding: EdgeInsets.fromLTRB(
+                        4,
+                        upcoming.isNotEmpty ? 20 : 6,
+                        4,
+                        8,
+                      ),
+                    ),
+                    for (var i = 0; i < tba.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      _ExamCard(
+                        item: tba[i],
+                        roomMatch: roomMatches[examMatchKey(tba[i].entry)],
+                        isNextExam: false,
                         isCompleted: false,
                       ),
                     ],
@@ -298,7 +211,7 @@ class DateSheetPage extends ConsumerWidget {
                       title: 'COMPLETED',
                       padding: EdgeInsets.fromLTRB(
                         4,
-                        upcoming.isNotEmpty ? 22 : 12,
+                        (upcoming.isNotEmpty || tba.isNotEmpty) ? 22 : 12,
                         4,
                         8,
                       ),
@@ -307,6 +220,7 @@ class DateSheetPage extends ConsumerWidget {
                       if (i > 0) const SizedBox(height: 10),
                       _ExamCard(
                         item: completed[i],
+                        roomMatch: roomMatches[examMatchKey(completed[i].entry)],
                         isNextExam: false,
                         isCompleted: true,
                       ),
@@ -319,14 +233,148 @@ class DateSheetPage extends ConsumerWidget {
   }
 }
 
+class _ImportantMessagesCard extends StatefulWidget {
+  const _ImportantMessagesCard({required this.messages});
+  final List<String> messages;
+
+  @override
+  State<_ImportantMessagesCard> createState() => _ImportantMessagesCardState();
+}
+
+class _ImportantMessagesCardState extends State<_ImportantMessagesCard> {
+  bool _expanded = false;
+  bool _showAll = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final examMsgs = widget.messages.where(isExamRelatedMessage).toList();
+    final visible = _showAll
+        ? widget.messages
+        : (examMsgs.isNotEmpty ? examMsgs : widget.messages);
+    final hasOther = examMsgs.isNotEmpty && examMsgs.length < widget.messages.length;
+    final orange = CuPalette.orange(context);
+    final isDark = CuPalette.isDark(context);
+
+    return CuGroupedCard(
+      padding: EdgeInsets.zero,
+      radius: 16,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _expanded = !_expanded);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: orange.withValues(alpha: isDark ? 0.22 : 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(Icons.campaign_rounded, size: 16, color: orange),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Important Messages (${widget.messages.length})',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: CuPalette.label(context),
+                      ),
+                    ),
+                  ),
+                  if (examMsgs.isNotEmpty) ...[
+                    StatusPill(
+                      label: '${examMsgs.length} exam',
+                      color: orange,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Icon(
+                    _expanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    color: CuPalette.secondaryLabel(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            Divider(height: 0.6, color: CuPalette.separator(context)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (hasOther) ...[
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: Text('Exam only (${examMsgs.length})'),
+                          selected: !_showAll,
+                          onSelected: (_) => setState(() => _showAll = false),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        ChoiceChip(
+                          label: Text('All (${widget.messages.length})'),
+                          selected: _showAll,
+                          onSelected: (_) => setState(() => _showAll = true),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  for (var i = 0; i < visible.length; i++) ...[
+                    if (i > 0)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Divider(
+                          height: 0.6,
+                          color: CuPalette.separator(context),
+                        ),
+                      ),
+                    Text(
+                      visible[i],
+                      style: TextStyle(
+                        fontSize: 12.8,
+                        height: 1.38,
+                        color: CuPalette.label(context),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _ExamCard extends StatelessWidget {
   const _ExamCard({
     required this.item,
+    required this.roomMatch,
     required this.isNextExam,
     required this.isCompleted,
   });
 
   final _ParsedExam item;
+  final ExamRoomMatch? roomMatch;
   final bool isNextExam;
   final bool isCompleted;
 
@@ -344,11 +392,15 @@ class _ExamCard extends StatelessWidget {
     final monthText =
         dt != null ? DateFormat('MMM').format(dt).toUpperCase() : 'TBA';
     final mode = examModeLabel(e);
-    final roomChip = _formatExamRoomChip(e.room);
-    final seatChip =
-        e.seatNo.trim().isNotEmpty ? 'Seat ${e.seatNo.trim()}' : '';
+    final blockChip = (roomMatch != null && roomMatch!.block.isNotEmpty)
+        ? roomMatch!.block
+        : formatExamBlock(e.room);
+    final slotChip = examSlotLabel(e.seatNo);
+    final roomChip = roomMatch?.roomChipLabel ?? '';
     final timeLabel = formatExamTime12Hour(e.timeSlot);
     final title = formatExamTitleCase(e.subjectName);
+    final showRoomPendingHint =
+        !isCompleted && dt != null && roomChip.isEmpty;
 
     final cardContent = CuGroupedCard(
       padding: const EdgeInsets.fromLTRB(13, 13, 13, 13),
@@ -382,7 +434,6 @@ class _ExamCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Left rounded-square calendar date badge (01 / DEC)
               Container(
                 width: 50,
                 height: 54,
@@ -419,7 +470,9 @@ class _ExamCard extends StatelessWidget {
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
                         letterSpacing: 0.6,
-                        color: isCompleted ? secondary : blue.withValues(alpha: 0.85),
+                        color: isCompleted
+                            ? secondary
+                            : blue.withValues(alpha: 0.85),
                       ),
                     ),
                   ],
@@ -497,14 +550,20 @@ class _ExamCard extends StatelessWidget {
                       children: [
                         if (roomChip.isNotEmpty)
                           _MetaChip(
-                            icon: Icons.meeting_room_outlined,
+                            icon: Icons.meeting_room_rounded,
                             label: roomChip,
+                            color: green,
+                          ),
+                        if (blockChip.isNotEmpty)
+                          _MetaChip(
+                            icon: Icons.apartment_rounded,
+                            label: blockChip,
                             color: secondary,
                           ),
-                        if (seatChip.isNotEmpty)
+                        if (slotChip.isNotEmpty)
                           _MetaChip(
-                            icon: Icons.event_seat_outlined,
-                            label: seatChip,
+                            icon: Icons.tag_rounded,
+                            label: slotChip,
                             color: CuPalette.orange(context),
                           ),
                         _MetaChip(
@@ -516,6 +575,16 @@ class _ExamCard extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (showRoomPendingHint) ...[
+                      const SizedBox(height: 7),
+                      Text(
+                        'Room shared 1–2 days before exam',
+                        style: TextStyle(
+                          fontSize: 11.2,
+                          color: CuPalette.tertiaryLabel(context),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

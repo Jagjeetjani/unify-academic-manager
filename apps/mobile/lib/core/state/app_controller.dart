@@ -43,6 +43,7 @@ class AppState {
     this.readNoticeIds = const {},
     this.savedUid = '',
     this.messMenu,
+    this.importantMessages = const [],
   });
 
   final bool isInitialized;
@@ -71,6 +72,25 @@ class AppState {
   final Set<String> readNoticeIds;
   final String savedUid;
   final WeeklyMessMenu? messMenu;
+  /// Persisted CUIMS dashboard `Important Message` strings (zero SQLite migration).
+  final List<String> importantMessages;
+
+  /// Combined deduplicated `Important Message` list from persisted store and
+  /// `snapshot.notices` entries categorized as `'Important'`.
+  List<String> get resolvedImportantMessages {
+    final out = <String>[];
+    final seen = <String>{};
+    for (final raw in importantMessages) {
+      final clean = raw.trim();
+      if (clean.isNotEmpty && seen.add(clean)) out.add(clean);
+    }
+    for (final n in snapshot?.notices ?? const <NoticeItem>[]) {
+      if (n.category.toLowerCase() != 'important') continue;
+      final clean = (n.body.trim().isNotEmpty ? n.body : n.title).trim();
+      if (clean.isNotEmpty && seen.add(clean)) out.add(clean);
+    }
+    return out;
+  }
 
   bool isSectionBusy(String section) => activeSections.contains(section);
   int completedSeqFor(String section) => sectionCompletedSeq[section] ?? 0;
@@ -108,6 +128,7 @@ class AppState {
     String? savedUid,
     WeeklyMessMenu? messMenu,
     bool clearMessMenu = false,
+    List<String>? importantMessages,
   }) =>
       AppState(
         isInitialized: isInitialized ?? this.isInitialized,
@@ -131,6 +152,7 @@ class AppState {
         readNoticeIds: readNoticeIds ?? this.readNoticeIds,
         savedUid: savedUid ?? this.savedUid,
         messMenu: clearMessMenu ? null : (messMenu ?? this.messMenu),
+        importantMessages: importantMessages ?? this.importantMessages,
       );
 }
 
@@ -161,6 +183,7 @@ class AppController extends StateNotifier<AppState> {
   bool _bgQueueCancelled = false;
   DateTime? _lastBgFetchAt;
   File? _syncTimestampsFile;
+  File? _importantMessagesFile;
   final MessMenuService _messMenuService = const MessMenuService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
@@ -461,7 +484,10 @@ class AppController extends StateNotifier<AppState> {
       final loadedAlerts = await _db!.listAlerts();
       final loadedTasks = await _db!.listTasks();
       _syncTimestampsFile = File(p.join(dir.path, '.unify_section_sync_ts.json'));
+      _importantMessagesFile =
+          File(p.join(dir.path, '.unify_important_messages.json'));
       await _loadSectionTimestamps();
+      final savedImpMsgs = await _loadImportantMessages();
 
       state = state.copyWith(
         isInitialized: true,
@@ -474,6 +500,7 @@ class AppController extends StateNotifier<AppState> {
         readNoticeIds: _db!.readNoticeIds(),
         savedUid: savedCreds?.$1 ?? savedSnap?.profile.uid ?? '',
         messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
+        importantMessages: savedImpMsgs,
       );
 
       unawaited(refreshMessMenu());
@@ -700,6 +727,7 @@ class AppController extends StateNotifier<AppState> {
       final nextPrefs = _recordSyncDiffForPrefs(finalPrefs, prevSnap, snap);
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
+      final impMsgs = await _saveImportantMessagesFromSnapshot(snap);
 
       state = state.copyWith(
         isSyncing: false,
@@ -711,6 +739,7 @@ class AppController extends StateNotifier<AppState> {
         syncProgress: 1.0,
         alerts: alerts,
         syncWarnings: snap.syncWarnings,
+        importantMessages: impMsgs,
       );
       _firstLoginEnterCompleter = null;
       _firstLoginUserDone = false;
@@ -832,6 +861,7 @@ class AppController extends StateNotifier<AppState> {
       final nextPrefs = _recordSyncDiff(prevSnap, snap);
       final newAlerts = await _db?.saveSnapshot(snap) ?? const <ChangeAlert>[];
       final alerts = await _db?.listAlerts() ?? const [];
+      final impMsgs = await _saveImportantMessagesFromSnapshot(snap);
       state = state.copyWith(
         isSyncing: false,
         snapshot: snap,
@@ -840,6 +870,7 @@ class AppController extends StateNotifier<AppState> {
         syncProgress: 1.0,
         alerts: alerts,
         syncWarnings: silent ? state.syncWarnings : snap.syncWarnings,
+        importantMessages: impMsgs,
       );
       _bumpCompletedSeq(const ['full']);
       unawaited(WidgetSyncService.pushTimetable(snap.timetable));
@@ -1131,6 +1162,37 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(sectionCompletedSeq: next);
   }
 
+  Future<List<String>> _loadImportantMessages() async {
+    final f = _importantMessagesFile;
+    if (f == null || !await f.exists()) return const [];
+    try {
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is List) {
+        return raw.map((e) => e.toString().trim()).where((s) => s.isNotEmpty).toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<List<String>> _saveImportantMessagesFromSnapshot(
+    AcademicSnapshot snap,
+  ) async {
+    final msgs = snap.notices
+        .where((n) => n.category.toLowerCase() == 'important')
+        .map((n) => (n.body.trim().isNotEmpty ? n.body : n.title).trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList();
+    if (msgs.isEmpty) return state.importantMessages;
+    final f = _importantMessagesFile;
+    if (f != null) {
+      try {
+        await f.writeAsString(jsonEncode(msgs), flush: true);
+      } catch (_) {}
+    }
+    return msgs;
+  }
+
   Future<void> _loadSectionTimestamps() async {
     final f = _syncTimestampsFile;
     if (f == null || !await f.exists()) return;
@@ -1347,6 +1409,9 @@ class AppController extends StateNotifier<AppState> {
       state = state.copyWith(
         snapshot: merged,
         alerts: await _db?.listAlerts() ?? state.alerts,
+        importantMessages: section == 'notices'
+            ? await _saveImportantMessagesFromSnapshot(merged)
+            : state.importantMessages,
       );
       _bumpCompletedSeq([section]);
       return true;
@@ -2083,6 +2148,12 @@ class AppController extends StateNotifier<AppState> {
         await _syncTimestampsFile!.delete();
       } catch (_) {}
     }
+    if (_importantMessagesFile != null &&
+        await _importantMessagesFile!.exists()) {
+      try {
+        await _importantMessagesFile!.delete();
+      } catch (_) {}
+    }
     await _activeAdapter?.logout();
     await _creds.clearCuimsCredentials();
     await _creds.clearSessionCookies();
@@ -2115,6 +2186,7 @@ class AppController extends StateNotifier<AppState> {
       tasks: wipeLocalData ? const [] : state.tasks,
       savedUid: '',
       clearMessMenu: wipeLocalData,
+      importantMessages: const [],
     );
   }
 

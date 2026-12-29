@@ -119,19 +119,72 @@ class HomeContextResolver {
     return '$pct%';
   }
 
-  /// Parses `yyyy-MM-dd` or `dd-MM-yyyy` / `dd/MM/yyyy` + optional `timeSlot` start.
+  static const _monthNames = <String, int>{
+    'jan': 1,
+    'january': 1,
+    'feb': 2,
+    'february': 2,
+    'mar': 3,
+    'march': 3,
+    'apr': 4,
+    'april': 4,
+    'may': 5,
+    'jun': 6,
+    'june': 6,
+    'jul': 7,
+    'july': 7,
+    'aug': 8,
+    'august': 8,
+    'sep': 9,
+    'sept': 9,
+    'september': 9,
+    'oct': 10,
+    'october': 10,
+    'nov': 11,
+    'november': 11,
+    'dec': 12,
+    'december': 12,
+  };
+
+  /// Parses CUIMS exam date strings (`"10 Dec 2026"`, `"08 Dec\n2026"`,
+  /// `"28 November 2026"`, `dd-MM-yyyy`, `dd/MM/yyyy`, ISO `yyyy-MM-dd`)
+  /// stripping `\r`, `\n`, `\t`, and `\u00A0`, then combines with `timeSlot`.
   static DateTime? parseExamStart(ExamScheduleEntry e) {
-    final rawDate = e.date.trim();
-    if (rawDate.isEmpty) return null;
-    DateTime? base;
-    base = DateTime.tryParse(rawDate);
+    final rawDate = e.date
+        .replaceAll('\u00A0', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (rawDate.isEmpty ||
+        rawDate.toUpperCase() == 'TBA' ||
+        rawDate == '-' ||
+        rawDate == '--') {
+      return null;
+    }
+
+    DateTime? base = DateTime.tryParse(rawDate);
     if (base == null) {
-      final m = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$').firstMatch(rawDate);
-      if (m != null) {
-        final d = int.tryParse(m.group(1)!);
-        final mo = int.tryParse(m.group(2)!);
-        final y = int.tryParse(m.group(3)!);
-        if (d != null && mo != null && y != null) {
+      // Match "10 Dec 2026" / "8 December 2026" / "10-Dec-2026"
+      final textMonth = RegExp(
+        r'^(\d{1,2})[\s\-/]+([A-Za-z]{3,9})[\s,\-/]+(\d{4})$',
+        caseSensitive: false,
+      ).firstMatch(rawDate);
+      if (textMonth != null) {
+        final d = int.tryParse(textMonth.group(1)!);
+        final mo = _monthNames[textMonth.group(2)!.toLowerCase()];
+        final y = int.tryParse(textMonth.group(3)!);
+        if (d != null && mo != null && y != null && d >= 1 && d <= 31) {
+          base = DateTime(y, mo, d);
+        }
+      }
+    }
+    if (base == null) {
+      final numeric = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$')
+          .firstMatch(rawDate);
+      if (numeric != null) {
+        final d = int.tryParse(numeric.group(1)!);
+        final mo = int.tryParse(numeric.group(2)!);
+        final y = int.tryParse(numeric.group(3)!);
+        if (d != null && mo != null && y != null && mo >= 1 && mo <= 12) {
           base = DateTime(y, mo, d);
         }
       }
@@ -139,7 +192,10 @@ class HomeContextResolver {
     if (base == null) return null;
 
     var startMins = 9 * 60 + 30;
-    final slot = e.timeSlot.trim();
+    final slot = e.timeSlot
+        .replaceAll('\u00A0', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     final tMatch = RegExp(
       r'(\d{1,2}:\d{2}\s*(?:AM|PM)?)',
       caseSensitive: false,

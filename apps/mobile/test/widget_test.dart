@@ -1608,50 +1608,97 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Redesigned Exam Date Sheet groups, sorts, Title-Cases, formats 12h & chips cleanly at 360dp & 393dp', (tester) async {
+  testWidgets('Redesigned Exam Date Sheet parses Nov/Dec 2026 dates, Block/Slot/Mode chips & conservative Room matcher at 360dp & 393dp', (tester) async {
     addTearDown(() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
     });
 
-    final now = DateTime.now();
-    String fmtDate(DateTime d) =>
-        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
-    final exams = [
+    // 8 past Nov/Dec 2026 exams matching real CUIMS "d MMM yyyy" + nbsp/newline quirks
+    const pastExams = [
       ExamScheduleEntry(
-        subjectCode: '23CST-310',
-        subjectName: 'MACHINE LEARNING AND AI II',
-        date: fmtDate(now.add(const Duration(days: 5))),
-        timeSlot: '13:30 - 16:30',
-        room: 'Block C1',
-        seatNo: '14',
-        category: 'CBT',
-      ),
-      ExamScheduleEntry(
-        subjectCode: '23CST-301',
-        subjectName: 'DATABASE MANAGEMENT SYSTEMS DBMS',
-        date: fmtDate(now.add(const Duration(days: 1))),
-        timeSlot: '09:30 - 12:30',
+        subjectCode: '25CSX-101',
+        subjectName: 'DATA STRUCTURES AND ALGORITHMS',
+        date: '10 Dec 2026',
+        timeSlot: '13:30',
         room: 'B4',
-        seatNo: '22',
+        seatNo: '30',
         category: 'Regular',
       ),
       ExamScheduleEntry(
-        subjectCode: '23CST-202',
+        subjectCode: '25CSX-102',
         subjectName: 'OPERATING SYSTEMS OS',
-        date: fmtDate(now.subtract(const Duration(days: 3))),
-        timeSlot: '09:30 - 12:30',
-        room: 'B1',
-        seatNo: '8',
+        date: '08 Dec\n2026',
+        timeSlot: '13:30',
+        room: 'B4',
+        seatNo: '26',
         category: 'Regular',
       ),
+      ExamScheduleEntry(
+        subjectCode: '25CSX-103',
+        subjectName: 'COMPUTER NETWORKS CBT',
+        date: '07 Dec\u00A02026',
+        timeSlot: '13:30',
+        room: 'Online Exam Link (Block no.- C3)',
+        seatNo: '24',
+        category: 'Regular',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '25CSX-104',
+        subjectName: 'MACHINE LEARNING AND AI',
+        date: '04 Dec 2026',
+        timeSlot: '13:30',
+        room: 'Online-CBT (Block C1)',
+        seatNo: '20',
+        category: 'Regular',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '25CSX-105',
+        subjectName: 'DATABASE SYSTEMS DBMS',
+        date: '01 Dec 2026',
+        timeSlot: '09:30',
+        room: 'B4',
+        seatNo: '18',
+        category: 'Regular',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '25CSX-106',
+        subjectName: 'DISCRETE MATHEMATICS',
+        date: '28 Nov 2026',
+        timeSlot: '09:30',
+        room: 'B4',
+        seatNo: '15',
+        category: 'Regular',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '25CSX-107',
+        subjectName: 'OBJECT ORIENTED PROGRAMMING OOP',
+        date: '25 Nov 2026',
+        timeSlot: '13:30',
+        room: 'B4',
+        seatNo: '12',
+        category: 'Regular',
+      ),
+      ExamScheduleEntry(
+        subjectCode: '25CSX-108',
+        subjectName: 'SOFTWARE ENGINEERING',
+        date: '23 Nov 2026',
+        timeSlot: '09:30',
+        room: 'B4',
+        seatNo: '10',
+        category: 'Regular',
+      ),
+    ];
+
+    const impMessages = [
+      'Pending Documents: Submit migration certificate at Block-B1 (Room No.208).',
+      'Exam seating notice: 25CSX-101 Data Structures will be held in Room No. 305, Block B4.',
     ];
 
     final demoRes = await tester.runAsync(
       () => DemoPortalAdapter().fetchFullSnapshot(),
     );
-    final snap = demoRes!.dataOrNull!.copyWith(dateSheet: exams);
+    final snap = demoRes!.dataOrNull!.copyWith(dateSheet: pastExams);
 
     for (final width in [360.0, 393.0]) {
       tester.view.physicalSize = Size(width, 852);
@@ -1659,7 +1706,7 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          key: ValueKey('datesheet-$width'),
+          key: ValueKey('datesheet-3i-$width'),
           overrides: [
             appControllerProvider.overrideWith(
               (_) => _TestAppController(
@@ -1667,6 +1714,7 @@ void main() {
                   isInitialized: true,
                   bundle: PortalBundle.cuimsDefault(),
                   snapshot: snap,
+                  importantMessages: impMessages,
                   preferences: const AppPreferences(portalId: 'cuims_demo'),
                 ),
               ),
@@ -1679,30 +1727,50 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('UPCOMING'), findsOneWidget);
+      // Zero TBA/UPCOMING — all 8 past Nov/Dec 2026 exams fall under COMPLETED.
+      expect(find.text('UPCOMING'), findsNothing);
+      expect(find.text('DATE TBA'), findsNothing);
+      expect(find.text('NEXT EXAM'), findsNothing);
       expect(find.text('COMPLETED'), findsOneWidget);
-      expect(find.text('NEXT EXAM'), findsOneWidget);
-      expect(find.text('Tomorrow'), findsOneWidget);
-      expect(find.text('Completed ✓'), findsOneWidget);
-      expect(find.text('Database Management Systems DBMS'), findsOneWidget);
-      expect(find.text('Machine Learning and AI II'), findsOneWidget);
-      expect(find.text('Operating Systems OS'), findsOneWidget);
-      expect(find.text('9:30 AM – 12:30 PM'), findsWidgets);
-      expect(find.text('1:30 PM – 4:30 PM'), findsOneWidget);
-      expect(find.text('CBT'), findsOneWidget);
-      expect(find.text('Written'), findsWidgets);
-      expect(find.text('Room B4'), findsOneWidget);
-      expect(find.text('Block C1'), findsOneWidget);
-      expect(find.text('Seat 22'), findsOneWidget);
+      expect(find.text('All exams completed'), findsOneWidget);
+      expect(find.text('10'), findsOneWidget);
+      expect(find.text('08'), findsOneWidget);
+      expect(find.text('DEC'), findsWidgets);
+      expect(find.text('TBA'), findsNothing);
 
-      // Nearest upcoming appears above later upcoming
-      final nearestY =
-          tester.getTopLeft(find.text('Database Management Systems DBMS')).dy;
-      final laterY =
-          tester.getTopLeft(find.text('Machine Learning and AI II')).dy;
-      expect(nearestY, lessThan(laterY));
+      // Block / Slot / Mode chips — never "Room B4" or "Seat 30"
+      expect(find.text('Block B4'), findsWidgets);
+      expect(find.text('Block C3'), findsOneWidget);
+      expect(find.text('Slot 30'), findsOneWidget);
+      expect(find.text('Offline'), findsWidgets);
+      expect(find.text('CBT'), findsWidgets);
+      expect(find.text('Room B4'), findsNothing);
+      expect(find.text('Seat 30'), findsNothing);
+      expect(find.text('Written'), findsNothing);
+
+      // Conservative matcher attaches Room 305 ONLY to 25CSX-101, ignores Pending Documents Room 208
+      expect(find.text('Room 305'), findsOneWidget);
+      expect(find.textContaining('Room 208'), findsNothing);
+
+      // Collapsible Important Messages card merges persisted messages (2) + snapshot Important notice (1)
+      expect(find.text('Important Messages (3)'), findsOneWidget);
+      expect(find.text('2 exam'), findsOneWidget);
+      await tester.tap(find.text('Important Messages (3)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Exam only (2)'), findsOneWidget);
+      expect(find.text('All (3)'), findsOneWidget);
+      expect(find.textContaining('Pending Documents'), findsNothing);
+      await tester.tap(find.text('All (3)'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Pending Documents'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+
+    // Pure unit assertions on room matcher & upcoming TBA separation
+    final matched = matchExamRooms(pastExams, impMessages);
+    expect(matched.keys, equals(['25CSX101']));
+    expect(matched['25CSX101']!.roomChipLabel, 'Room 305');
+    expect(matched['25CSX101']!.block, 'Block B4');
   });
 
   testWidgets('Settings hides Sync Diagnostics row & reveals it on 5-tap footer easter egg', (tester) async {

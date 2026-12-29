@@ -1146,6 +1146,64 @@ void main() {
       expect(normalizeCourseCode(lp.courseCode), '24CSH201');
     });
 
+    test('parseDateSheet handles nbsp/newline dates, prefers New SlotNo & extracts Important Messages', () {
+      final parsers = CuimsParsers(PortalBundle.cuimsDefault());
+      final exams = parsers.parseDateSheet('''
+        <html><body>
+          <div id="ContentPlaceHolder1_wucStudentDateSheet_upPnale">
+            <table>
+              <tr>
+                <th>Exam Type</th><th>datesheettype</th><th>Course code</th><th>Course Name</th>
+                <th>SlotNo</th><th>UID</th><th>New SlotNo</th><th>Exam Date</th>
+                <th>Exam Timing</th><th>Exam Venue</th><th>Mode OF Exam</th><th>Error Reporting</th>
+              </tr>
+              <tr>
+                <td>Regular</td><td>Final</td><td>25CSX-101</td><td>DATA STRUCTURES</td>
+                <td>30</td><td>DEMO</td><td>&nbsp;</td><td>10 Dec\u00A02026</td>
+                <td>13:30</td><td>B4</td><td>Offline</td><td>-</td>
+              </tr>
+              <tr>
+                <td>Regular</td><td>Final</td><td>25CSX-102</td><td>COMPUTER NETWORKS</td>
+                <td>26</td><td>DEMO</td><td>29</td><td>08 Dec\n2026</td>
+                <td>09:30</td><td>Online Exam Link (Block no.- C3)</td><td>Online-CBT</td><td>-</td>
+              </tr>
+              <tr>
+                <td>Regular</td><td>Final</td><td>25CSX-103</td><td>DISCRETE MATH</td>
+                <td>18</td><td>DEMO</td><td>-</td><td>28 Nov 2026</td>
+                <td>13:30</td><td>B4</td><td>Offline</td><td>-</td>
+              </tr>
+            </table>
+          </div>
+        </body></html>
+      ''');
+      expect(exams, hasLength(3));
+      expect(exams[0].date, '10 Dec 2026');
+      expect(exams[0].seatNo, '30');
+      expect(exams[0].room, 'B4');
+      expect(exams[1].date, '08 Dec 2026');
+      expect(exams[1].seatNo, '29'); // New SlotNo preferred over SlotNo 26
+      expect(exams[1].room, 'Online-CBT (Block C3)');
+      expect(exams[2].date, '28 Nov 2026');
+      expect(exams[2].seatNo, '18'); // '-' ignored cleanly
+
+      final impMsgs = parsers.parseImportantMessagesHtml('''
+        <html><body>
+          <div class="divStudentMyMessages">
+            <div class="scroll-bar imp-msg-list">
+              <ul>
+                <li>1. Pending Documents: Please submit migration certificate at Block-B1 (Room No.208).</li>
+                <li>2. Exam Seating Notice: 25CSX-101 Data Structures will be held in Room No. 305, Block B4.</li>
+              </ul>
+            </div>
+          </div>
+        </body></html>
+      ''');
+      expect(impMsgs, hasLength(2));
+      expect(impMsgs[0], contains('Pending Documents'));
+      expect(impMsgs[1], contains('25CSX-101'));
+      expect(impMsgs[1], contains('Room No. 305'));
+    });
+
     test('CuimsMohaliAdapter routes login, OCR retry, Attendance GetReport, Marks dropdown & error guard via CuimsBrowserTransport', () async {
       final fake = _FakeBrowserTransport();
       final zeroLimiter = AspxPageRateLimiter(

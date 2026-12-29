@@ -574,33 +574,99 @@ class CuimsParsers {
     for (final el in items) {
       // Skip outer <li> when it simply wraps a nested <p> that will be parsed cleanly.
       if (el.localName == 'li' && el.querySelector('p') != null) continue;
-      final rawText = WebFormsHelper.cleanText(el.text)
-          .replaceFirst(RegExp(r'^\d+\.\s*'), '')
-          .trim();
-      if (rawText.length < 10 || !seen.add(rawText)) continue;
-      final lower = rawText.toLowerCase();
-      if (lower.contains('no message') ||
-          lower.contains('no record') ||
-          lower == 'leave message' ||
-          lower == 'other message') {
-        continue;
-      }
+      final fullText = WebFormsHelper.cleanText(el.text);
+      final chunks = _splitNumberedMessages(fullText);
       final boldEl = el.querySelector('b, strong');
       final boldTxt = WebFormsHelper.cleanText(boldEl?.text ?? '');
-      final dateMatch = RegExp(
-        r'\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{2}[/-]\d{2}[/-]\d{4}\b',
-      ).firstMatch(rawText);
-      final title = rawText.length > 72 ? '${rawText.substring(0, 72)}...' : rawText;
-      list.add(NoticeItem(
-        id: 'msg_${list.length}',
-        title: title,
-        body: rawText,
-        date: dateMatch?.group(0) ?? '',
-        category: 'Important',
-        sender: boldTxt.length <= 40 ? boldTxt : '',
-      ));
+      for (final chunk in chunks) {
+        final rawText = chunk.replaceFirst(RegExp(r'^\d+\.\s*'), '').trim();
+        if (rawText.length < 10 || !seen.add(rawText)) continue;
+        final lower = rawText.toLowerCase();
+        if (lower.contains('no message') ||
+            lower.contains('no record') ||
+            lower == 'leave message' ||
+            lower == 'other message') {
+          continue;
+        }
+        final dateMatch = RegExp(
+          r'\b\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{2}[/-]\d{2}[/-]\d{4}\b',
+        ).firstMatch(rawText);
+        final title = rawText.length > 72 ? '${rawText.substring(0, 72)}...' : rawText;
+        list.add(NoticeItem(
+          id: 'msg_${list.length}',
+          title: title,
+          body: rawText,
+          date: dateMatch?.group(0) ?? '',
+          category: 'Important',
+          sender: boldTxt.length <= 40 ? boldTxt : '',
+        ));
+      }
     }
     return list;
+  }
+
+  /// Splits numbered inline blocks (`1. ... 2. ...`) cleanly into individual messages.
+  static List<String> _splitNumberedMessages(String text) {
+    final clean = WebFormsHelper.cleanText(text);
+    if (clean.isEmpty) return const [];
+    final starts = RegExp(r'(?:^|\s)(\d+)\.\s+').allMatches(clean).toList();
+    if (starts.length <= 1) return [clean];
+    final out = <String>[];
+    for (var i = 0; i < starts.length; i++) {
+      final begin = starts[i].start;
+      final end = i + 1 < starts.length ? starts[i + 1].start : clean.length;
+      final part = clean.substring(begin, end).trim();
+      if (part.isNotEmpty) out.add(part);
+    }
+    return out;
+  }
+
+  /// Extracts clean **Important Message** items from either a `StudentHome.aspx`
+  /// HTML document or a `DisplayStudentMyMessages` HTML fragment.
+  List<String> parseImportantMessagesHtml(String rawHtml) {
+    if (rawHtml.trim().isEmpty) return const [];
+    final parts = rawHtml.split('----StudentMyMessages----');
+    final html = parts.length >= 2 ? parts[1] : rawHtml;
+    final doc = WebFormsHelper.parseHtml(html);
+
+    for (final noisy in doc.querySelectorAll('style, script, noscript, .imp-msg-footer')) {
+      noisy.remove();
+    }
+
+    var root = doc.querySelector(
+      '.divStudentMyMessages .imp-msg-list, #divStudentMyMessages .imp-msg-list, .divStudentMyMessages, #divStudentMyMessages',
+    );
+    if (root == null) {
+      for (final portlet in doc.querySelectorAll('.portlet')) {
+        final caption = WebFormsHelper.cleanText(
+          portlet.querySelector('.portlet-caption, h3, h4')?.text ?? '',
+        ).toLowerCase();
+        if (caption.contains('important message')) {
+          root = portlet.querySelector('.portlet-body') ?? portlet;
+          break;
+        }
+      }
+    }
+    if (root == null) return const [];
+
+    final out = <String>[];
+    final seen = <String>{};
+    for (final el in root.querySelectorAll('li, tr, p')) {
+      if (el.localName == 'li' && el.querySelector('p') != null) continue;
+      for (final chunk in _splitNumberedMessages(el.text)) {
+        final cleaned = chunk.replaceFirst(RegExp(r'^\d+\.\s*'), '').trim();
+        final lower = cleaned.toLowerCase();
+        if (cleaned.length < 8 ||
+            lower.contains('no message') ||
+            lower.contains('no record') ||
+            lower == 'leave message' ||
+            lower == 'other message') {
+          continue;
+        }
+        if (seen.add(cleaned)) out.add(cleaned);
+      }
+    }
+    return out;
   }
 
   /// Backward-compatible alias for [parseStudentMessagesWebMethod].
@@ -980,11 +1046,12 @@ class CuimsParsers {
           rawText: rawVenueText,
           mode: mode,
         );
+        final slotNo = _pickSlotNo(newSlot: cells[6], oldSlot: cells[4]);
         entries.add(ExamScheduleEntry(
           category: cells[0].isNotEmpty ? cells[0] : category,
           subjectCode: cells[2],
           subjectName: cells[3],
-          seatNo: cells[6].isNotEmpty ? cells[6] : cells[4],
+          seatNo: slotNo,
           date: cells[7],
           timeSlot: cells[8],
           room: safeVenue,
@@ -1012,30 +1079,51 @@ class CuimsParsers {
     return entries;
   }
 
+  static String _pickSlotNo({required String newSlot, required String oldSlot}) {
+    bool isMeaningful(String raw) {
+      final clean = WebFormsHelper.cleanText(raw).toLowerCase();
+      return clean.isNotEmpty &&
+          clean != '-' &&
+          clean != '--' &&
+          clean != 'na' &&
+          clean != 'n/a';
+    }
+
+    final n = WebFormsHelper.cleanText(newSlot);
+    if (isMeaningful(n)) return n;
+    final o = WebFormsHelper.cleanText(oldSlot);
+    if (isMeaningful(o)) return o;
+    return '';
+  }
+
   String _scrubExamVenue({
     required String rawHtml,
     required String rawText,
     required String mode,
   }) {
+    final cleanText = WebFormsHelper.cleanText(rawText);
     final lowerHtml = rawHtml.toLowerCase();
-    final lowerText = rawText.toLowerCase();
+    final lowerText = cleanText.toLowerCase();
+    final lowerMode = mode.toLowerCase();
     final isCbtToken = lowerHtml.contains('amcatglobal.aspiringminds.com') ||
         lowerHtml.contains('?data=') ||
         lowerHtml.contains('isautologin') ||
         lowerText.contains('online exam link') ||
         lowerText.contains('amcatglobal.aspiringminds.com') ||
-        lowerText.contains('?data=');
+        lowerText.contains('?data=') ||
+        lowerMode.contains('cbt') ||
+        lowerMode.contains('online');
     if (isCbtToken) {
       final blockMatch = RegExp(
-        r'block\s*(?:no\.?\s*[-:]?\s*)([A-Za-z0-9-]+)',
+        r'block\s*(?:no\.?)?\s*[-:]?\s*([A-Za-z0-9-]+)',
         caseSensitive: false,
-      ).firstMatch(rawText);
+      ).firstMatch(cleanText);
       if (blockMatch != null) {
         return 'Online-CBT (Block ${blockMatch.group(1)})';
       }
       return 'Online-CBT';
     }
-    return rawText;
+    return cleanText;
   }
 
   List<CourseInfo> parseCourses(String rawHtml) {

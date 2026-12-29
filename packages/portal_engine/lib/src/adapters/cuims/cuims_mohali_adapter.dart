@@ -2000,6 +2000,19 @@ class CuimsMohaliAdapter implements PortalAdapter {
       }
     }
 
+    if (!items.any((n) => n.category.toLowerCase() == 'important')) {
+      final fallbackMsgs = _parsers.parseImportantMessagesHtml(homeHtml);
+      for (var i = 0; i < fallbackMsgs.length; i++) {
+        final body = fallbackMsgs[i];
+        items.add(NoticeItem(
+          id: 'imp_home_$i',
+          title: body.length > 72 ? '${body.substring(0, 72)}...' : body,
+          body: body,
+          date: '',
+          category: 'Important',
+        ));
+      }
+    }
     if (items.isEmpty) {
       items.addAll(_parsers.parseNotices(homeHtml));
     }
