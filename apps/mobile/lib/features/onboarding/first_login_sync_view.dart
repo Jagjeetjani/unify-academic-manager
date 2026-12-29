@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,18 +9,17 @@ import '../../core/widgets/unify_logo.dart';
 import '../../core/widgets/unify_motion.dart';
 
 /// Interactive 4-card first-login setup shown continuously across all CUIMS
-/// Phase-1 sync stages.
+/// Phase-1 sync stages over a living 60fps AI-style flowing aurora mesh.
 ///
 /// - **Unselected by default:** Every option starts visually neutral until the
-///   user explicitly taps it. Recommended choices carry a subtle `Preferred`
-///   pill badge without looking selected.
-/// - **Ambient Shifting Glow:** Soft radial glow interpolates smoothly across
-///   the 4 setup steps (Blue → Indigo → Cyan/Teal → Emerald) and responds live
-///   to theme picks on Card 3.
-/// - **Smart Handoff:**
-///   - Finish/Skip before Phase 1 completes → shows centered `"Almost ready…"`.
-///   - Phase 1 finishes mid-setup → settles top pill green (`Workspace Ready ✓`)
-///     and illuminates **`Enter Unify →`** with a gentle glow settle.
+///   user explicitly taps it. Subtle `Preferred` pill badges appear on
+///   `75% (CU Min)`, `System`, and `10 min before` (Card 2 stays neutral).
+/// - **Flowing Aurora Mesh:** Four soft overlapping radial orbs drift along
+///   seamless `14s` Lissajous harmonics through Cobalt Blue → Electric Indigo →
+///   Violet → Cyan/Teal → Emerald (static frame under `disableAnimations: true`).
+/// - **Fluid Overlapping Card Transitions:** Outgoing cards glide left, scale
+///   down, and fade quickly over the first 65% while incoming cards slide in
+///   simultaneously with subtle scale-up and `28ms` option micro-stagger.
 class FirstLoginSyncView extends StatefulWidget {
   const FirstLoginSyncView({
     super.key,
@@ -42,8 +42,20 @@ class FirstLoginSyncView extends StatefulWidget {
   State<FirstLoginSyncView> createState() => _FirstLoginSyncViewState();
 }
 
-class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
+class _FirstLoginSyncViewState extends State<FirstLoginSyncView>
+    with SingleTickerProviderStateMixin {
   static const int _totalCards = 4;
+
+  static const _auroraStops = <Color>[
+    Color(0xFF1A6BFF), // Cobalt Blue
+    Color(0xFF5B4BFF), // Electric Indigo
+    Color(0xFF8F4DFF), // Violet
+    Color(0xFF12C6D8), // Cyan / Teal
+    Color(0xFF22D18A), // Emerald
+  ];
+
+  AnimationController? _auroraCtrl;
+  bool _auroraStarted = false;
 
   int _cardIndex = 0;
   bool _userFinished = false;
@@ -53,6 +65,24 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
   // Explicit per-card selections — starts empty so zero options are pre-selected.
   final Map<int, String> _selectedByCard = <int, String>{};
   late AppPreferences _localPrefs = widget.preferences;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = isReducedMotion(context);
+    if (reduced) {
+      _auroraCtrl?.stop();
+      _auroraCtrl?.value = 0.08;
+      _auroraStarted = false;
+    } else if (!_auroraStarted) {
+      _auroraCtrl ??= AnimationController(
+        vsync: this,
+        duration: const Duration(seconds: 14),
+      );
+      _auroraCtrl!.repeat();
+      _auroraStarted = true;
+    }
+  }
 
   @override
   void didUpdateWidget(covariant FirstLoginSyncView oldWidget) {
@@ -69,22 +99,35 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
   void dispose() {
     _advanceTimer?.cancel();
     _advanceTimer = null;
+    _auroraCtrl?.dispose();
     super.dispose();
   }
 
   bool get _isReady => widget.phase1Complete || widget.progress >= 0.99;
+
+  bool _effectiveIsLight(BuildContext context) {
+    final pickedTheme = _selectedByCard[2];
+    if (pickedTheme == 'theme_light') return true;
+    if (pickedTheme == 'theme_dark' || pickedTheme == 'theme_amoled') {
+      return false;
+    }
+    return !CuPalette.isDark(context);
+  }
+
+  static Color _sampleAuroraHue(double t) {
+    final scaled = (t % 1.0) * _auroraStops.length;
+    final i0 = scaled.floor() % _auroraStops.length;
+    final i1 = (i0 + 1) % _auroraStops.length;
+    final frac = scaled - scaled.floor();
+    return Color.lerp(_auroraStops[i0], _auroraStops[i1], frac)!;
+  }
 
   Color _cardAccent(BuildContext context, int index) {
     final isDark = CuPalette.isDark(context);
     return switch (index) {
       0 => CuPalette.blue(context),
       1 => CuPalette.indigoColor(context),
-      2 => switch (_selectedByCard[2]) {
-          'theme_amoled' => isDark ? const Color(0xFF64D2FF) : const Color(0xFF0A84FF),
-          'theme_dark' => isDark ? const Color(0xFFBF5AF2) : const Color(0xFF5856D6),
-          'theme_light' => isDark ? const Color(0xFF64D2FF) : const Color(0xFF32ADE6),
-          _ => isDark ? const Color(0xFF64D2FF) : const Color(0xFF32ADE6),
-        },
+      2 => isDark ? const Color(0xFF64D2FF) : const Color(0xFF0A84FF),
       _ => CuPalette.green(context),
     };
   }
@@ -149,7 +192,7 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
     if (reduced) {
       stepNext();
     } else {
-      _advanceTimer = Timer(const Duration(milliseconds: 220), stepNext);
+      _advanceTimer = Timer(const Duration(milliseconds: 190), stepNext);
     }
   }
 
@@ -157,6 +200,7 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
   Widget build(BuildContext context) {
     final reduced = isReducedMotion(context);
     final isDark = CuPalette.isDark(context);
+    final isLightBackdrop = _effectiveIsLight(context);
     final green = CuPalette.green(context);
     final activeAccent = _isReady && _userFinished
         ? green
@@ -165,6 +209,8 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
     final showWaiting = _userFinished && !_isReady;
     final canvasColor =
         isDark ? CuPalette.darkCanvas : CuPalette.lightCanvas;
+    final auroraListenable =
+        _auroraCtrl ?? const AlwaysStoppedAnimation<double>(0.08);
 
     return Container(
       color: canvasColor,
@@ -173,49 +219,18 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // AMBIENT SHIFTING GLOW BACKDROP (Blue → Indigo → Cyan/Teal → Emerald)
+          // TASK 1 — AI-Style Flowing Aurora Mesh Backdrop
           Positioned.fill(
             child: IgnorePointer(
-              child: AnimatedContainer(
-                duration: reduced
-                    ? Duration.zero
-                    : const Duration(milliseconds: 520),
-                curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: Alignment(
-                      _cardIndex.isEven ? -0.55 : 0.55,
-                      -0.38,
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: auroraListenable,
+                  builder: (_, __) => CustomPaint(
+                    painter: _AuroraMeshPainter(
+                      progress: reduced ? 0.08 : auroraListenable.value,
+                      isLight: isLightBackdrop,
+                      canvasColor: canvasColor,
                     ),
-                    radius: 1.05,
-                    colors: [
-                      activeAccent.withValues(alpha: isDark ? 0.24 : 0.14),
-                      canvasColor.withValues(alpha: 0.0),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: AnimatedContainer(
-                duration: reduced
-                    ? Duration.zero
-                    : const Duration(milliseconds: 580),
-                curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: Alignment(
-                      _cardIndex.isEven ? 0.65 : -0.60,
-                      0.72,
-                    ),
-                    radius: 0.95,
-                    colors: [
-                      (_isReady ? green : activeAccent)
-                          .withValues(alpha: isDark ? 0.14 : 0.09),
-                      canvasColor.withValues(alpha: 0.0),
-                    ],
                   ),
                 ),
               ),
@@ -233,135 +248,145 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
                 child: IntrinsicHeight(
                   child: Column(
                     children: [
-                      // TOP — Dynamic-Island-style Live Sync Pill
-                      TweenAnimationBuilder<double>(
-                        key: ValueKey('sync-pill-ready-$_isReady'),
-                        tween: Tween<double>(
-                          begin: reduced || !_isReady ? 1.0 : 0.94,
-                          end: 1.0,
-                        ),
-                        duration: reduced
-                            ? Duration.zero
-                            : const Duration(milliseconds: 340),
-                        curve: Curves.easeOutBack,
-                        builder: (_, scale, child) => Transform.scale(
-                          scale: scale,
-                          child: child,
-                        ),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 320),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(999),
-                            child: BackdropFilter(
-                              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                              child: AnimatedContainer(
-                                duration: reduced
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 280),
-                                padding:
-                                    const EdgeInsets.fromLTRB(12, 9, 14, 8),
-                                decoration: BoxDecoration(
-                                  color: _isReady
-                                      ? green.withValues(
-                                          alpha: isDark ? 0.22 : 0.14,
-                                        )
-                                      : (isDark
-                                          ? const Color(0xFF1C1C1E)
-                                              .withValues(alpha: 0.88)
-                                          : Colors.white
-                                              .withValues(alpha: 0.90)),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: _isReady
-                                        ? green.withValues(alpha: 0.50)
-                                        : (isDark
-                                            ? Colors.white
-                                                .withValues(alpha: 0.12)
-                                            : Colors.black
-                                                .withValues(alpha: 0.06)),
-                                    width: 0.8,
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: (_isReady ? green : Colors.black)
-                                          .withValues(
-                                        alpha: _isReady
-                                            ? (isDark ? 0.28 : 0.18)
-                                            : (isDark ? 0.35 : 0.06),
+                      // TOP — Dynamic-Island-style Live Sync Pill harmonized with live aurora hue
+                      AnimatedBuilder(
+                        animation: auroraListenable,
+                        builder: (_, child) {
+                          final liveHue = _sampleAuroraHue(
+                            reduced ? 0.08 : auroraListenable.value,
+                          );
+                          final pillHue = _isReady ? green : liveHue;
+                          return TweenAnimationBuilder<double>(
+                            key: ValueKey('sync-pill-ready-$_isReady'),
+                            tween: Tween<double>(
+                              begin: reduced || !_isReady ? 1.0 : 0.94,
+                              end: 1.0,
+                            ),
+                            duration: reduced
+                                ? Duration.zero
+                                : const Duration(milliseconds: 340),
+                            curve: Curves.easeOutBack,
+                            builder: (_, scale, inner) => Transform.scale(
+                              scale: scale,
+                              child: inner,
+                            ),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 320),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(999),
+                                child: BackdropFilter(
+                                  filter:
+                                      ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                                  child: AnimatedContainer(
+                                    duration: reduced
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 280),
+                                    padding:
+                                        const EdgeInsets.fromLTRB(12, 9, 14, 8),
+                                    decoration: BoxDecoration(
+                                      color: _isReady
+                                          ? green.withValues(
+                                              alpha: isDark ? 0.22 : 0.14,
+                                            )
+                                          : (isDark
+                                              ? const Color(0xFF1C1C1E)
+                                                  .withValues(alpha: 0.84)
+                                              : Colors.white
+                                                  .withValues(alpha: 0.86)),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: _isReady
+                                            ? green.withValues(alpha: 0.50)
+                                            : pillHue.withValues(
+                                                alpha: isDark ? 0.30 : 0.22,
+                                              ),
+                                        width: 0.85,
                                       ),
-                                      blurRadius: _isReady ? 22 : 16,
-                                      offset: const Offset(0, 4),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: pillHue.withValues(
+                                            alpha: _isReady
+                                                ? (isDark ? 0.32 : 0.20)
+                                                : (isDark ? 0.20 : 0.12),
+                                          ),
+                                          blurRadius: _isReady ? 22 : 18,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
+                                    child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        UnifyLogoMark(
-                                          size: 20,
-                                          showSquircle: true,
-                                          isBusy: !reduced && !_isReady,
+                                        Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            UnifyLogoMark(
+                                              size: 20,
+                                              showSquircle: true,
+                                              isBusy: !reduced && !_isReady,
+                                            ),
+                                            const SizedBox(width: 9),
+                                            Flexible(
+                                              child: Text(
+                                                _syncLabel(),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: _isReady
+                                                      ? green
+                                                      : CuPalette.label(context),
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 9),
-                                        Flexible(
-                                          child: Text(
-                                            _syncLabel(),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: _isReady
-                                                  ? green
-                                                  : CuPalette.label(context),
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures(),
-                                              ],
+                                        const SizedBox(height: 6),
+                                        ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          child: Container(
+                                            height: 3,
+                                            width: double.infinity,
+                                            color: _isReady
+                                                ? green.withValues(alpha: 0.25)
+                                                : CuPalette.secondaryFill(
+                                                    context,
+                                                  ),
+                                            alignment: Alignment.centerLeft,
+                                            child: AnimatedFractionallySizedBox(
+                                              duration: reduced
+                                                  ? Duration.zero
+                                                  : const Duration(
+                                                      milliseconds: 340,
+                                                    ),
+                                              curve: Curves.easeOutCubic,
+                                              widthFactor: barValue,
+                                              child: Container(
+                                                height: 3,
+                                                decoration: BoxDecoration(
+                                                  color: pillHue,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                    999,
+                                                  ),
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 6),
-                                    ClipRRect(
-                                      borderRadius: BorderRadius.circular(999),
-                                      child: Container(
-                                        height: 3,
-                                        width: double.infinity,
-                                        color: _isReady
-                                            ? green.withValues(alpha: 0.25)
-                                            : CuPalette.secondaryFill(context),
-                                        alignment: Alignment.centerLeft,
-                                        child: AnimatedFractionallySizedBox(
-                                          duration: reduced
-                                              ? Duration.zero
-                                              : const Duration(
-                                                  milliseconds: 340,
-                                                ),
-                                          curve: Curves.easeOutCubic,
-                                          widthFactor: barValue,
-                                          child: Container(
-                                            height: 3,
-                                            decoration: BoxDecoration(
-                                              color: _isReady
-                                                  ? green
-                                                  : activeAccent,
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
+                          );
+                        },
                       ),
 
                       const Spacer(flex: 2),
@@ -395,38 +420,72 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
                           ),
                         ),
                       ] else ...[
-                        // CENTER — Auto-shifting 4-card interactive setup
+                        // TASK 2 — Fluid Overlapping Card-to-Card Transitions
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 380),
                           child: ClipRect(
                             child: AnimatedSwitcher(
                               duration: reduced
                                   ? Duration.zero
-                                  : const Duration(milliseconds: 280),
-                              switchInCurve: Curves.easeOutCubic,
-                              switchOutCurve: Curves.easeOutCubic,
+                                  : const Duration(milliseconds: 360),
+                              reverseDuration: reduced
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 360),
+                              layoutBuilder: (currentChild, previousChildren) =>
+                                  Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  ...previousChildren,
+                                  if (currentChild != null) currentChild,
+                                ],
+                              ),
                               transitionBuilder: (child, anim) {
                                 if (reduced) return child;
                                 final isIncoming = child.key ==
                                     ValueKey('setup-card-$_cardIndex');
-                                final beginOffset = isIncoming
-                                    ? const Offset(0.16, 0)
-                                    : const Offset(-0.16, 0);
-                                return FadeTransition(
-                                  opacity: anim,
-                                  child: SlideTransition(
-                                    position: Tween<Offset>(
-                                      begin: beginOffset,
-                                      end: Offset.zero,
-                                    ).animate(anim),
-                                    child: ScaleTransition(
-                                      scale: Tween<double>(
-                                        begin: 0.96,
-                                        end: 1.0,
-                                      ).animate(anim),
-                                      child: child,
-                                    ),
-                                  ),
+                                if (isIncoming) {
+                                  return AnimatedBuilder(
+                                    animation: anim,
+                                    child: child,
+                                    builder: (_, c) {
+                                      final t = Curves.easeOutExpo
+                                          .transform(anim.value);
+                                      return Opacity(
+                                        opacity: t.clamp(0.0, 1.0),
+                                        child: Transform.translate(
+                                          offset: Offset((1.0 - t) * 56.0, 0),
+                                          child: Transform.scale(
+                                            scale: 0.96 + 0.04 * t,
+                                            child: c,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  );
+                                }
+                                // Outgoing: glides left, scales down (1.0 -> 0.94),
+                                // and fades out quickly over first 65% to avoid clash.
+                                return AnimatedBuilder(
+                                  animation: anim,
+                                  child: child,
+                                  builder: (_, c) {
+                                    final u = (1.0 - anim.value).clamp(0.0, 1.0);
+                                    final eased = Curves.easeInCubic.transform(u);
+                                    final fade =
+                                        (1.0 - (u / 0.65)).clamp(0.0, 1.0);
+                                    return IgnorePointer(
+                                      child: Opacity(
+                                        opacity: fade,
+                                        child: Transform.translate(
+                                          offset: Offset(-eased * 56.0, 0),
+                                          child: Transform.scale(
+                                            scale: 1.0 - 0.06 * eased,
+                                            child: c,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 );
                               },
                               child: KeyedSubtree(
@@ -675,7 +734,6 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
             _SetupOption(
               id: 'theme_amoled',
               label: 'AMOLED Black',
-              isPreferred: true,
               selected: selectedId == 'theme_amoled',
               onTap: () => _selectOption(
                 cardIdx: 2,
@@ -709,6 +767,7 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
             _SetupOption(
               id: 'theme_system',
               label: 'System',
+              isPreferred: true,
               selected: selectedId == 'theme_system',
               onTap: () => _selectOption(
                 cardIdx: 2,
@@ -772,6 +831,107 @@ class _FirstLoginSyncViewState extends State<FirstLoginSyncView> {
   }
 }
 
+/// Lightweight 60fps AI-style flowing aurora mesh using 4 overlapping luminous
+/// radial orbs on seamless `2*pi` Lissajous harmonics (zero jump on loop wrap).
+class _AuroraMeshPainter extends CustomPainter {
+  const _AuroraMeshPainter({
+    required this.progress,
+    required this.isLight,
+    required this.canvasColor,
+  });
+
+  final double progress;
+  final bool isLight;
+  final Color canvasColor;
+
+  static const _palette = <Color>[
+    Color(0xFF1A6BFF), // Cobalt Blue
+    Color(0xFF5B4BFF), // Electric Indigo
+    Color(0xFF8F4DFF), // Violet
+    Color(0xFF12C6D8), // Cyan / Teal
+    Color(0xFF22D18A), // Emerald
+  ];
+
+  static Color _morphColor(double shift) {
+    final scaled = (shift % 1.0) * _palette.length;
+    final i0 = scaled.floor() % _palette.length;
+    final i1 = (i0 + 1) % _palette.length;
+    final frac = scaled - scaled.floor();
+    return Color.lerp(_palette[i0], _palette[i1], frac)!;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final t = progress * 2.0 * math.pi;
+    final minDim = size.shortestSide;
+    final baseAlpha = isLight ? 0.16 : 0.27;
+
+    final orbs = <(Offset center, double radius, Color color, double alpha)>[
+      // Orb 1: upper-left figure-8 drift (Cobalt -> Indigo -> Violet)
+      (
+        Offset(
+          size.width * (0.28 + 0.24 * math.sin(t)),
+          size.height * (0.22 + 0.12 * math.sin(2 * t)),
+        ),
+        minDim * 0.92,
+        _morphColor(progress),
+        baseAlpha,
+      ),
+      // Orb 2: right-center counter Lissajous (Indigo -> Violet -> Cyan)
+      (
+        Offset(
+          size.width * (0.76 + 0.20 * math.cos(t + 1.1)),
+          size.height * (0.38 + 0.16 * math.sin(t + 0.4)),
+        ),
+        minDim * 0.86,
+        _morphColor(progress + 0.26),
+        baseAlpha * 0.92,
+      ),
+      // Orb 3: lower-left sweeping wave (Cyan -> Emerald -> Cobalt)
+      (
+        Offset(
+          size.width * (0.24 + 0.26 * math.sin(t + 2.2)),
+          size.height * (0.76 + 0.12 * math.cos(2 * t + 0.8)),
+        ),
+        minDim * 0.88,
+        _morphColor(progress + 0.56),
+        baseAlpha * 0.88,
+      ),
+      // Orb 4: lower-right soft ambient bloom (Emerald -> Cobalt -> Indigo)
+      (
+        Offset(
+          size.width * (0.74 + 0.18 * math.cos(t + 3.4)),
+          size.height * (0.78 + 0.13 * math.sin(t + 2.6)),
+        ),
+        minDim * 0.80,
+        _morphColor(progress + 0.78),
+        baseAlpha * 0.78,
+      ),
+    ];
+
+    for (final (center, radius, color, alpha) in orbs) {
+      final rect = Rect.fromCircle(center: center, radius: radius);
+      final paint = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            color.withValues(alpha: alpha),
+            color.withValues(alpha: alpha * 0.35),
+            canvasColor.withValues(alpha: 0.0),
+          ],
+          stops: const [0.0, 0.46, 1.0],
+        ).createShader(rect);
+      canvas.drawCircle(center, radius, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AuroraMeshPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.isLight != isLight ||
+      oldDelegate.canvasColor != canvasColor;
+}
+
 class _SetupOption {
   const _SetupOption({
     required this.id,
@@ -819,7 +979,7 @@ class _InteractiveSetupCardState extends State<_InteractiveSetupCard>
     if (!widget.reduced) {
       _staggerCtrl = AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 420),
+        duration: const Duration(milliseconds: 380),
       )..forward();
     }
   }
@@ -832,7 +992,7 @@ class _InteractiveSetupCardState extends State<_InteractiveSetupCard>
     } else {
       _staggerCtrl ??= AnimationController(
         vsync: this,
-        duration: const Duration(milliseconds: 420),
+        duration: const Duration(milliseconds: 380),
         value: 1.0,
       );
     }
@@ -847,7 +1007,8 @@ class _InteractiveSetupCardState extends State<_InteractiveSetupCard>
   Widget _staggerItem(int slot, Widget child) {
     final ctrl = _staggerCtrl;
     if (widget.reduced || ctrl == null) return child;
-    final start = (slot * 0.10).clamp(0.0, 0.55);
+    // Softer ~28ms micro-stagger (28 / 380 ≈ 0.074)
+    final start = (slot * 0.074).clamp(0.0, 0.55);
     final end = (start + 0.45).clamp(0.0, 1.0);
     final anim = CurvedAnimation(
       parent: ctrl,
@@ -861,7 +1022,7 @@ class _InteractiveSetupCardState extends State<_InteractiveSetupCard>
         return Opacity(
           opacity: t.clamp(0.0, 1.0),
           child: Transform.translate(
-            offset: Offset(0, (1.0 - t) * 10.0),
+            offset: Offset(0, (1.0 - t) * 8.0),
             child: c,
           ),
         );
@@ -877,19 +1038,19 @@ class _InteractiveSetupCardState extends State<_InteractiveSetupCard>
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
       decoration: BoxDecoration(
-        color: CuPalette.cardBg(context).withValues(alpha: isDark ? 0.94 : 0.96),
+        color: CuPalette.cardBg(context).withValues(alpha: isDark ? 0.90 : 0.92),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
           color: isDark
-              ? Colors.white.withValues(alpha: 0.10)
-              : Colors.black.withValues(alpha: 0.05),
-          width: 0.8,
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.white.withValues(alpha: 0.72),
+          width: 0.85,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.06),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
+            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.07),
+            blurRadius: 26,
+            offset: const Offset(0, 10),
           ),
         ],
       ),
@@ -999,15 +1160,15 @@ class _SetupOptionPillState extends State<_SetupOptionPill> {
       onTapCancel: () => setState(() => _pressed = false),
       onTap: widget.onTap,
       child: AnimatedScale(
-        scale: (_pressed && !widget.reduced) ? 0.96 : 1.0,
+        scale: (_pressed && !widget.reduced) ? 0.97 : 1.0,
         duration: widget.reduced
             ? Duration.zero
-            : Duration(milliseconds: _pressed ? 90 : 160),
+            : Duration(milliseconds: _pressed ? 85 : 150),
         curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
         child: AnimatedContainer(
           duration: widget.reduced
               ? Duration.zero
-              : const Duration(milliseconds: 180),
+              : const Duration(milliseconds: 170),
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
           decoration: BoxDecoration(
             color: bg,
@@ -1067,7 +1228,7 @@ class _SetupOptionPillState extends State<_SetupOptionPill> {
                 scale: selected ? 1.0 : 0.0,
                 duration: widget.reduced
                     ? Duration.zero
-                    : const Duration(milliseconds: 220),
+                    : const Duration(milliseconds: 190),
                 curve: Curves.easeOutBack,
                 child: selected
                     ? Padding(

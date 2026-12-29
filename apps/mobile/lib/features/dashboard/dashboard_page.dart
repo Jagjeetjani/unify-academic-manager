@@ -16,6 +16,7 @@ import '../shell/main_shell.dart';
 import '../timetable/class_detail_sheet.dart';
 import '../timetable/timetable_helpers.dart';
 import 'home_context_resolver.dart';
+import 'home_entrance.dart';
 import 'sync_diff_engine.dart';
 
 /// Adaptive, time-aware `Home` tab (strictly zero CGPA/SGPA and zero overall attendance %).
@@ -26,10 +27,13 @@ class DashboardPage extends ConsumerStatefulWidget {
   ConsumerState<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends ConsumerState<DashboardPage> {
+class _DashboardPageState extends ConsumerState<DashboardPage>
+    with SingleTickerProviderStateMixin {
   Timer? _tickTimer;
   late final PageController _heroController = PageController();
   int _heroPage = 0;
+  AnimationController? _entranceCtrl;
+  int _playedEntranceSeq = 0;
 
   @override
   void initState() {
@@ -40,11 +44,66 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = isReducedMotion(context);
+    final seq = ref.read(homeEntranceSeqProvider);
+    if (reduced) {
+      _entranceCtrl?.value = 1.0;
+      _playedEntranceSeq = seq;
+    } else if (_entranceCtrl == null) {
+      _entranceCtrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 560),
+        value: seq > 0 && _playedEntranceSeq != seq ? 0.0 : 1.0,
+      );
+      if (seq > 0 && _playedEntranceSeq != seq) {
+        _playedEntranceSeq = seq;
+        _entranceCtrl!.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _tickTimer?.cancel();
     _tickTimer = null;
     _heroController.dispose();
+    _entranceCtrl?.dispose();
     super.dispose();
+  }
+
+  Widget _entranceWrap({
+    required Animation<double> anim,
+    required bool reduced,
+    required double startMs,
+    required double endMs,
+    double offsetY = 0.0,
+    double scaleFrom = 1.0,
+    Curve curve = Curves.easeOutCubic,
+    double? maxScale,
+    required Widget child,
+  }) {
+    if (reduced) return child;
+    return AnimatedBuilder(
+      animation: anim,
+      child: child,
+      builder: (_, c) {
+        final master = anim.value;
+        if (master >= 0.999) return c!;
+        final curved = entranceBeat(master, startMs, endMs, curve: curve);
+        final fade = entranceBeat(master, startMs, endMs);
+        var s = scaleFrom + (1.0 - scaleFrom) * curved;
+        if (maxScale != null) s = s.clamp(scaleFrom, maxScale);
+        return Opacity(
+          opacity: fade.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, (1.0 - fade) * offsetY),
+            child: scaleFrom == 1.0 ? c : Transform.scale(scale: s, child: c),
+          ),
+        );
+      },
+    );
   }
 
   Color _toneColor(BuildContext context, HomeAccentTone tone) => switch (tone) {
@@ -170,6 +229,33 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         '${DateFormat('EEEE, MMM d').format(now).toUpperCase()} · $syncLabel';
     final unreadNotices = state.unreadNoticesCount;
     final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
+    final reduced = isReducedMotion(context);
+    ref.listen<int>(homeEntranceSeqProvider, (prev, next) {
+      if (next <= 0 || next == _playedEntranceSeq) return;
+      _playedEntranceSeq = next;
+      if (reduced || _entranceCtrl == null) {
+        _entranceCtrl?.value = 1.0;
+      } else {
+        _entranceCtrl!.forward(from: 0.0);
+      }
+    });
+    final entranceAnim =
+        _entranceCtrl ?? const AlwaysStoppedAnimation<double>(1.0);
+
+    Widget wrapTile(int row, int col, Widget tile) {
+      final delay = (row + col) * 26.0;
+      return _entranceWrap(
+        anim: entranceAnim,
+        reduced: reduced,
+        startMs: 90.0 + delay,
+        endMs: 236.0 + delay,
+        offsetY: 12.0,
+        scaleFrom: 0.92,
+        curve: Curves.easeOutBack,
+        maxScale: 1.035,
+        child: tile,
+      );
+    }
 
     return Scaffold(
       body: SafeArea(
@@ -179,8 +265,14 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           child: ListView(
             padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
             children: [
-              // Header: Date + Sync kicker, Home title, and exactly 2 System Blue icons
-              Row(
+              // Beat 1 — Header settles downward (-6dp -> 0, fade 0 -> 1)
+              _entranceWrap(
+                anim: entranceAnim,
+                reduced: reduced,
+                startMs: 0,
+                endMs: 190,
+                offsetY: -6.0,
+                child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
@@ -231,190 +323,226 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     ),
                   ),
                 ],
+                ),
               ),
               const SizedBox(height: 12),
 
               if (state.isDemoMode) ...[
-                CuGroupedCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 9,
-                  ),
-                  color: CuPalette.blue(context)
-                      .withValues(alpha: isDark ? 0.18 : 0.10),
-                  borderColor: Colors.transparent,
-                  radius: 12,
-                  onTap: () => context.push('/login'),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.science_outlined,
-                        size: 15,
-                        color: CuPalette.blue(context),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Demo Mode · Sign in to CUIMS',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: CuPalette.blue(context),
+                _entranceWrap(
+                  anim: entranceAnim,
+                  reduced: reduced,
+                  startMs: 25,
+                  endMs: 205,
+                  offsetY: 10.0,
+                  scaleFrom: 0.98,
+                  child: CuGroupedCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 13,
+                      vertical: 9,
+                    ),
+                    color: CuPalette.blue(context)
+                        .withValues(alpha: isDark ? 0.18 : 0.10),
+                    borderColor: Colors.transparent,
+                    radius: 12,
+                    onTap: () => context.push('/login'),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.science_outlined,
+                          size: 15,
+                          color: CuPalette.blue(context),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Demo Mode · Sign in to CUIMS',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: CuPalette.blue(context),
+                            ),
                           ),
                         ),
-                      ),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 17,
-                        color: CuPalette.blue(context),
-                      ),
-                    ],
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 17,
+                          color: CuPalette.blue(context),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
               ],
 
-              // ZONE 1 — Adaptive "Now" Hero Card (swipeable when > 1 context exists)
-              if (heroCards.length == 1)
-                _HeroContextCard(
-                  data: heroCards.first,
-                  hideValues: hideValues,
-                  preferredStayMode: prefs.stayMode,
-                  toneColor: _toneColor(context, heroCards.first.accentTone),
-                  rightToneColor:
-                      _toneColor(context, heroCards.first.rightBadgeTone),
-                  dockedToneColor: heroCards.first.dockedStrip != null
-                      ? _toneColor(
+              // Beat 1 — Hero Card rises smoothly (+16dp -> 0, scale 0.97 -> 1.0, fade 0 -> 1)
+              _entranceWrap(
+                anim: entranceAnim,
+                reduced: reduced,
+                startMs: 30,
+                endMs: 220,
+                offsetY: 16.0,
+                scaleFrom: 0.97,
+                child: heroCards.length == 1
+                    ? _HeroContextCard(
+                        data: heroCards.first,
+                        hideValues: hideValues,
+                        preferredStayMode: prefs.stayMode,
+                        toneColor: _toneColor(context, heroCards.first.accentTone),
+                        rightToneColor:
+                            _toneColor(context, heroCards.first.rightBadgeTone),
+                        dockedToneColor: heroCards.first.dockedStrip != null
+                            ? _toneColor(
+                                context,
+                                heroCards.first.dockedStrip!.attendanceTone,
+                              )
+                            : CuPalette.secondaryLabel(context),
+                        onTapCard: () => _handleHeroTap(
                           context,
-                          heroCards.first.dockedStrip!.attendanceTone,
-                        )
-                      : CuPalette.secondaryLabel(context),
-                  onTapCard: () => _handleHeroTap(
-                    context,
-                    heroCards.first,
-                    snap.attendance,
-                    prefs,
-                    ctrl,
-                  ),
-                  onTapDocked: () => _handleDockedTap(
-                    context,
-                    heroCards.first.dockedStrip,
-                    snap.attendance,
-                    prefs,
-                    ctrl,
-                  ),
-                  onTapQr: () => showMessPassSheet(context),
-                )
-              else ...[
-                AnimatedSize(
-                  duration: isReducedMotion(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: SizedBox(
-                    height: _estimateHeroHeight(heroCards[safePage]),
-                    child: PageView.builder(
-                      controller: _heroController,
-                      itemCount: heroCards.length,
-                      onPageChanged: (i) => setState(() => _heroPage = i),
-                      itemBuilder: (_, i) {
-                        final card = heroCards[i];
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 2),
-                          child: _HeroContextCard(
-                            data: card,
-                            hideValues: hideValues,
-                            preferredStayMode: prefs.stayMode,
-                            toneColor: _toneColor(context, card.accentTone),
-                            rightToneColor:
-                                _toneColor(context, card.rightBadgeTone),
-                            dockedToneColor: card.dockedStrip != null
-                                ? _toneColor(
-                                    context,
-                                    card.dockedStrip!.attendanceTone,
-                                  )
-                                : CuPalette.secondaryLabel(context),
-                            onTapCard: () => _handleHeroTap(
-                              context,
-                              card,
-                              snap.attendance,
-                              prefs,
-                              ctrl,
-                            ),
-                            onTapDocked: () => _handleDockedTap(
-                              context,
-                              card.dockedStrip,
-                              snap.attendance,
-                              prefs,
-                              ctrl,
-                            ),
-                            onTapQr: () => showMessPassSheet(context),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    for (var i = 0; i < heroCards.length; i++)
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        margin: const EdgeInsets.symmetric(horizontal: 3),
-                        width: i == safePage ? 14 : 6,
-                        height: 6,
-                        decoration: BoxDecoration(
-                          color: i == safePage
-                              ? CuPalette.blue(context)
-                              : CuPalette.secondaryFill(context),
-                          borderRadius: BorderRadius.circular(999),
+                          heroCards.first,
+                          snap.attendance,
+                          prefs,
+                          ctrl,
                         ),
+                        onTapDocked: () => _handleDockedTap(
+                          context,
+                          heroCards.first.dockedStrip,
+                          snap.attendance,
+                          prefs,
+                          ctrl,
+                        ),
+                        onTapQr: () => showMessPassSheet(context),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AnimatedSize(
+                            duration: reduced
+                                ? Duration.zero
+                                : const Duration(milliseconds: 240),
+                            curve: Curves.easeOutCubic,
+                            alignment: Alignment.topCenter,
+                            child: SizedBox(
+                              height: _estimateHeroHeight(heroCards[safePage]),
+                              child: PageView.builder(
+                                controller: _heroController,
+                                itemCount: heroCards.length,
+                                onPageChanged: (i) => setState(() => _heroPage = i),
+                                itemBuilder: (_, i) {
+                                  final card = heroCards[i];
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 2),
+                                    child: _HeroContextCard(
+                                      data: card,
+                                      hideValues: hideValues,
+                                      preferredStayMode: prefs.stayMode,
+                                      toneColor: _toneColor(context, card.accentTone),
+                                      rightToneColor: _toneColor(
+                                          context, card.rightBadgeTone),
+                                      dockedToneColor: card.dockedStrip != null
+                                          ? _toneColor(
+                                              context,
+                                              card.dockedStrip!.attendanceTone,
+                                            )
+                                          : CuPalette.secondaryLabel(context),
+                                      onTapCard: () => _handleHeroTap(
+                                        context,
+                                        card,
+                                        snap.attendance,
+                                        prefs,
+                                        ctrl,
+                                      ),
+                                      onTapDocked: () => _handleDockedTap(
+                                        context,
+                                        card.dockedStrip,
+                                        snap.attendance,
+                                        prefs,
+                                        ctrl,
+                                      ),
+                                      onTapQr: () => showMessPassSheet(context),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              for (var i = 0; i < heroCards.length; i++)
+                                AnimatedContainer(
+                                  duration: const Duration(milliseconds: 200),
+                                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                                  width: i == safePage ? 14 : 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: i == safePage
+                                        ? CuPalette.blue(context)
+                                        : CuPalette.secondaryFill(context),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
                       ),
-                  ],
-                ),
-              ],
+              ),
               const SizedBox(height: 14),
 
-              // ZONE 2 — Balanced 2×4 Quick Access Grid (NO header, NO Mess QR duplicate)
+              // Beat 2 — 2×4 Quick Access Grid (Style A Diagonal Ripple)
               Row(
                 children: [
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.badge_rounded,
-                      color: CuPalette.blue(context),
-                      label: 'Digital ID',
-                      onTap: () => context.push('/profile'),
+                    child: wrapTile(
+                      0,
+                      0,
+                      _QuickTile(
+                        icon: Icons.badge_rounded,
+                        color: CuPalette.blue(context),
+                        label: 'Digital ID',
+                        onTap: () => context.push('/profile'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.event_available_rounded,
-                      color: CuPalette.orange(context),
-                      label: 'Datesheet',
-                      onTap: () => context.push('/datesheet'),
+                    child: wrapTile(
+                      0,
+                      1,
+                      _QuickTile(
+                        icon: Icons.event_available_rounded,
+                        color: CuPalette.orange(context),
+                        label: 'Datesheet',
+                        onTap: () => context.push('/datesheet'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.notifications_rounded,
-                      color: CuPalette.red(context),
-                      label: 'Notices',
-                      showDot: unreadNotices > 0,
-                      onTap: () => context.push('/notices'),
+                    child: wrapTile(
+                      0,
+                      2,
+                      _QuickTile(
+                        icon: Icons.notifications_rounded,
+                        color: CuPalette.red(context),
+                        label: 'Notices',
+                        showDot: unreadNotices > 0,
+                        onTap: () => context.push('/notices'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.event_note_rounded,
-                      color: CuPalette.teal(context),
-                      label: 'Leaves',
-                      onTap: () => context.push('/leaves'),
+                    child: wrapTile(
+                      0,
+                      3,
+                      _QuickTile(
+                        icon: Icons.event_note_rounded,
+                        color: CuPalette.teal(context),
+                        label: 'Leaves',
+                        onTap: () => context.push('/leaves'),
+                      ),
                     ),
                   ),
                 ],
@@ -423,237 +551,285 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               Row(
                 children: [
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.bar_chart_rounded,
-                      color: CuPalette.indigoColor(context),
-                      label: 'Marks',
-                      onTap: () => context.go(
-                        '/academics?tab=marks&t=${DateTime.now().microsecondsSinceEpoch}',
+                    child: wrapTile(
+                      1,
+                      0,
+                      _QuickTile(
+                        icon: Icons.bar_chart_rounded,
+                        color: CuPalette.indigoColor(context),
+                        label: 'Marks',
+                        onTap: () => context.go(
+                          '/academics?tab=marks&t=${DateTime.now().microsecondsSinceEpoch}',
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.workspace_premium_rounded,
-                      color: CuPalette.green(context),
-                      label: 'Results',
-                      onTap: () => context.go(
-                        '/academics?tab=results&t=${DateTime.now().microsecondsSinceEpoch}',
+                    child: wrapTile(
+                      1,
+                      1,
+                      _QuickTile(
+                        icon: Icons.workspace_premium_rounded,
+                        color: CuPalette.green(context),
+                        label: 'Results',
+                        onTap: () => context.go(
+                          '/academics?tab=results&t=${DateTime.now().microsecondsSinceEpoch}',
+                        ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.receipt_long_rounded,
-                      color: CuPalette.orange(context),
-                      label: 'Fees',
-                      onTap: () => context.push('/fees'),
+                    child: wrapTile(
+                      1,
+                      2,
+                      _QuickTile(
+                        icon: Icons.receipt_long_rounded,
+                        color: CuPalette.orange(context),
+                        label: 'Fees',
+                        onTap: () => context.push('/fees'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: _QuickTile(
-                      icon: Icons.settings_rounded,
-                      color: const Color(0xFF8E8E93),
-                      label: 'Settings',
-                      onTap: () => context.push('/settings'),
+                    child: wrapTile(
+                      1,
+                      3,
+                      _QuickTile(
+                        icon: Icons.settings_rounded,
+                        color: const Color(0xFF8E8E93),
+                        label: 'Settings',
+                        onTap: () => context.push('/settings'),
+                      ),
                     ),
                   ),
                 ],
               ),
 
-              // ZONE 3 — SUBJECT RISK WATCH (strictly NO overall % and NO CGPA)
-              const CuSectionHeader(
-                title: 'Subject Risk Watch',
-                padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
-              ),
-              if (shortSubjects.isEmpty)
-                CuGroupedCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 13,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.check_circle_rounded,
-                        size: 20,
-                        color: CuPalette.green(context),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'All subjects on track',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: CuPalette.label(context),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      StatusPill(
-                        label: 'All Safe',
-                        color: CuPalette.green(context),
-                      ),
-                    ],
-                  ),
-                )
-              else
-                CuInsetGroupedList(
-                  dividerIndent: 14,
+              // Beat 3 — Subject Risk Watch (200..355ms)
+              _entranceWrap(
+                anim: entranceAnim,
+                reduced: reduced,
+                startMs: 200,
+                endMs: 355,
+                offsetY: 18.0,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final s in shortSubjects.take(4))
-                      _RiskWatchRow(
-                        subject: s,
-                        goalPercent:
-                            effectiveGoalPercentForSubject(prefs, s.subjectCode),
-                        isToday: shortTodayCodes
-                            .contains(normalizeSubjectGoalKey(s.subjectCode)),
-                        hideValues: hideValues,
-                        onTap: () => context.push(
-                          '/attendance/${Uri.encodeComponent(s.subjectCode)}',
+                    const CuSectionHeader(
+                      title: 'Subject Risk Watch',
+                      padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+                    ),
+                    if (shortSubjects.isEmpty)
+                      CuGroupedCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 13,
                         ),
-                      ),
-                    if (shortSubjects.length > 4)
-                      InkWell(
-                        onTap: () => context.go('/attendance'),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 11,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'View all ${shortSubjects.length} short',
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: CuPalette.blue(context),
-                                  ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.check_circle_rounded,
+                              size: 20,
+                              color: CuPalette.green(context),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'All subjects on track',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: CuPalette.label(context),
                                 ),
                               ),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: 18,
-                                color: CuPalette.tertiaryLabel(context),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-
-              // ZONE 4 — WHAT CHANGED (Smart CUIMS Sync Diff Feed)
-              CuSectionHeader(
-                title: 'What Changed',
-                padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
-                trailing: sinceLabel != null
-                    ? Text(
-                        sinceLabel,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                          color: CuPalette.secondaryLabel(context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                            const SizedBox(width: 8),
+                            StatusPill(
+                              label: 'All Safe',
+                              color: CuPalette.green(context),
+                            ),
+                          ],
                         ),
                       )
-                    : null,
-              ),
-              if (changes.isEmpty)
-                CuGroupedCard(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 14,
-                  ),
-                  child: Text(
-                    "No changes since last sync · You're up to date",
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: CuPalette.secondaryLabel(context),
-                    ),
-                  ),
-                )
-              else
-                CuInsetGroupedList(
-                  dividerIndent: 30,
-                  children: [
-                    for (final item in changes)
-                      InkWell(
-                        onTap: () => context.push(item.route),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 11,
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: _changeDotColor(context, item.kind),
-                                  shape: BoxShape.circle,
-                                ),
+                    else
+                      CuInsetGroupedList(
+                        dividerIndent: 14,
+                        children: [
+                          for (final s in shortSubjects.take(4))
+                            _RiskWatchRow(
+                              subject: s,
+                              goalPercent: effectiveGoalPercentForSubject(
+                                  prefs, s.subjectCode),
+                              isToday: shortTodayCodes.contains(
+                                  normalizeSubjectGoalKey(s.subjectCode)),
+                              hideValues: hideValues,
+                              onTap: () => context.push(
+                                '/attendance/${Uri.encodeComponent(s.subjectCode)}',
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                            ),
+                          if (shortSubjects.length > 4)
+                            InkWell(
+                              onTap: () => context.go('/attendance'),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                child: Row(
                                   children: [
-                                    Text(
-                                      item.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: CuType.rowTitle.copyWith(
-                                        fontSize: 13.8,
-                                        color: CuPalette.label(context),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 1.5),
-                                    AnimatedSwitcher(
-                                      duration: isReducedMotion(context)
-                                          ? Duration.zero
-                                          : const Duration(milliseconds: 160),
+                                    Expanded(
                                       child: Text(
-                                        hideValues &&
-                                                item.maskedSubtitle.isNotEmpty
-                                            ? item.maskedSubtitle
-                                            : item.subtitle,
-                                        key: ValueKey('diff-$hideValues-${item.title}'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                        'View all ${shortSubjects.length} short',
                                         style: TextStyle(
-                                          fontSize: 12,
-                                          color: CuPalette.secondaryLabel(context),
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: CuPalette.blue(context),
                                         ),
                                       ),
+                                    ),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: CuPalette.tertiaryLabel(context),
                                     ),
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: 18,
-                                color: CuPalette.tertiaryLabel(context),
-                              ),
-                            ],
-                          ),
-                        ),
+                            ),
+                        ],
                       ),
                   ],
                 ),
+              ),
+
+              // Beat 3 — What Changed (245..400ms, 45ms after Risk Watch)
+              _entranceWrap(
+                anim: entranceAnim,
+                reduced: reduced,
+                startMs: 245,
+                endMs: 400,
+                offsetY: 18.0,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    CuSectionHeader(
+                      title: 'What Changed',
+                      padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+                      trailing: sinceLabel != null
+                          ? Text(
+                              sinceLabel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: CuPalette.secondaryLabel(context),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ],
+                              ),
+                            )
+                          : null,
+                    ),
+                    if (changes.isEmpty)
+                      CuGroupedCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 14,
+                        ),
+                        child: Text(
+                          "No changes since last sync · You're up to date",
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: CuPalette.secondaryLabel(context),
+                          ),
+                        ),
+                      )
+                    else
+                      CuInsetGroupedList(
+                        dividerIndent: 30,
+                        children: [
+                          for (final item in changes)
+                            InkWell(
+                              onTap: () => context.push(item.route),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 11,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color:
+                                            _changeDotColor(context, item.kind),
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            item.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: CuType.rowTitle.copyWith(
+                                              fontSize: 13.8,
+                                              color: CuPalette.label(context),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 1.5),
+                                          AnimatedSwitcher(
+                                            duration: reduced
+                                                ? Duration.zero
+                                                : const Duration(
+                                                    milliseconds: 160),
+                                            child: Text(
+                                              hideValues &&
+                                                      item.maskedSubtitle
+                                                          .isNotEmpty
+                                                  ? item.maskedSubtitle
+                                                  : item.subtitle,
+                                              key: ValueKey(
+                                                  'diff-$hideValues-${item.title}'),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: CuPalette.secondaryLabel(
+                                                    context),
+                                                fontFeatures: const [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 18,
+                                      color: CuPalette.tertiaryLabel(context),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

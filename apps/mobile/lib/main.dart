@@ -6,6 +6,7 @@ import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/state/app_controller.dart';
 import 'features/auth/boot_splash_page.dart';
+import 'features/dashboard/home_entrance.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +44,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp> {
           ref.read(appControllerProvider.notifier).bootstrap();
       await Future.wait([bootstrapFuture, _minAnimDone.future]);
       if (!mounted) return;
+      ref.read(homeEntranceSeqProvider.notifier).state++;
       setState(() => _showBootSplash = false);
     });
   }

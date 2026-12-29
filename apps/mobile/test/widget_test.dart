@@ -10,6 +10,7 @@ import 'package:cu_pulse/features/attendance/subject_detail_page.dart';
 import 'package:cu_pulse/features/attendance/widgets/horizon_ruler_scrubber.dart';
 import 'package:cu_pulse/features/attendance/widgets/subject_course_plan_tab.dart';
 import 'package:cu_pulse/features/campus/datesheet_page.dart';
+import 'package:cu_pulse/features/dashboard/home_entrance.dart';
 import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
 import 'package:cu_pulse/features/mess/mess_menu_models.dart';
 import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
@@ -1217,9 +1218,25 @@ void main() {
       expect(prefs.stayMode, 'dayScholar');
 
       expect(find.text('Choose your vibe'), findsOneWidget);
-      // Card 3 starts unselected with Preferred badge on AMOLED Black.
+      // Card 3 starts unselected with Preferred badge on System (NOT AMOLED Black).
       expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
       expect(find.text('Preferred'), findsOneWidget);
+      final systemRow = find.ancestor(
+        of: find.text('System'),
+        matching: find.byType(Row),
+      );
+      final amoledRow = find.ancestor(
+        of: find.text('AMOLED Black'),
+        matching: find.byType(Row),
+      );
+      expect(
+        find.descendant(of: systemRow, matching: find.text('Preferred')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: amoledRow, matching: find.text('Preferred')),
+        findsNothing,
+      );
       await tester.tap(find.text('AMOLED Black'));
       await tester.pumpAndSettle();
       expect(prefs.themeChoice, AppThemeChoice.amoled);
@@ -1292,8 +1309,8 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    // Normal-mode (animations enabled) smoke check pumps through staggered entrance
-    // and tactile selection/advance while UnifyLogoMark(isBusy: true) animates.
+    // Normal-mode (animations enabled) smoke check pumps through aurora mesh,
+    // staggered entrance, checkmark pop (190ms) & overlapping card transition (360ms).
     await tester.pumpWidget(
       MaterialApp(
         theme: CuTheme.amoled(),
@@ -1309,10 +1326,11 @@ void main() {
     expect(find.byIcon(Icons.check_circle_rounded), findsNothing);
     expect(find.text('Preferred'), findsOneWidget);
     await tester.tap(find.text('75% (CU Min)'));
-    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump(const Duration(milliseconds: 110));
     expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 450));
-    await tester.pump(const Duration(milliseconds: 450));
+    // Mid overlapping transition: fires timer at 190ms and glides over 360ms
+    await tester.pump(const Duration(milliseconds: 160));
+    await tester.pump(const Duration(milliseconds: 420));
     expect(find.text('Where do you stay?'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -1911,5 +1929,85 @@ void main() {
     expect(dishText.maxLines, isNull);
     expect(dishText.overflow, isNot(TextOverflow.ellipsis));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Boot-to-Home Style A diagonal entrance animates once at 360dp & 393dp without replaying on tab switches', (tester) async {
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final demoRes = await tester.runAsync(
+      () => DemoPortalAdapter().fetchFullSnapshot(),
+    );
+    final snap = demoRes!.dataOrNull!;
+
+    for (final width in [360.0, 393.0]) {
+      tester.view.physicalSize = Size(width, 852);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: ValueKey('boot-entrance-$width'),
+          overrides: [
+            homeEntranceSeqProvider.overrideWith((ref) => 1),
+            appControllerProvider.overrideWith(
+              (_) => _TestAppController(
+                AppState(
+                  isInitialized: true,
+                  bundle: PortalBundle.cuimsDefault(),
+                  snapshot: snap,
+                  preferences: const AppPreferences(
+                    portalId: 'cuims_demo',
+                    stayMode: 'boys',
+                  ),
+                ),
+              ),
+            ),
+          ],
+          child: const CuPulseApp(),
+        ),
+      );
+
+      // Step through Beats 1..4 cleanly without hanging
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 180));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+
+      for (final label in const [
+        'Digital ID',
+        'Datesheet',
+        'Notices',
+        'Leaves',
+        'Marks',
+        'Results',
+        'Fees',
+        'Settings',
+      ]) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(find.byIcon(Icons.qr_code_2_rounded), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Switch away to Attendance and back to Home -> must stay settled (no replay)
+      await tester.tap(find.bySemanticsLabel('Attendance').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Home').last);
+      await tester.pump(const Duration(milliseconds: 60));
+      final homeTitleOpacity = tester
+          .widgetList<Opacity>(
+            find.ancestor(
+              of: find.text('Home').first,
+              matching: find.byType(Opacity),
+            ),
+          )
+          .map((o) => o.opacity);
+      for (final op in homeTitleOpacity) {
+        expect(op, greaterThanOrEqualTo(0.7));
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
   });
 }

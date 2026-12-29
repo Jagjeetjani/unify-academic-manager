@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/theme.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/unify_motion.dart';
+import '../dashboard/home_entrance.dart';
 import '../mess/mess_pass_sheet.dart';
 import '../onboarding/biometric_lock_overlay.dart';
 
@@ -23,11 +24,13 @@ class MainShell extends ConsumerStatefulWidget {
 }
 
 class _MainShellState extends ConsumerState<MainShell>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   static const Duration _lockGraceWindow = Duration(seconds: 15);
   DateTime? _pausedAt;
   double _tabFadeKey = 0;
   int _lastIndex = 0;
+  AnimationController? _entranceCtrl;
+  int _playedEntranceSeq = 0;
 
   @override
   void initState() {
@@ -36,8 +39,30 @@ class _MainShellState extends ConsumerState<MainShell>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = isReducedMotion(context);
+    final seq = ref.read(homeEntranceSeqProvider);
+    if (reduced) {
+      _entranceCtrl?.value = 1.0;
+      _playedEntranceSeq = seq;
+    } else if (_entranceCtrl == null) {
+      _entranceCtrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 560),
+        value: seq > 0 && _playedEntranceSeq != seq ? 0.0 : 1.0,
+      );
+      if (seq > 0 && _playedEntranceSeq != seq) {
+        _playedEntranceSeq = seq;
+        _entranceCtrl!.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _entranceCtrl?.dispose();
     super.dispose();
   }
 
@@ -81,6 +106,17 @@ class _MainShellState extends ConsumerState<MainShell>
       _tabFadeKey += 1;
     }
     final reduced = isReducedMotion(context);
+    ref.listen<int>(homeEntranceSeqProvider, (prev, next) {
+      if (next <= 0 || next == _playedEntranceSeq) return;
+      _playedEntranceSeq = next;
+      if (reduced || _entranceCtrl == null) {
+        _entranceCtrl?.value = 1.0;
+      } else {
+        _entranceCtrl!.forward(from: 0.0);
+      }
+    });
+    final entranceAnim =
+        _entranceCtrl ?? const AlwaysStoppedAnimation<double>(1.0);
     final visibleError =
         _isSilentCooldownMessage(state.errorMessage) ? null : state.errorMessage;
 
@@ -197,52 +233,74 @@ class _MainShellState extends ConsumerState<MainShell>
                             Opacity(opacity: opacity, child: child),
                         child: widget.navigationShell,
                       ),
-                // Authentic iOS 26 Floating Liquid Glass Dock (TextPainter adaptive active pill; hides Mess QR for Day Scholars)
+                // Authentic iOS 26 Floating Liquid Glass Dock (Beat 4 entrance: slide up, expand active pill, pop QR)
                 Positioned(
                   left: 12,
                   right: 12,
                   bottom: 12 + bottomInset,
-                  child: state.preferences.isDayScholar
-                      ? Center(
+                  child: AnimatedBuilder(
+                    animation: entranceAnim,
+                    builder: (_, __) {
+                      final master = reduced ? 1.0 : entranceAnim.value;
+                      final dockT = entranceBeat(master, 140, 420);
+                      final expandT = entranceBeat(master, 240, 460);
+                      final qrScaleRaw = entranceBeat(
+                        master,
+                        195,
+                        460,
+                        curve: Curves.easeOutBack,
+                      );
+                      final qrScale = (0.85 + 0.15 * qrScaleRaw).clamp(0.85, 1.04);
+                      final qrOpacity = entranceBeat(master, 195, 360);
+
+                      final capsule = Opacity(
+                        opacity: dockT.clamp(0.0, 1.0),
+                        child: Transform.translate(
+                          offset: Offset(0, (1.0 - dockT) * 28.0),
+                          child: _LiquidGlassTabCapsule(
+                            selectedIndex: widget.navigationShell.currentIndex,
+                            unreadMoreCount: badges,
+                            activeExpand:
+                                widget.navigationShell.currentIndex == 0
+                                    ? expandT
+                                    : 1.0,
+                            onSelect: (idx) {
+                              HapticFeedback.selectionClick();
+                              widget.navigationShell.goBranch(
+                                idx,
+                                initialLocation: idx ==
+                                    widget.navigationShell.currentIndex,
+                              );
+                            },
+                          ),
+                        ),
+                      );
+
+                      if (state.preferences.isDayScholar) {
+                        return Center(
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 380),
-                            child: _LiquidGlassTabCapsule(
-                              selectedIndex: widget.navigationShell.currentIndex,
-                              unreadMoreCount: badges,
-                              onSelect: (idx) {
-                                HapticFeedback.selectionClick();
-                                widget.navigationShell.goBranch(
-                                  idx,
-                                  initialLocation: idx ==
-                                      widget.navigationShell.currentIndex,
-                                );
-                              },
-                            ),
+                            child: capsule,
                           ),
-                        )
-                      : Row(
-                          children: [
-                            Expanded(
-                              child: _LiquidGlassTabCapsule(
-                                selectedIndex:
-                                    widget.navigationShell.currentIndex,
-                                unreadMoreCount: badges,
-                                onSelect: (idx) {
-                                  HapticFeedback.selectionClick();
-                                  widget.navigationShell.goBranch(
-                                    idx,
-                                    initialLocation: idx ==
-                                        widget.navigationShell.currentIndex,
-                                  );
-                                },
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: capsule),
+                          const SizedBox(width: 8),
+                          Opacity(
+                            opacity: qrOpacity.clamp(0.0, 1.0),
+                            child: Transform.scale(
+                              scale: qrScale,
+                              child: _LiquidGlassQrButton(
+                                onTap: () => showMessPassSheet(context),
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            _LiquidGlassQrButton(
-                              onTap: () => showMessPassSheet(context),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
@@ -258,11 +316,13 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
     required this.selectedIndex,
     required this.unreadMoreCount,
     required this.onSelect,
+    this.activeExpand = 1.0,
   });
 
   final int selectedIndex;
   final int unreadMoreCount;
   final ValueChanged<int> onSelect;
+  final double activeExpand;
 
   static const _items = [
     (Icons.home_outlined, Icons.home_rounded, 'Home'),
@@ -347,7 +407,12 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                 final minInactiveW = 44.0;
                 final maxActiveW = (totalW - minInactiveW * (_items.length - 1))
                     .clamp(72.0, totalW);
-                final activeW = rawActiveW.clamp(72.0, maxActiveW);
+                final targetActiveW = rawActiveW.clamp(72.0, maxActiveW);
+                final compactActiveW =
+                    (totalW / _items.length).clamp(minInactiveW, targetActiveW);
+                final expandT = activeExpand.clamp(0.0, 1.0);
+                final activeW = compactActiveW +
+                    (targetActiveW - compactActiveW) * expandT;
                 final inactiveW =
                     (totalW - activeW) / (_items.length - 1);
 
@@ -362,7 +427,7 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                   children: [
                     // Sliding, expanding frosted active pill behind selected tab
                     AnimatedPositioned(
-                      duration: animDur,
+                      duration: expandT < 0.999 ? Duration.zero : animDur,
                       curve: Curves.easeOutCubic,
                       left: leftOffsets[activeIdx],
                       top: 0,
@@ -377,7 +442,7 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                     ),
                     for (var i = 0; i < _items.length; i++)
                       AnimatedPositioned(
-                        duration: animDur,
+                        duration: expandT < 0.999 ? Duration.zero : animDur,
                         curve: Curves.easeOutCubic,
                         left: leftOffsets[i],
                         top: 0,
@@ -390,6 +455,7 @@ class _LiquidGlassTabCapsule extends StatelessWidget {
                           activeColor: activeColor,
                           inactiveColor: inactiveColor,
                           badgeCount: i == 4 ? unreadMoreCount : 0,
+                          labelReveal: i == activeIdx ? expandT : 1.0,
                           onTap: () => onSelect(i),
                         ),
                       ),
@@ -413,6 +479,7 @@ class _GlassTabItem extends StatelessWidget {
     required this.inactiveColor,
     required this.badgeCount,
     required this.onTap,
+    this.labelReveal = 1.0,
   });
 
   final IconData icon;
@@ -422,6 +489,7 @@ class _GlassTabItem extends StatelessWidget {
   final Color inactiveColor;
   final int badgeCount;
   final VoidCallback onTap;
+  final double labelReveal;
 
   @override
   Widget build(BuildContext context) {
@@ -478,19 +546,25 @@ class _GlassTabItem extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           iconWidget,
-                          const SizedBox(width: 6),
-                          Text(
-                            label,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: fg,
-                              letterSpacing: -0.2,
-                              height: 1.05,
+                          if (labelReveal > 0.08) ...[
+                            SizedBox(width: 6 * labelReveal.clamp(0.0, 1.0)),
+                            Opacity(
+                              opacity: ((labelReveal - 0.12) / 0.88)
+                                  .clamp(0.0, 1.0),
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                softWrap: false,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: fg,
+                                  letterSpacing: -0.2,
+                                  height: 1.05,
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
