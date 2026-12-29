@@ -112,7 +112,7 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             tooltip: 'Export .ics calendar',
             onPressed: () async {
               final ics = IcsExporter.exportTimetable(snap.timetable);
-              await Share.share(ics, subject: 'CU Pulse Timetable (.ics)');
+              await Share.share(ics, subject: 'Unify Timetable (.ics)');
             },
             icon: const Icon(Icons.ios_share_rounded),
           ),

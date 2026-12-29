@@ -1419,6 +1419,10 @@ class AppController extends StateNotifier<AppState> {
     return updated;
   }
 
+  String? _lastLecturePlanError;
+  /// Last non-PII diagnostic message returned by `fetchLecturePlanPdf`.
+  String? get lastLecturePlanError => _lastLecturePlanError;
+
   /// Fetches a course's Lecture Plan PDF on-demand (checks temp cache first,
   /// then performs a rate-limited `btnDownloadLP` postback with one-shot silent
   /// OCR re-login on session expiry). Never writes PII to logs.
@@ -1426,6 +1430,7 @@ class AppController extends StateNotifier<AppState> {
     String courseCode,
     String coursePlanUrl,
   ) async {
+    _lastLecturePlanError = null;
     final cached = await LecturePlanCache.read(courseCode);
     if (cached != null) return cached;
     if (state.isDemoMode) return null;
@@ -1442,9 +1447,15 @@ class AppController extends StateNotifier<AppState> {
       coursePlanUrl: coursePlanUrl,
       onSessionPoisoned: () => _renewAdapterInPlace(adapter),
     );
-    if (res.isErr) return null;
+    if (res.isErr) {
+      _lastLecturePlanError = res.failureOrNull?.message;
+      return null;
+    }
     final bytes = res.dataOrNull!;
-    if (!isValidPdfBytes(bytes)) return null;
+    if (!isValidPdfBytes(bytes)) {
+      _lastLecturePlanError = 'No lecture plan PDF uploaded for this course yet.';
+      return null;
+    }
     await LecturePlanCache.write(courseCode, bytes);
     return bytes;
   }

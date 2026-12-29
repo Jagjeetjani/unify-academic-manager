@@ -85,7 +85,7 @@ class NotificationService {
         : '${alerts.length} new updates detected since last sync.';
     final title = alerts.length == 1
         ? alerts.first.title
-        : 'CU Pulse • Academic Updates';
+        : 'Unify • Academic Updates';
     try {
       await _plugin.show(1001, title, summary, details);
     } catch (e) {

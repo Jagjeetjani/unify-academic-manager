@@ -242,25 +242,25 @@ class CuSlimProgressBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final track = CuPalette.secondaryFill(context);
     final clamped = progress.clamp(0.0, 1.0);
-    return LayoutBuilder(
-      builder: (_, constraints) => Container(
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
         height: height,
         width: double.infinity,
-        decoration: BoxDecoration(
-          color: track,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        alignment: Alignment.centerLeft,
-        child: AnimatedContainer(
+        color: track,
+        child: AnimatedFractionallySizedBox(
           duration: isReducedMotion(context)
               ? Duration.zero
               : const Duration(milliseconds: 280),
           curve: Curves.easeOutCubic,
-          height: height,
-          width: constraints.maxWidth * clamped,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(999),
+          alignment: Alignment.centerLeft,
+          widthFactor: clamped,
+          child: Container(
+            height: height,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(999),
+            ),
           ),
         ),
       ),

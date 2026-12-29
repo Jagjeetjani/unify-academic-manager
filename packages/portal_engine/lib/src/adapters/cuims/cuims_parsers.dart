@@ -16,6 +16,15 @@ bool isValidPdfBytes(Uint8List bytes) =>
     bytes[3] == 0x46 && // F
     bytes[4] == 0x2D; // -
 
+/// Normalizes a CUIMS course code for resilient cross-page matching
+/// (strips whitespace, hyphens, and trailing `(T)`/`(P)`/`(L)`/`-T`/`-P` suffixes).
+String normalizeCourseCode(String raw) {
+  var s = raw.trim().toUpperCase();
+  s = s.replaceFirst(RegExp(r'\s*\((?:T|P|L|PR|TH)\)\s*$'), '');
+  s = s.replaceFirst(RegExp(r'[-\s]+(?:T|P|L)$'), '');
+  return s.replaceAll(RegExp(r'[\s\-]+'), '');
+}
+
 /// Extracts `eventTarget`, `eventArg`, and optional `code` from a
 /// `cuims://lecture-plan?...` URI (supports legacy bare `'cuims://lecture-plan'`).
 ({String eventTarget, String eventArg, String courseCode}) parseLecturePlanUri(
@@ -1340,11 +1349,12 @@ class CuimsParsers {
   // --- Helpers ---
 
   String _courseLpTarget(Element table, String courseCode) {
-    final targetCode = courseCode.trim().toLowerCase();
+    final targetNorm = normalizeCourseCode(courseCode);
     for (final tr in table.querySelectorAll('tr').skip(1)) {
       final tds = tr.querySelectorAll('td');
       if (tds.length < 5) continue;
-      if (WebFormsHelper.cleanText(tds[0].text).toLowerCase() != targetCode) {
+      if (normalizeCourseCode(WebFormsHelper.cleanText(tds[0].text)) !=
+          targetNorm) {
         continue;
       }
       final lpCell = tds[4];

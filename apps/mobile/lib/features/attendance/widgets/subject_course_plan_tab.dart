@@ -29,7 +29,7 @@ Future<Uint8List> _buildLecturePlanPdfBytes({
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
           pw.Text(
-            'CU PULSE · LECTURE PLAN',
+            'UNIFY · LECTURE PLAN',
             style: pw.TextStyle(
               fontSize: 10,
               fontWeight: pw.FontWeight.bold,
@@ -99,6 +99,7 @@ class SubjectCoursePlanTab extends StatefulWidget {
     required this.onPickGoal,
     required this.onToggleMute,
     this.onFetchPdf,
+    this.lastFetchError,
   });
 
   final SubjectAttendance subject;
@@ -111,6 +112,7 @@ class SubjectCoursePlanTab extends StatefulWidget {
   final ValueChanged<bool> onToggleMute;
   final Future<Uint8List?> Function(String courseCode, String coursePlanUrl)?
       onFetchPdf;
+  final String? Function()? lastFetchError;
 
   @override
   State<SubjectCoursePlanTab> createState() => _SubjectCoursePlanTabState();
@@ -165,9 +167,11 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
     final course = widget.course;
     final hasCuimsLp = course != null &&
         course.coursePlanUrl.startsWith('cuims://lecture-plan');
+    final canAttemptLiveFetch =
+        !widget.isDemoMode && widget.onFetchPdf != null;
     final hasTopics = course != null && course.syllabusTopics.isNotEmpty;
 
-    if (!hasCuimsLp && !hasTopics) {
+    if (!hasCuimsLp && !canAttemptLiveFetch && !hasTopics) {
       setState(() {
         _pdfBytes = null;
         _pages = const [];
@@ -184,24 +188,29 @@ class _SubjectCoursePlanTabState extends State<SubjectCoursePlanTab> {
 
     try {
       // 1. Live CUIMS Lecture Plan PDF download (cache-first via AppController).
-      if (!widget.isDemoMode && hasCuimsLp && widget.onFetchPdf != null) {
-        final fetched = await widget.onFetchPdf!(
-          course.courseCode.isNotEmpty
-              ? course.courseCode
-              : widget.subject.subjectCode,
-          course.coursePlanUrl,
-        );
+      // Attempts frmMyCourse.aspx lookup even when coursePlanUrl is empty.
+      if (canAttemptLiveFetch) {
+        final effectiveCode = (course != null && course.courseCode.trim().isNotEmpty)
+            ? course.courseCode.trim()
+            : widget.subject.subjectCode.trim();
+        final effectiveUrl = hasCuimsLp
+            ? course.coursePlanUrl
+            : 'cuims://lecture-plan?code=${Uri.encodeQueryComponent(effectiveCode)}';
+        final fetched = await widget.onFetchPdf!(effectiveCode, effectiveUrl);
         if (fetched != null && isValidPdfBytes(fetched)) {
           await _rasterizeAndStore(fetched);
           return;
         }
         if (!hasTopics) {
+          final reason = widget.lastFetchError?.call()?.trim();
           if (!mounted) return;
           setState(() {
             _pdfBytes = null;
             _pages = const [];
             _loading = false;
-            _error = "Couldn't load lecture plan PDF";
+            _error = (reason != null && reason.isNotEmpty)
+                ? reason
+                : "Couldn't load lecture plan PDF";
           });
           return;
         }

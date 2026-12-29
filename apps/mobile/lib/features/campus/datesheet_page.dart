@@ -23,7 +23,7 @@ class DateSheetPage extends ConsumerWidget {
               tooltip: 'Export exams .ics',
               onPressed: () => Share.share(
                 IcsExporter.exportDateSheet(exams),
-                subject: 'CU Pulse Exam Date Sheet (.ics)',
+                subject: 'Unify Exam Date Sheet (.ics)',
               ),
               icon: const Icon(Icons.ios_share_rounded),
             ),

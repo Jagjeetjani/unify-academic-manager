@@ -1115,6 +1115,37 @@ void main() {
       expect(adapter.lastSessionPoisoned, isTrue);
     });
 
+    test('normalizeCourseCode matches hyphenated and suffixed course codes', () {
+      expect(normalizeCourseCode('24CSH-201'), '24CSH201');
+      expect(normalizeCourseCode('24CSH201 (T)'), '24CSH201');
+      expect(normalizeCourseCode(' 24csh-201 (P) '), '24CSH201');
+      expect(normalizeCourseCode('24CST-310-T'), '24CST310');
+      expect(normalizeCourseCode('24CSP-105-P'), '24CSP105');
+
+      final parsers = CuimsParsers(PortalBundle.cuimsDefault());
+      final courses = parsers.parseCourses('''
+        <html><body>
+          <table id="ContentPlaceHolder1_gvMyCourses">
+            <tr><th>Code</th><th>Course Name</th><th>Section</th><th>Type</th><th>Lecture Plan</th></tr>
+            <tr>
+              <td>24CSH201 (T)</td>
+              <td>Algorithms</td>
+              <td>24BCS-601-A</td>
+              <td>Theory</td>
+              <td><a id="ContentPlaceHolder1_gvMyCourses_btnDownloadLP_0" href="javascript:__doPostBack('ctl00\$ContentPlaceHolder1\$gvMyCourses\$ctl02\$btnDownloadLP','')">Download</a></td>
+            </tr>
+          </table>
+        </body></html>
+      ''');
+      expect(courses, hasLength(1));
+      final lp = parseLecturePlanUri(courses.first.coursePlanUrl);
+      expect(
+        lp.eventTarget,
+        r'ctl00$ContentPlaceHolder1$gvMyCourses$ctl02$btnDownloadLP',
+      );
+      expect(normalizeCourseCode(lp.courseCode), '24CSH201');
+    });
+
     test('CuimsMohaliAdapter routes login, OCR retry, Attendance GetReport, Marks dropdown & error guard via CuimsBrowserTransport', () async {
       final fake = _FakeBrowserTransport();
       final zeroLimiter = AspxPageRateLimiter(

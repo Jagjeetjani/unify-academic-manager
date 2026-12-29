@@ -63,11 +63,11 @@ class SettingsPage extends ConsumerWidget {
           .replaceAll(':', '-')
           .split('.')
           .first;
-      final file = File(p.join(dir.path, 'CU_Pulse_Backup_$ts.cuabak'));
+      final file = File(p.join(dir.path, 'Unify_Backup_$ts.cuabak'));
       await file.writeAsString(env);
       await Share.shareXFiles(
         [XFile(file.path, mimeType: 'application/octet-stream')],
-        subject: 'CU Pulse Encrypted Backup (.cuabak)',
+        subject: 'Unify Encrypted Backup (.cuabak)',
       );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

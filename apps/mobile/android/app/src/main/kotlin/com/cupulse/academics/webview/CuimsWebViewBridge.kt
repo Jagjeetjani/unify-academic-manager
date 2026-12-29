@@ -1189,6 +1189,11 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         val replied = AtomicBoolean(false)
         fun finish(payload: Map<String, Any?>) {
             if (replied.compareAndSet(false, true)) {
+                val errCode = payload["errorCode"] ?: "ok"
+                val status = payload["statusCode"] ?: 0
+                val ct = payload["contentType"] ?: ""
+                val len = payload["byteLength"] ?: 0
+                Log.d("CuimsWebView", "lpPdf: code=$errCode status=$status ct=$ct bytes=$len")
                 result.success(payload)
                 done()
             }
@@ -1199,33 +1204,109 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
         val qCode = JSONObject.quote(courseCode.trim())
         val qTarget = JSONObject.quote(eventTarget.trim())
         val qArg = JSONObject.quote(eventArg.trim())
+        val coursesUrl = "$BASE_URL/frmMyCourse.aspx"
 
         fun executePostbackFetch() {
             val startJs = """
                 (function() {
                     window.__cupulseAsync = window.__cupulseAsync || {};
                     window.__cupulseAsync[$reqId] = { done: false };
+
+                    function normCode(s) {
+                        return String(s || '')
+                            .trim()
+                            .replace(/\s*\((?:T|P|L|PR|TH)\)\s*$/i, '')
+                            .replace(/[-\s]+(?:T|P|L)$/i, '')
+                            .replace(/[\s\-]+/g, '')
+                            .toLowerCase();
+                    }
+
+                    function hasTargetInDom(t) {
+                        if (!t) return false;
+                        var els = document.querySelectorAll('a, input, button');
+                        for (var i = 0; i < els.length; i++) {
+                            var el = els[i];
+                            if ((el.getAttribute('name') || '') === t) return true;
+                            var raw = (el.getAttribute('href') || '') + ' ' + (el.getAttribute('onclick') || '');
+                            if (raw.indexOf("'" + t + "'") >= 0 || raw.indexOf('"' + t + '"') >= 0) return true;
+                        }
+                        return false;
+                    }
+
+                    function isPdfBytes(bytes) {
+                        return bytes.length > 5 &&
+                            bytes[0] === 0x25 &&
+                            bytes[1] === 0x50 &&
+                            bytes[2] === 0x44 &&
+                            bytes[3] === 0x46 &&
+                            bytes[4] === 0x2D;
+                    }
+
+                    function bytesToBase64(bytes) {
+                        var bin = '';
+                        for (var i = 0; i < bytes.byteLength; i += 0x8000) {
+                            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+                        }
+                        return btoa(bin);
+                    }
+
+                    function extractPdfUrlFromHtml(htmlText) {
+                        var patterns = [
+                            /window\.open\s*\(\s*['"]([^'"]+\.pdf(?:\?[^'"]*)?)['"]/i,
+                            /location\.href\s*=\s*['"]([^'"]+\.pdf(?:\?[^'"]*)?)['"]/i,
+                            /(?:href|src)\s*=\s*['"]([^'"]+\.pdf(?:\?[^'"]*)?)['"]/i
+                        ];
+                        for (var p = 0; p < patterns.length; p++) {
+                            var m = htmlText.match(patterns[p]);
+                            if (m && m[1]) {
+                                try {
+                                    var resolved = new URL(m[1], window.location.href);
+                                    if (resolved.protocol === 'https:' && resolved.hostname.toLowerCase() === '$ALLOWED_HOST') {
+                                        return resolved.href;
+                                    }
+                                } catch (e) {}
+                            }
+                        }
+                        return '';
+                    }
+
                     try {
-                        var url = (window.location.href || '').toLowerCase();
-                        if (url.indexOf('login.aspx') >= 0) {
-                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'sessionExpired', message: 'Session expired.' };
+                        var curUrl = (window.location.href || '').toLowerCase();
+                        if (curUrl.indexOf('login.aspx') >= 0) {
+                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'SESSION_EXPIRED', message: 'Session expired.' };
                             return true;
                         }
-                        if (url.indexOf('error.html') >= 0) {
-                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'portalDown', message: 'CUIMS returned error.html.' };
+                        if (curUrl.indexOf('error.html') >= 0) {
+                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'HTTP_ERROR', message: 'CUIMS returned error.html.' };
                             return true;
                         }
+
                         var target = $qTarget;
                         var arg = $qArg;
+                        if (target && !hasTargetInDom(target)) {
+                            target = '';
+                            arg = '';
+                        }
+
                         if (!target) {
-                            var codeLower = $qCode.toLowerCase();
+                            var wantNorm = normCode($qCode);
                             var rows = document.querySelectorAll('#ContentPlaceHolder1_gvMyCourses tr, table tr');
                             for (var r = 1; r < rows.length; r++) {
                                 var tds = rows[r].querySelectorAll('td');
-                                if (tds.length < 5) continue;
-                                var cellCode = (tds[0].innerText || '').trim().toLowerCase();
-                                if (codeLower && cellCode !== codeLower) continue;
-                                var links = tds[4].querySelectorAll('a, input, button');
+                                if (tds.length < 2) continue;
+                                var cellNorm = normCode(tds[0].innerText || tds[0].textContent || '');
+                                var matchedRow = wantNorm && cellNorm === wantNorm;
+                                if (!matchedRow && wantNorm) {
+                                    for (var c = 1; c < Math.min(tds.length, 3); c++) {
+                                        if (normCode(tds[c].innerText || tds[c].textContent || '') === wantNorm) {
+                                            matchedRow = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (!matchedRow) continue;
+
+                                var links = rows[r].querySelectorAll('a, input, button');
                                 for (var l = 0; l < links.length; l++) {
                                     var el = links[l];
                                     var rawAttr = (el.getAttribute('href') || '') + ' ' + (el.getAttribute('onclick') || '');
@@ -1239,65 +1320,189 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                                     var idl = (el.getAttribute('id') || '').toLowerCase();
                                     if (nm && (idl.indexOf('btndownloadlp') >= 0 || nm.toLowerCase().indexOf('btndownloadlp') >= 0)) {
                                         target = nm;
+                                        arg = '';
                                         break;
                                     }
                                 }
                                 if (target) break;
                             }
                         }
+
                         if (!target) {
-                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'parseError', message: 'Lecture plan link not found for this course.' };
+                            window.__cupulseAsync[$reqId] = {
+                                done: true,
+                                ok: false,
+                                errorCode: 'NO_PDF_UPLOADED',
+                                message: 'No lecture plan PDF uploaded for this course yet.'
+                            };
                             return true;
                         }
-                        var form = document.querySelector('form');
+
+                        var form = document.forms[0] || document.querySelector('form');
                         if (!form) {
-                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'parseError', message: 'Course form not loaded.' };
+                            window.__cupulseAsync[$reqId] = {
+                                done: true,
+                                ok: false,
+                                errorCode: 'HTTP_ERROR',
+                                message: 'Courses form not loaded.'
+                            };
                             return true;
                         }
+
                         var params = new URLSearchParams();
-                        var hiddens = form.querySelectorAll('input[type="hidden"]');
-                        for (var h = 0; h < hiddens.length; h++) {
-                            var inp = hiddens[h];
-                            if (inp.name && inp.name !== '__EVENTTARGET' && inp.name !== '__EVENTARGUMENT') {
-                                params.append(inp.name, inp.value || '');
+                        var fields = form.querySelectorAll('input, select, textarea');
+                        for (var f = 0; f < fields.length; f++) {
+                            var fld = fields[f];
+                            if (!fld.name || fld.disabled) continue;
+                            if (fld.name === '__EVENTTARGET' || fld.name === '__EVENTARGUMENT') continue;
+                            var tag = (fld.tagName || '').toLowerCase();
+                            if (tag === 'input') {
+                                var typ = (fld.getAttribute('type') || 'text').toLowerCase();
+                                if (typ === 'submit' || typ === 'button' || typ === 'image' || typ === 'reset' || typ === 'file') {
+                                    continue;
+                                }
+                                if ((typ === 'checkbox' || typ === 'radio') && !fld.checked) {
+                                    continue;
+                                }
+                                params.append(fld.name, fld.value || '');
+                            } else if (tag === 'select') {
+                                if (fld.multiple) {
+                                    for (var o = 0; o < fld.options.length; o++) {
+                                        if (fld.options[o].selected) {
+                                            params.append(fld.name, fld.options[o].value || '');
+                                        }
+                                    }
+                                } else if (fld.selectedIndex >= 0 && fld.options[fld.selectedIndex]) {
+                                    params.append(fld.name, fld.options[fld.selectedIndex].value || '');
+                                }
+                            } else if (tag === 'textarea') {
+                                params.append(fld.name, fld.value || '');
                             }
                         }
                         params.set('__EVENTTARGET', target);
-                        params.set('__EVENTARGUMENT', arg);
-                        fetch(window.location.href, {
+                        params.set('__EVENTARGUMENT', arg || '');
+
+                        var actionUrl = new URL(form.getAttribute('action') || 'frmMyCourse.aspx', window.location.href).href;
+                        if (actionUrl.indexOf('https://$ALLOWED_HOST/') !== 0) {
+                            window.__cupulseAsync[$reqId] = {
+                                done: true,
+                                ok: false,
+                                errorCode: 'insecureConnection',
+                                message: 'Blocked non-allowlisted form action.'
+                            };
+                            return true;
+                        }
+
+                        fetch(actionUrl, {
                             method: 'POST',
                             credentials: 'include',
+                            redirect: 'follow',
                             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                             body: params.toString()
                         }).then(function(resp) {
                             var ct = (resp.headers.get('content-type') || '').toLowerCase();
                             var rUrl = (resp.url || '').toLowerCase();
                             if (rUrl.indexOf('login.aspx') >= 0) {
-                                window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'sessionExpired', message: 'Session expired.' };
+                                window.__cupulseAsync[$reqId] = {
+                                    done: true, ok: false, errorCode: 'SESSION_EXPIRED',
+                                    statusCode: resp.status, contentType: ct, byteLength: 0,
+                                    message: 'Session expired.'
+                                };
                                 return;
                             }
                             if (rUrl.indexOf('error.html') >= 0) {
-                                window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'portalDown', message: 'CUIMS returned error.html.' };
+                                window.__cupulseAsync[$reqId] = {
+                                    done: true, ok: false, errorCode: 'HTTP_ERROR',
+                                    statusCode: resp.status, contentType: ct, byteLength: 0,
+                                    message: 'CUIMS returned error.html (HTTP ' + resp.status + ').'
+                                };
                                 return;
                             }
                             return resp.arrayBuffer().then(function(buf) {
                                 var bytes = new Uint8Array(buf);
-                                var isPdfMagic = bytes.length > 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2D;
-                                if (!isPdfMagic && ct.indexOf('application/pdf') < 0) {
-                                    window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'parseError', message: 'CUIMS did not return a PDF file.' };
+                                if (isPdfBytes(bytes)) {
+                                    window.__cupulseAsync[$reqId] = {
+                                        done: true, ok: true, statusCode: resp.status,
+                                        contentType: ct, byteLength: bytes.byteLength,
+                                        base64: bytesToBase64(bytes)
+                                    };
                                     return;
                                 }
-                                var bin = '';
-                                for (var i = 0; i < bytes.byteLength; i += 0x8000) {
-                                    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+                                if (resp.status >= 400) {
+                                    window.__cupulseAsync[$reqId] = {
+                                        done: true, ok: false, errorCode: 'HTTP_ERROR',
+                                        statusCode: resp.status, contentType: ct, byteLength: bytes.byteLength,
+                                        message: 'HTTP ' + resp.status + ' (' + (ct || 'unknown') + ', ' + bytes.byteLength + ' B).'
+                                    };
+                                    return;
                                 }
-                                window.__cupulseAsync[$reqId] = { done: true, ok: true, statusCode: resp.status, base64: btoa(bin) };
+                                var snippetBytes = bytes.subarray(0, Math.min(bytes.byteLength, 24576));
+                                var htmlText = '';
+                                try {
+                                    htmlText = new TextDecoder('utf-8').decode(snippetBytes);
+                                } catch (e) {
+                                    for (var i = 0; i < snippetBytes.length; i++) {
+                                        htmlText += String.fromCharCode(snippetBytes[i]);
+                                    }
+                                }
+                                var lowHtml = htmlText.toLowerCase();
+                                if (lowHtml.indexOf('txtuserid') >= 0 || lowHtml.indexOf('txtloginpassword') >= 0) {
+                                    window.__cupulseAsync[$reqId] = {
+                                        done: true, ok: false, errorCode: 'SESSION_EXPIRED',
+                                        statusCode: resp.status, contentType: ct, byteLength: bytes.byteLength,
+                                        message: 'Session expired.'
+                                    };
+                                    return;
+                                }
+                                var nestedPdf = extractPdfUrlFromHtml(htmlText);
+                                if (nestedPdf) {
+                                    return fetch(nestedPdf, { credentials: 'include', redirect: 'follow' }).then(function(pResp) {
+                                        var pct = (pResp.headers.get('content-type') || '').toLowerCase();
+                                        return pResp.arrayBuffer().then(function(pBuf) {
+                                            var pBytes = new Uint8Array(pBuf);
+                                            if (isPdfBytes(pBytes)) {
+                                                window.__cupulseAsync[$reqId] = {
+                                                    done: true, ok: true, statusCode: pResp.status,
+                                                    contentType: pct, byteLength: pBytes.byteLength,
+                                                    base64: bytesToBase64(pBytes)
+                                                };
+                                            } else {
+                                                window.__cupulseAsync[$reqId] = {
+                                                    done: true, ok: false, errorCode: 'NO_PDF_UPLOADED',
+                                                    statusCode: pResp.status, contentType: pct, byteLength: pBytes.byteLength,
+                                                    message: 'No valid PDF returned (HTTP ' + pResp.status + ', ' + (pct || 'unknown') + ', ' + pBytes.byteLength + ' B).'
+                                                };
+                                            }
+                                        });
+                                    });
+                                }
+                                var noPdfSignal = lowHtml.indexOf('not uploaded') >= 0 ||
+                                    lowHtml.indexOf('no lecture plan') >= 0 ||
+                                    lowHtml.indexOf('no record') >= 0 ||
+                                    lowHtml.indexOf('file not found') >= 0 ||
+                                    lowHtml.indexOf('alert(') >= 0;
+                                window.__cupulseAsync[$reqId] = {
+                                    done: true, ok: false,
+                                    errorCode: noPdfSignal ? 'NO_PDF_UPLOADED' : 'HTTP_ERROR',
+                                    statusCode: resp.status, contentType: ct, byteLength: bytes.byteLength,
+                                    message: noPdfSignal
+                                        ? 'No lecture plan PDF uploaded for this course yet.'
+                                        : 'CUIMS returned ' + (ct || 'HTML') + ' instead of PDF (HTTP ' + resp.status + ', ' + bytes.byteLength + ' B).'
+                                };
                             });
                         }).catch(function(e) {
-                            window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'networkError', message: 'PDF download failed.' };
+                            window.__cupulseAsync[$reqId] = {
+                                done: true, ok: false, errorCode: 'HTTP_ERROR',
+                                statusCode: 0, contentType: '', byteLength: 0,
+                                message: 'PDF download failed.'
+                            };
                         });
                     } catch (err) {
-                        window.__cupulseAsync[$reqId] = { done: true, ok: false, errorCode: 'networkError', message: 'PDF request error.' };
+                        window.__cupulseAsync[$reqId] = {
+                            done: true, ok: false, errorCode: 'HTTP_ERROR',
+                            statusCode: 0, contentType: '', byteLength: 0,
+                            message: 'PDF request error.'
+                        };
                     }
                     return true;
                 })()
@@ -1314,7 +1519,7 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                         return '';
                     })()
                 """.trimIndent()
-                pollCondition(wv, pollJs, 20_000L, 150L) { raw ->
+                pollCondition(wv, pollJs, 22_000L, 150L) { raw ->
                     try {
                         val obj = JSONObject((raw as? String) ?: "{}")
                         if (!obj.optBoolean("done", false)) {
@@ -1324,6 +1529,8 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                                 mapOf(
                                     "ok" to true,
                                     "statusCode" to obj.optInt("statusCode", 200),
+                                    "contentType" to obj.optString("contentType", "application/pdf"),
+                                    "byteLength" to obj.optInt("byteLength", 0),
                                     "base64" to obj.optString("base64", ""),
                                 ),
                             )
@@ -1331,13 +1538,16 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                             finish(
                                 mapOf(
                                     "ok" to false,
-                                    "errorCode" to obj.optString("errorCode", "networkError"),
+                                    "errorCode" to obj.optString("errorCode", "HTTP_ERROR"),
+                                    "statusCode" to obj.optInt("statusCode", 0),
+                                    "contentType" to obj.optString("contentType", ""),
+                                    "byteLength" to obj.optInt("byteLength", 0),
                                     "message" to obj.optString("message", "Could not download lecture plan PDF."),
                                 ),
                             )
                         }
                     } catch (_: Throwable) {
-                        finish(mapOf("ok" to false, "errorCode" to "networkError", "message" to "PDF response decode failed."))
+                        finish(mapOf("ok" to false, "errorCode" to "HTTP_ERROR", "message" to "PDF response decode failed."))
                     }
                 }
             }
@@ -1345,27 +1555,34 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
 
         val curUrl = (wv.url ?: "").lowercase()
         if (curUrl.contains("frmmycourse.aspx") && !curUrl.contains("error.html") && !curUrl.contains("login.aspx")) {
-            executePostbackFetch()
+            pollCondition(
+                wv,
+                "!!document.querySelector('#ContentPlaceHolder1_gvMyCourses, a[id*=\"btnDownloadLP\"], input[name*=\"btnDownloadLP\"]')",
+                6_000L,
+                180L,
+            ) {
+                executePostbackFetch()
+            }
         } else {
-            val headers = mapOf("Referer" to lastLoadedUrl.ifEmpty { "$BASE_URL/StudentHome.aspx" })
-            loadAndWait(wv, "$BASE_URL/frmMyCourse.aspx", 20_000L, headers = headers) { loaded, finishedUrl ->
+            val headers = mapOf("Referer" to "$BASE_URL/StudentHome.aspx")
+            loadAndWait(wv, coursesUrl, 20_000L, headers = headers) { loaded, finishedUrl ->
                 val low = finishedUrl.lowercase()
                 if (!loaded) {
                     finish(mapOf("ok" to false, "errorCode" to "timeout", "message" to "Courses page did not load."))
                     return@loadAndWait
                 }
                 if (low.contains("login.aspx")) {
-                    finish(mapOf("ok" to false, "errorCode" to "sessionExpired", "message" to "Session expired."))
+                    finish(mapOf("ok" to false, "errorCode" to "SESSION_EXPIRED", "message" to "Session expired."))
                     return@loadAndWait
                 }
                 if (low.contains("error.html")) {
-                    finish(mapOf("ok" to false, "errorCode" to "portalDown", "message" to "CUIMS returned error.html."))
+                    finish(mapOf("ok" to false, "errorCode" to "HTTP_ERROR", "message" to "CUIMS returned error.html."))
                     return@loadAndWait
                 }
                 pollCondition(
                     wv,
-                    "!!document.querySelector('#ContentPlaceHolder1_gvMyCourses, form')",
-                    5_000L,
+                    "!!document.querySelector('#ContentPlaceHolder1_gvMyCourses, a[id*=\"btnDownloadLP\"], input[name*=\"btnDownloadLP\"]')",
+                    8_000L,
                     180L,
                 ) {
                     executePostbackFetch()

@@ -14,7 +14,7 @@ String formatMarkValue(double value) {
   return value.toStringAsFixed(1);
 }
 
-/// CU Pulse Apple iOS 26 HIG Internal Standing cockpit featuring the
+/// Unify Apple iOS 26 HIG Internal Standing cockpit featuring the
 /// interactive Nightingale Polar Petal Rose Chart, floating selection detail
 /// pill, info sheet, and 1-line Top / Focus callout strip.
 class InternalStandingCard extends StatefulWidget {

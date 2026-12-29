@@ -367,6 +367,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
               onFetchPdf: (code, url) => ref
                   .read(appControllerProvider.notifier)
                   .fetchLecturePlanPdf(code, url),
+              lastFetchError: () =>
+                  ref.read(appControllerProvider.notifier).lastLecturePlanError,
             ),
         ],
       ),

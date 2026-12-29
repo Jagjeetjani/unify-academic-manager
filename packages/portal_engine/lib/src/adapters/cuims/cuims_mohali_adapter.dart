@@ -1809,6 +1809,31 @@ class CuimsMohaliAdapter implements PortalAdapter {
           eventArg: parsed.eventArg,
         );
         if (!res.ok || res.bytes == null) {
+          final rawCode = (res.errorCode ?? '').trim().toUpperCase();
+          if (rawCode == 'NO_PDF_UPLOADED') {
+            return PortalErr(
+              PortalFailure(
+                code: PortalErrorCode.parseError,
+                message: res.message ?? 'No lecture plan PDF uploaded for this course yet.',
+              ),
+            );
+          }
+          if (rawCode == 'SESSION_EXPIRED') {
+            return PortalErr(
+              PortalFailure(
+                code: PortalErrorCode.sessionExpired,
+                message: res.message ?? 'Session expired.',
+              ),
+            );
+          }
+          if (rawCode == 'HTTP_ERROR') {
+            return PortalErr(
+              PortalFailure(
+                code: PortalErrorCode.portalDown,
+                message: res.message ?? 'CUIMS failed to return the lecture plan PDF.',
+              ),
+            );
+          }
           return PortalErr(
             PortalFailure(
               code: _mapBrowserErrorCode(res.errorCode),

@@ -40,7 +40,7 @@ class PdfExportService {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
                     pw.Text(
-                      'CU Pulse • Attendance Report',
+                      'Unify • Attendance Report',
                       style: pw.TextStyle(
                         fontSize: 18,
                         fontWeight: pw.FontWeight.bold,
@@ -88,7 +88,7 @@ class PdfExportService {
     );
     await Printing.sharePdf(
       bytes: Uint8List.fromList(await doc.save()),
-      filename: 'CU_Pulse_${subject.subjectCode}_Attendance.pdf',
+      filename: 'Unify_${subject.subjectCode}_Attendance.pdf',
     );
   }
 
@@ -108,7 +108,7 @@ class PdfExportService {
               style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
             ),
             pw.SizedBox(height: 6),
-            pw.Text('Exported from CU Pulse (Personal Reference Copy)'),
+            pw.Text('Exported from Unify (Personal Reference Copy)'),
             pw.Divider(),
             pw.SizedBox(height: 12),
             pw.Text('Student: ${profile.name} (${profile.uid})'),
