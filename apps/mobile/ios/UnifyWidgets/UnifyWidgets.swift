@@ -395,35 +395,33 @@ struct AttendanceHealthWidgetView: View {
         .unifyWidgetBackground(.clear)
     }
 
-    @ViewBuilder
+    private func toneColors(
+        for tone: AttendanceTone,
+        palette pal: WidgetPalette
+    ) -> (ring: Color, statusBg: Color, statusFg: Color) {
+        switch tone {
+        case .safe:
+            return (pal.green, pal.greenBg, pal.greenText)
+        case .warn:
+            return (pal.amber, pal.amberBg, pal.amberText)
+        case .critical:
+            return (pal.red, pal.redBg, pal.red)
+        case .neutral:
+            return (pal.track, pal.subtle, pal.textSecondary)
+        }
+    }
+
     private func smallAttendanceView(state: AttendanceDisplayState) -> some View {
         let pal = WidgetPalette(scheme: colorScheme)
-        let ringColor: Color
-        let statusBg: Color
-        let statusFg: Color
-        switch state.tone {
-        case .safe:
-            ringColor = pal.green
-            statusBg = pal.greenBg
-            statusFg = pal.greenText
-        case .warn:
-            ringColor = pal.amber
-            statusBg = pal.amberBg
-            statusFg = pal.amberText
-        case .critical:
-            ringColor = pal.red
-            statusBg = pal.redBg
-            statusFg = pal.red
-        case .neutral:
-            ringColor = pal.track
-            statusBg = pal.subtle
-            statusFg = pal.textSecondary
-        }
+        let colors = toneColors(for: state.tone, palette: pal)
+        let ringColor = colors.ring
+        let statusBg = colors.statusBg
+        let statusFg = colors.statusFg
         let progress = (state.signedIn && state.hasClasses && !state.privacyMasked)
             ? CGFloat(state.percent) / 100.0
             : 0.0
 
-        VStack(spacing: 5) {
+        return VStack(spacing: 5) {
             Text("Attendance")
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundColor(pal.textSecondary)
