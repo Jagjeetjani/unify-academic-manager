@@ -6,7 +6,10 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../app/theme.dart';
+import '../../core/services/fcm_topic_service.dart';
+import '../../core/services/remote_config_service.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../../core/widgets/unify_motion.dart';
@@ -34,6 +37,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   late final PageController _heroController = PageController();
   int _heroPage = 0;
   String _lastCardOrderSig = '';
+  bool _forceUpdateDialogShown = false;
 
   @override
   void initState() {
@@ -192,6 +196,23 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final unreadNotices = state.unreadNoticesCount;
     final bottomPad = kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
     final reduced = isReducedMotion(context);
+    final activeBanner = (state.homeBanner != null &&
+            state.homeBanner!.isActive &&
+            !state.dismissedBannerIds.contains(state.homeBanner!.id))
+        ? state.homeBanner!
+        : null;
+    final updateInfo = state.appUpdate;
+    final showOptionalUpdate =
+        updateInfo != null && updateInfo.hasOptionalUpdate();
+    if (updateInfo != null &&
+        updateInfo.requiresForceUpdate() &&
+        !_forceUpdateDialogShown) {
+      _forceUpdateDialogShown = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _showForceUpdateDialog(context, updateInfo);
+      });
+    }
 
     final homeContent = SafeArea(
       bottom: false,
@@ -250,6 +271,37 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 ],
               ),
               const SizedBox(height: 12),
+
+              if (showOptionalUpdate) ...[
+                _HomeUpdateCard(
+                  info: updateInfo,
+                  onTapUpdate: () => _openHttpsUrl(updateInfo.updateUrl),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (activeBanner != null) ...[
+                _HomeAnnouncementBanner(
+                  banner: activeBanner,
+                  onTap: () {
+                    final safeRoute = FcmTopicService.resolveAllowedRoute(
+                      {'route': activeBanner.route},
+                    );
+                    if (safeRoute == null) return;
+                    if (safeRoute == '/home' ||
+                        safeRoute == '/attendance' ||
+                        safeRoute == '/timetable' ||
+                        safeRoute.startsWith('/academics')) {
+                      context.go(safeRoute);
+                    } else {
+                      context.push(safeRoute);
+                    }
+                  },
+                  onDismiss: activeBanner.dismissible
+                      ? () => ctrl.dismissHomeBanner(activeBanner.id)
+                      : null,
+                ),
+                const SizedBox(height: 10),
+              ],
 
               // ZONE 1 — Adaptive "Now" Hero Card (auto-sized swipeable carousel)
               heroCards.length == 1
@@ -727,6 +779,37 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
     return Scaffold(
       body: homeContent,
+    );
+  }
+
+  Future<void> _openHttpsUrl(String raw) async {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.scheme.toLowerCase() != 'https') return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  void _showForceUpdateDialog(BuildContext context, AppUpdateConfig info) {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('Update Required'),
+          content: Text(
+            info.notes.isNotEmpty
+                ? info.notes
+                : 'Please update Unify to version ${info.latestVersion} to continue.',
+          ),
+          actions: [
+            if (info.updateUrl.trim().startsWith('https://'))
+              FilledButton(
+                onPressed: () => _openHttpsUrl(info.updateUrl),
+                child: const Text('Update Now'),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1236,6 +1319,176 @@ class _RiskWatchRow extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _HomeAnnouncementBanner extends StatelessWidget {
+  const _HomeAnnouncementBanner({
+    required this.banner,
+    required this.onTap,
+    this.onDismiss,
+  });
+
+  final HomeBannerConfig banner;
+  final VoidCallback onTap;
+  final VoidCallback? onDismiss;
+
+  Color _toneColor(BuildContext context) => switch (banner.tone) {
+        'warning' => CuPalette.orange(context),
+        'urgent' => CuPalette.red(context),
+        'success' => CuPalette.green(context),
+        _ => CuPalette.blue(context),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = _toneColor(context);
+    return CuGroupedCard(
+      padding: EdgeInsets.zero,
+      onTap: banner.route.isNotEmpty ? onTap : null,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(width: 3.5, color: tone),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.campaign_rounded, size: 18, color: tone),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (banner.title.isNotEmpty)
+                            Text(
+                              banner.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: CuPalette.label(context),
+                              ),
+                            ),
+                          if (banner.body.isNotEmpty)
+                            Text(
+                              banner.body,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: CuPalette.secondaryLabel(context),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (onDismiss != null)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Dismiss banner',
+                        onPressed: onDismiss,
+                        icon: Icon(
+                          Icons.close_rounded,
+                          size: 16,
+                          color: CuPalette.secondaryLabel(context),
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 6),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeUpdateCard extends StatelessWidget {
+  const _HomeUpdateCard({
+    required this.info,
+    required this.onTapUpdate,
+  });
+
+  final AppUpdateConfig info;
+  final VoidCallback onTapUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    final blue = CuPalette.blue(context);
+    return CuGroupedCard(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: blue.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(Icons.system_update_rounded, size: 19, color: blue),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Update Available',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: CuPalette.label(context),
+                  ),
+                ),
+                Text(
+                  info.notes.isNotEmpty
+                      ? info.notes
+                      : 'Version ${info.latestVersion} is ready',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: CuPalette.secondaryLabel(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (info.updateUrl.trim().startsWith('https://')) ...[
+            const SizedBox(width: 8),
+            TextButton(
+              style: TextButton.styleFrom(
+                backgroundColor: blue,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              onPressed: onTapUpdate,
+              child: const Text(
+                'Update',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -24,3 +24,12 @@ AUDIT_REPORT_*.md
 .vscode/
 .DS_Store
 Thumbs.db
+# Firebase configs & local debug logs (never commit secrets/configs)
+**/google-services.json
+**/GoogleService-Info.plist
+**/firebase_options.dart
+.firebase/
+.firebaserc
+firebase-debug.log*
+firebase.json
+remoteconfig.template.json

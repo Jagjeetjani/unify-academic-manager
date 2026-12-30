@@ -76,6 +76,7 @@ class NotificationService {
     if (p == 'route:timetable' || p.startsWith('class:')) return '/timetable';
     if (p == 'route:planner' || p.startsWith('task:')) return '/planner';
     if (p == 'route:contacts') return '/contacts';
+    if (p.startsWith('route:/')) return p.substring('route:'.length);
     return null;
   }
 
@@ -265,6 +266,34 @@ class NotificationService {
       await _plugin.show(1001, title, summary, details, payload: 'route:notices');
     } catch (e) {
       _log('showDeltaAlerts failed', e);
+    }
+  }
+
+  /// Displays a foreground FCM broadcast message using the Campus Updates channel.
+  Future<void> showRemoteBroadcast({
+    required String title,
+    required String body,
+    String? route,
+  }) async {
+    if (!_initialized || body.trim().isEmpty) return;
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        SmartAlertChannel.campusUpdates,
+        'Campus Updates',
+        channelDescription: 'New campus notices and campus broadcast alerts',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+      iOS: DarwinNotificationDetails(),
+    );
+    final payload = (route != null && route.startsWith('/'))
+        ? 'route:$route'
+        : 'route:/notices';
+    try {
+      final id = 9000 + (DateTime.now().millisecondsSinceEpoch % 500);
+      await _plugin.show(id, title, body, details, payload: payload);
+    } catch (e) {
+      _log('showRemoteBroadcast failed', e);
     }
   }
 

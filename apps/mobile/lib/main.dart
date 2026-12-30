@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_db/local_db.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/services/fcm_topic_service.dart';
 import 'core/services/notification_service.dart';
 import 'core/services/widget_deep_link.dart';
 import 'core/services/widget_sync_service.dart';
@@ -124,6 +125,19 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
       }
       _navigateFromNotification(route);
     });
+    unawaited(
+      FcmTopicService.instance.initialize(
+        prefs: ref.read(appControllerProvider).preferences,
+        onRouteTap: (route) {
+          if (!mounted) return;
+          if (!_bootDismissed || !ref.read(appControllerProvider).hasSession) {
+            _pendingNotificationRoute = route;
+            return;
+          }
+          _navigateFromNotification(route);
+        },
+      ),
+    );
   }
 
   void _bindWidgetDeepLinkHandler() {
@@ -218,6 +232,7 @@ class _CuPulseAppState extends ConsumerState<CuPulseApp>
   @override
   void dispose() {
     NotificationService.instance.setNotificationRouteHandler(null);
+    FcmTopicService.instance.dispose();
     unawaited(WidgetSyncService.setDeepLinkHandler(null));
     _bootFadeCtrl.dispose();
     super.dispose();

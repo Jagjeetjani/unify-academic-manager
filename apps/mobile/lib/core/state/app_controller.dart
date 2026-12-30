@@ -13,8 +13,11 @@ import 'package:portal_engine/portal_engine.dart';
 import '../services/background_sync_service.dart';
 import '../services/cuims_webview_transport.dart';
 import '../services/debug_capture_service.dart';
+import '../services/fcm_topic_service.dart';
+import '../services/firebase_bootstrap.dart';
 import '../services/lecture_plan_cache.dart';
 import '../services/notification_service.dart';
+import '../services/remote_config_service.dart';
 import '../services/secure_credentials.dart';
 import '../services/smart_alert_engine.dart';
 import '../services/widget_sync_service.dart';
@@ -49,6 +52,10 @@ class AppState {
     this.messMenu,
     this.campusContacts,
     this.importantMessages = const [],
+    this.homeBanner,
+    this.appUpdate,
+    this.featureFlags,
+    this.dismissedBannerIds = const {},
   });
 
   final bool isInitialized;
@@ -80,6 +87,10 @@ class AppState {
   final CampusContactsDirectory? campusContacts;
   /// Persisted CUIMS dashboard `Important Message` strings (zero SQLite migration).
   final List<String> importantMessages;
+  final HomeBannerConfig? homeBanner;
+  final AppUpdateConfig? appUpdate;
+  final FeatureFlagsConfig? featureFlags;
+  final Set<String> dismissedBannerIds;
 
   /// Combined deduplicated `Important Message` list from persisted store and
   /// `snapshot.notices` entries categorized as `'Important'`.
@@ -136,6 +147,10 @@ class AppState {
     CampusContactsDirectory? campusContacts,
     bool clearCampusContacts = false,
     List<String>? importantMessages,
+    HomeBannerConfig? homeBanner,
+    AppUpdateConfig? appUpdate,
+    FeatureFlagsConfig? featureFlags,
+    Set<String>? dismissedBannerIds,
   }) =>
       AppState(
         isInitialized: isInitialized ?? this.isInitialized,
@@ -163,6 +178,10 @@ class AppState {
             ? null
             : (campusContacts ?? this.campusContacts),
         importantMessages: importantMessages ?? this.importantMessages,
+        homeBanner: homeBanner ?? this.homeBanner,
+        appUpdate: appUpdate ?? this.appUpdate,
+        featureFlags: featureFlags ?? this.featureFlags,
+        dismissedBannerIds: dismissedBannerIds ?? this.dismissedBannerIds,
       );
 }
 
@@ -605,6 +624,9 @@ class AppController extends StateNotifier<AppState> {
 
       await NotificationService.instance.initialize();
       await BackgroundSyncService.initialize();
+      await FirebaseBootstrap.initialize();
+      final dismissedBanners =
+          await RemoteConfigService.instance.loadDismissedBannerIds();
 
       final loadedAlerts = await _db!.listAlerts();
       final loadedTasks = await _db!.listTasks();
@@ -629,6 +651,7 @@ class AppController extends StateNotifier<AppState> {
           prefs.cachedCampusContactsJson,
         ),
         importantMessages: savedImpMsgs,
+        dismissedBannerIds: dismissedBanners,
       );
 
       if (!deferPostBootTasks) {
@@ -649,6 +672,7 @@ class AppController extends StateNotifier<AppState> {
   void runPostBootTasks() {
     final savedSnap = state.snapshot;
     final prefs = state.preferences;
+    unawaited(refreshRemoteConfig());
     unawaited(refreshMessMenu());
     unawaited(refreshCampusContacts());
     if (savedSnap != null) {
@@ -999,12 +1023,25 @@ class AppController extends StateNotifier<AppState> {
         importantMessages: impMsgs,
       );
       _bumpCompletedSeq(const ['full']);
+      unawaited(refreshRemoteConfig(force: !silent));
       unawaited(refreshMessMenu());
       _syncRemindersAndWidget(snap, prefsOverride: nextPrefs);
       if (state.preferences.portalId == 'cuims_mohali') {
         enqueueBackgroundSync();
       }
-    } catch (e) {
+    } catch (e, st) {
+      unawaited(
+        CrashReporter.recordNonFatal(
+          e,
+          st,
+          contextTag: 'refresh_snapshot',
+          safeMeta: {
+            'stay_mode': state.preferences.stayMode,
+            'portal_screen': 'full',
+            'parser_stage': 'sync',
+          },
+        ),
+      );
       state = state.copyWith(
         isSyncing: false,
         syncStage: '',
@@ -1566,7 +1603,19 @@ class AppController extends StateNotifier<AppState> {
       }
       _bumpCompletedSeq([section]);
       return true;
-    } catch (_) {
+    } catch (e, st) {
+      unawaited(
+        CrashReporter.recordNonFatal(
+          e,
+          st,
+          contextTag: 'bg_section_sync',
+          safeMeta: {
+            'stay_mode': state.preferences.stayMode,
+            'portal_screen': section,
+            'parser_stage': 'background_queue',
+          },
+        ),
+      );
       return true;
     }
   }
@@ -1717,7 +1766,19 @@ class AppController extends StateNotifier<AppState> {
         );
       }
       _bumpCompletedSeq([section]);
-    } catch (e) {
+    } catch (e, st) {
+      unawaited(
+        CrashReporter.recordNonFatal(
+          e,
+          st,
+          contextTag: 'section_refresh',
+          safeMeta: {
+            'stay_mode': state.preferences.stayMode,
+            'portal_screen': section,
+            'parser_stage': 'on_demand',
+          },
+        ),
+      );
       state = state.copyWith(
         isSyncing: false,
         syncStage: '',
@@ -1897,6 +1958,10 @@ class AppController extends StateNotifier<AppState> {
         importantMessages: state.resolvedImportantMessages,
         enabled: next.examRemindersEnabled,
       );
+    }
+    if (prev.stayMode != next.stayMode ||
+        prev.isDayScholar != next.isDayScholar) {
+      unawaited(FcmTopicService.instance.syncTopics(prefs: next));
     }
     if (state.snapshot != null && _widgetPrefsChanged(prev, next)) {
       unawaited(
@@ -2332,10 +2397,65 @@ class AppController extends StateNotifier<AppState> {
     return bytes;
   }
 
-  /// Offline-first weekly mess menu loader (6h cache TTL, anonymous HTTPS GET
-  /// fallback to cached JSON then bundled `assets/mess_menu.json`).
+  /// Fetches Firebase Remote Config (`mess_menu_json`, `campus_contacts_json`,
+  /// `home_banner_json`, `app_update_json`, `feature_flags_json`) safely.
+  Future<void> refreshRemoteConfig({bool force = false}) async {
+    final rcSnap = await RemoteConfigService.instance.fetchAndActivate(
+      force: force,
+    );
+    if (!mounted) return;
+    final dismissed = RemoteConfigService.instance.dismissedBannerIds;
+    state = state.copyWith(
+      homeBanner: rcSnap.banner,
+      appUpdate: rcSnap.update,
+      featureFlags: rcSnap.flags,
+      dismissedBannerIds: dismissed,
+    );
+    if (rcSnap.messMenuJson.trim().isNotEmpty) {
+      await refreshMessMenu();
+    }
+    if (rcSnap.campusContactsJson.trim().isNotEmpty) {
+      await refreshCampusContacts();
+    }
+  }
+
+  Future<void> dismissHomeBanner(String bannerId) async {
+    await RemoteConfigService.instance.dismissBanner(bannerId);
+    if (!mounted) return;
+    state = state.copyWith(
+      dismissedBannerIds: {...state.dismissedBannerIds, bannerId.trim()},
+    );
+  }
+
+  /// Offline-first weekly mess menu loader with unified fallback chain:
+  /// `Firebase Remote Config -> Cache / Remote GitHub -> Bundled asset`.
   Future<void> refreshMessMenu({bool forceRefresh = false}) async {
     final prefs = state.preferences;
+    final rcMenu = RemoteConfigDataResolver.resolveMessMenu(
+      remoteConfigRaw: RemoteConfigService.instance.current.messMenuJson,
+      cachedJson: null,
+      bundledAssetRaw: '',
+    );
+    if (rcMenu != null && rcMenu.source == 'remote_config' && mounted) {
+      final updated = state.preferences.copyWith(
+        cachedMessMenuJson: rcMenu.rawJson,
+        messMenuFetchedAtIso: DateTime.now().toIso8601String(),
+      );
+      _db?.savePreferences(updated);
+      state = state.copyWith(preferences: updated, messMenu: rcMenu.menu);
+      if (state.snapshot != null) {
+        unawaited(
+          WidgetSyncService.syncSnapshot(
+            snapshot: state.snapshot,
+            prefs: state.preferences,
+            messMenu: rcMenu.menu,
+            importantMessages: state.resolvedImportantMessages,
+          ),
+        );
+      }
+      return;
+    }
+
     final res = await _messMenuService.loadMenu(
       cachedJson: prefs.cachedMessMenuJson,
       cachedFetchedAtIso: prefs.messMenuFetchedAtIso,
@@ -2364,9 +2484,30 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
-  /// Offline-first campus contacts loader mirroring `refreshMessMenu`.
+  /// Offline-first campus contacts loader with unified fallback chain:
+  /// `Firebase Remote Config -> Cache / Remote GitHub -> Bundled asset`.
   Future<void> refreshCampusContacts({bool forceRefresh = false}) async {
     final prefs = state.preferences;
+    final rcContacts = RemoteConfigDataResolver.resolveCampusContacts(
+      remoteConfigRaw: RemoteConfigService.instance.current.campusContactsJson,
+      cachedJson: null,
+      bundledAssetRaw: '',
+    );
+    if (rcContacts != null &&
+        rcContacts.source == 'remote_config' &&
+        mounted) {
+      final updated = state.preferences.copyWith(
+        cachedCampusContactsJson: rcContacts.rawJson,
+        campusContactsFetchedAtIso: DateTime.now().toIso8601String(),
+      );
+      _db?.savePreferences(updated);
+      state = state.copyWith(
+        preferences: updated,
+        campusContacts: rcContacts.directory,
+      );
+      return;
+    }
+
     final res = await _campusContactsService.loadContacts(
       cachedJson: prefs.cachedCampusContactsJson,
       cachedFetchedAtIso: prefs.campusContactsFetchedAtIso,
@@ -2408,6 +2549,7 @@ class AppController extends StateNotifier<AppState> {
     _lastRefreshByScope.clear();
     if (wipeLocalData) {
       _db?.wipeAll();
+      await RemoteConfigService.instance.clearDismissedBanners();
     }
     final clearedPrefs = wipeLocalData
         ? const AppPreferences()
@@ -2435,6 +2577,8 @@ class AppController extends StateNotifier<AppState> {
       clearMessMenu: wipeLocalData,
       clearCampusContacts: wipeLocalData,
       importantMessages: const [],
+      dismissedBannerIds:
+          wipeLocalData ? const {} : state.dismissedBannerIds,
     );
   }
 
