@@ -20,7 +20,10 @@ import 'sync_diff_engine.dart';
 
 /// Adaptive, time-aware `Home` tab (strictly zero CGPA/SGPA and zero overall attendance %).
 class DashboardPage extends ConsumerStatefulWidget {
-  const DashboardPage({super.key});
+  const DashboardPage({super.key, this.nowOverride});
+
+  /// Optional timestamp override for deterministic widget tests.
+  final DateTime? nowOverride;
 
   @override
   ConsumerState<DashboardPage> createState() => _DashboardPageState();
@@ -30,6 +33,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   Timer? _tickTimer;
   late final PageController _heroController = PageController();
   int _heroPage = 0;
+  String _lastCardOrderSig = '';
 
   @override
   void initState() {
@@ -112,7 +116,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final prefs = state.preferences;
     final hideValues = prefs.hideCgpa;
     final use24Hour = prefs.use24HourTime;
-    final now = DateTime.now();
+    final now = widget.nowOverride ?? DateTime.now();
 
     final hasHostelMess = !prefs.isDayScholar &&
         (prefs.stayMode == 'boys' ||
@@ -129,6 +133,28 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       messMenu: state.messMenu,
       importantMessages: state.resolvedImportantMessages,
     );
+    final orderSig = heroCards.map((c) => c.cardId).join('|');
+    if (_lastCardOrderSig.isNotEmpty && _lastCardOrderSig != orderSig) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_heroPage != 0) {
+          setState(() => _heroPage = 0);
+        }
+        if (_heroController.hasClients) {
+          final reducedNow = isReducedMotion(context);
+          if (reducedNow) {
+            _heroController.jumpToPage(0);
+          } else {
+            _heroController.animateToPage(
+              0,
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+            );
+          }
+        }
+      });
+    }
+    _lastCardOrderSig = orderSig;
     final safePage = _heroPage.clamp(0, (heroCards.length - 1).clamp(0, 10));
 
     final shortTodayCodes = HomeContextResolver.todayShortSubjectCodes(
@@ -225,114 +251,179 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
               ),
               const SizedBox(height: 12),
 
-              // ZONE 1 — Adaptive "Now" Hero Card (swipeable when > 1 context exists)
+              // ZONE 1 — Adaptive "Now" Hero Card (auto-sized swipeable carousel)
               heroCards.length == 1
-                    ? _HeroContextCard(
-                        data: heroCards.first,
-                        hideValues: hideValues,
-                        preferredStayMode: prefs.stayMode,
-                        toneColor: _toneColor(context, heroCards.first.accentTone),
-                        rightToneColor:
-                            _toneColor(context, heroCards.first.rightBadgeTone),
-                        dockedToneColor: heroCards.first.dockedStrip != null
-                            ? _toneColor(
-                                context,
-                                heroCards.first.dockedStrip!.attendanceTone,
-                              )
-                            : CuPalette.secondaryLabel(context),
-                        onTapCard: () => _handleHeroTap(
-                          context,
-                          heroCards.first,
-                          snap.attendance,
-                          prefs,
-                          ctrl,
-                        ),
-                        onTapDocked: () => _handleDockedTap(
-                          context,
-                          heroCards.first.dockedStrip,
-                          snap.attendance,
-                          prefs,
-                          ctrl,
-                        ),
-                        onTapQr: () => showMessPassSheet(context),
-                      )
-                    : Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AnimatedSize(
-                            duration: reduced
-                                ? Duration.zero
-                                : const Duration(milliseconds: 240),
-                            curve: Curves.easeOutCubic,
-                            alignment: Alignment.topCenter,
-                            child: SizedBox(
-                              height: _estimateHeroHeight(
-                                heroCards[safePage],
-                                textScale: MediaQuery.textScalerOf(context).scale(1.0),
-                              ),
-                              child: PageView.builder(
-                                controller: _heroController,
-                                itemCount: heroCards.length,
-                                onPageChanged: (i) => setState(() => _heroPage = i),
-                                itemBuilder: (_, i) {
-                                  final card = heroCards[i];
-                                  return Padding(
-                                    padding: const EdgeInsets.only(right: 2),
+                  ? _HeroContextCard(
+                      key: ValueKey('hero-card-${heroCards.first.cardId}'),
+                      data: heroCards.first,
+                      hideValues: hideValues,
+                      preferredStayMode: prefs.stayMode,
+                      toneColor: _toneColor(context, heroCards.first.accentTone),
+                      rightToneColor:
+                          _toneColor(context, heroCards.first.rightBadgeTone),
+                      dockedToneColor: heroCards.first.dockedStrip != null
+                          ? _toneColor(
+                              context,
+                              heroCards.first.dockedStrip!.attendanceTone,
+                            )
+                          : CuPalette.secondaryLabel(context),
+                      dockedLiveDotColor: heroCards.first.dockedStrip != null
+                          ? _toneColor(
+                              context,
+                              heroCards.first.dockedStrip!.liveDotTone,
+                            )
+                          : CuPalette.red(context),
+                      onTapCard: () => _handleHeroTap(
+                        context,
+                        heroCards.first,
+                        snap.attendance,
+                        prefs,
+                        ctrl,
+                      ),
+                      onTapDocked: () => _handleDockedTap(
+                        context,
+                        heroCards.first.dockedStrip,
+                        snap.attendance,
+                        prefs,
+                        ctrl,
+                      ),
+                      onTapQr: () => showMessPassSheet(context),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedSize(
+                          duration: reduced
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          alignment: Alignment.topCenter,
+                          child: Stack(
+                            key: const ValueKey('home-hero-carousel'),
+                            children: [
+                              // Ghost sizer mirrors the active card's exact intrinsic height
+                              // at the real viewport width and textScaler with zero dead void.
+                              Opacity(
+                                opacity: 0.0,
+                                child: IgnorePointer(
+                                  child: ExcludeSemantics(
                                     child: _HeroContextCard(
-                                      data: card,
+                                      data: heroCards[safePage],
                                       hideValues: hideValues,
                                       preferredStayMode: prefs.stayMode,
-                                      toneColor: _toneColor(context, card.accentTone),
-                                      rightToneColor: _toneColor(
-                                          context, card.rightBadgeTone),
-                                      dockedToneColor: card.dockedStrip != null
-                                          ? _toneColor(
-                                              context,
-                                              card.dockedStrip!.attendanceTone,
-                                            )
-                                          : CuPalette.secondaryLabel(context),
-                                      onTapCard: () => _handleHeroTap(
-                                        context,
-                                        card,
-                                        snap.attendance,
-                                        prefs,
-                                        ctrl,
-                                      ),
-                                      onTapDocked: () => _handleDockedTap(
-                                        context,
-                                        card.dockedStrip,
-                                        snap.attendance,
-                                        prefs,
-                                        ctrl,
-                                      ),
-                                      onTapQr: () => showMessPassSheet(context),
+                                      toneColor: _toneColor(
+                                          context, heroCards[safePage].accentTone),
+                                      rightToneColor: _toneColor(context,
+                                          heroCards[safePage].rightBadgeTone),
+                                      dockedToneColor:
+                                          heroCards[safePage].dockedStrip != null
+                                              ? _toneColor(
+                                                  context,
+                                                  heroCards[safePage]
+                                                      .dockedStrip!
+                                                      .attendanceTone,
+                                                )
+                                              : CuPalette.secondaryLabel(context),
+                                      dockedLiveDotColor:
+                                          heroCards[safePage].dockedStrip != null
+                                              ? _toneColor(
+                                                  context,
+                                                  heroCards[safePage]
+                                                      .dockedStrip!
+                                                      .liveDotTone,
+                                                )
+                                              : CuPalette.red(context),
+                                      disablePulse: true,
+                                      onTapCard: () {},
+                                      onTapDocked: () {},
+                                      onTapQr: () {},
                                     ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              for (var i = 0; i < heroCards.length; i++)
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                                  width: i == safePage ? 14 : 6,
-                                  height: 6,
-                                  decoration: BoxDecoration(
-                                    color: i == safePage
-                                        ? CuPalette.blue(context)
-                                        : CuPalette.secondaryFill(context),
-                                    borderRadius: BorderRadius.circular(999),
                                   ),
                                 ),
+                              ),
+                              Positioned.fill(
+                                child: PageView.builder(
+                                  controller: _heroController,
+                                  itemCount: heroCards.length,
+                                  onPageChanged: (i) =>
+                                      setState(() => _heroPage = i),
+                                  itemBuilder: (_, i) {
+                                    final card = heroCards[i];
+                                    return SingleChildScrollView(
+                                      physics:
+                                          const NeverScrollableScrollPhysics(),
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(right: 2),
+                                        child: _HeroContextCard(
+                                          key: ValueKey('hero-card-${card.cardId}'),
+                                          data: card,
+                                          hideValues: hideValues,
+                                          preferredStayMode: prefs.stayMode,
+                                          toneColor: _toneColor(
+                                              context, card.accentTone),
+                                          rightToneColor: _toneColor(
+                                              context, card.rightBadgeTone),
+                                          dockedToneColor: card.dockedStrip != null
+                                              ? _toneColor(
+                                                  context,
+                                                  card.dockedStrip!
+                                                      .attendanceTone,
+                                                )
+                                              : CuPalette.secondaryLabel(context),
+                                          dockedLiveDotColor:
+                                              card.dockedStrip != null
+                                                  ? _toneColor(
+                                                      context,
+                                                      card.dockedStrip!
+                                                          .liveDotTone,
+                                                    )
+                                                  : CuPalette.red(context),
+                                          onTapCard: () => _handleHeroTap(
+                                            context,
+                                            card,
+                                            snap.attendance,
+                                            prefs,
+                                            ctrl,
+                                          ),
+                                          onTapDocked: () => _handleDockedTap(
+                                            context,
+                                            card.dockedStrip,
+                                            snap.attendance,
+                                            prefs,
+                                            ctrl,
+                                          ),
+                                          onTapQr: () => showMessPassSheet(context),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
                             ],
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            for (var i = 0; i < heroCards.length; i++)
+                              AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                margin:
+                                    const EdgeInsets.symmetric(horizontal: 3),
+                                width: i == safePage ? 14 : 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: i == safePage
+                                      ? CuPalette.blue(context)
+                                      : CuPalette.secondaryFill(context),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
               const SizedBox(height: 14),
 
               // ZONE 2 — Balanced 2×4 Quick Access Grid (unified Home plane)
@@ -639,18 +730,6 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     );
   }
 
-  double _estimateHeroHeight(HomeHeroCardData data, {double textScale = 1.0}) {
-    final scale = textScale.clamp(1.0, 1.5);
-    var h = 156.0;
-    if (data.mode == HomeContextMode.exam) h += 32.0;
-    if (data.mealMenuItem != null && data.mealMenuItem!.isNotEmpty) {
-      h += data.mealMenuItem!.isSplit ? 46.0 : 36.0;
-    }
-    if (data.progress != null) h += 16.0;
-    if (data.dockedStrip != null) h += 40.0;
-    return h * (1.0 + (scale - 1.0) * 0.72);
-  }
-
   void _handleHeroTap(
     BuildContext context,
     HomeHeroCardData card,
@@ -700,12 +779,15 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
 class _HeroContextCard extends StatelessWidget {
   const _HeroContextCard({
+    super.key,
     required this.data,
     required this.hideValues,
     required this.preferredStayMode,
     required this.toneColor,
     required this.rightToneColor,
     required this.dockedToneColor,
+    required this.dockedLiveDotColor,
+    this.disablePulse = false,
     required this.onTapCard,
     required this.onTapDocked,
     required this.onTapQr,
@@ -717,6 +799,8 @@ class _HeroContextCard extends StatelessWidget {
   final Color toneColor;
   final Color rightToneColor;
   final Color dockedToneColor;
+  final Color dockedLiveDotColor;
+  final bool disablePulse;
   final VoidCallback onTapCard;
   final VoidCallback onTapDocked;
   final VoidCallback onTapQr;
@@ -755,7 +839,16 @@ class _HeroContextCard extends StatelessWidget {
                             children: [
                               if (data.kicker == 'LIVE' ||
                                   data.kicker.endsWith(' LIVE'))
-                                CuPulsingDot(color: toneColor, size: 6),
+                                disablePulse
+                                    ? Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          color: toneColor,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      )
+                                    : CuPulsingDot(color: toneColor, size: 6),
                               Text(
                                 data.kicker,
                                 maxLines: 1,
@@ -912,6 +1005,22 @@ class _HeroContextCard extends StatelessWidget {
                             : onTapDocked,
                         child: Row(
                           children: [
+                            if (docked.showLiveDot) ...[
+                              disablePulse
+                                  ? Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        color: dockedLiveDotColor,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    )
+                                  : CuPulsingDot(
+                                      color: dockedLiveDotColor,
+                                      size: 6,
+                                    ),
+                              const SizedBox(width: 6),
+                            ],
                             Expanded(
                               child: Text(
                                 docked.text,

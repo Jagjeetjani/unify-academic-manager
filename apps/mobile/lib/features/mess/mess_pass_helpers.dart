@@ -88,6 +88,25 @@ List<_MealSlotDef> _windowsForDate(DateTime date, WeeklyMessMenu? messMenu) {
   ];
 }
 
+/// Returns the first Hostel Mess meal window overlapping `[startMin, endMin)`
+/// (in minutes since midnight) on [date], respecting weekday/weekend overrides
+/// from [messMenu] when available.
+({String name, int startMin, int endMin})? findOverlappingMealWindow(
+  DateTime date, {
+  required int startMin,
+  required int endMin,
+  WeeklyMessMenu? messMenu,
+}) {
+  if (endMin <= startMin) return null;
+  final windows = _windowsForDate(date, messMenu);
+  for (final slot in windows) {
+    if (slot.startMin < endMin && slot.endMin > startMin) {
+      return (name: slot.name, startMin: slot.startMin, endMin: slot.endMin);
+    }
+  }
+  return null;
+}
+
 /// Resolves the active or upcoming hostel mess meal window, respecting
 /// weekday vs. weekend/Sunday timings from [messMenu] when available.
 MealWindowStatus resolveActiveMealWindow(

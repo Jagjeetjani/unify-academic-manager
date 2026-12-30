@@ -21,6 +21,8 @@ class HomeDockedStrip {
     this.action = HomeDockedAction.none,
     this.actionLabel,
     this.slot,
+    this.showLiveDot = false,
+    this.liveDotTone = HomeAccentTone.red,
   });
 
   final String text;
@@ -29,10 +31,13 @@ class HomeDockedStrip {
   final HomeDockedAction action;
   final String? actionLabel;
   final MergedTimetableSlot? slot;
+  final bool showLiveDot;
+  final HomeAccentTone liveDotTone;
 }
 
 class HomeHeroCardData {
   const HomeHeroCardData({
+    required this.cardId,
     required this.mode,
     required this.kicker,
     required this.badgeLabel,
@@ -54,6 +59,9 @@ class HomeHeroCardData {
     this.roomConfirmed = false,
   });
 
+  /// Stable semantic key (`exam`, `class`, `meal`, `dayBrief`) used to detect
+  /// carousel priority flips without fighting manual user swipes.
+  final String cardId;
   final HomeContextMode mode;
   final String kicker;
   final String badgeLabel;
@@ -76,14 +84,26 @@ class HomeHeroCardData {
 }
 
 /// Pure-Dart priority resolver for the adaptive time-aware `Home` hero card stack.
-/// Priority order:
-/// 1. Exam Mode (live or `<= 48h` / 2 days before first upcoming exam)
-/// 2. Class Mode (live now or starting within `<= 60m`)
-/// 3. Meal Mode (hosteller only, active or upcoming meal window, no live class)
-/// 4. Morning Briefing / Off-Hours (`dayBrief`)
+///
+/// Key rules:
+/// - **Exam Mode** (`<= 48h` or live) stays pinned at index 0.
+/// - **10-min pre-class swap:** While a class is live and the next class starts
+///   in `<= 10` minutes, Next Class takes the main body and Live Class shifts
+///   to the footer (`Live now · <Subject> · Xm left`) with a live dot.
+/// - **Smart break & mess footer:** During a live class followed by a gap > 0m,
+///   hostellers see an overlapping mess meal (with up to 3 preview dishes) if
+///   one is open during the break; otherwise both hostellers and day scholars
+///   see `Next · <duration> break · <start> – <end>`.
+/// - **Live Mess always present:** For hostellers, whenever a mess meal is live,
+///   its card is always included in the carousel:
+///   - Break & next class `> 10m` away → Mess Card 1, Next Class Card 2.
+///   - Break & next class `<= 10m` away → Next Class Card 1, Mess Card 2.
+///   - Live class & mess live → Class Card 1, Mess Card 2.
+///   - After last class & mess live → Mess Card 1, Tomorrow / All done Card 2.
 class HomeContextResolver {
   const HomeContextResolver._();
 
+  static const int preClassSwapMinutes = 10;
   static const _dayShort = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   static String _fmtCountdown(int totalMinutes) {
@@ -94,6 +114,46 @@ class HomeContextResolver {
     final m = safe % 60;
     if (d > 0) return h > 0 ? '${d}d ${h}h' : '${d}d';
     return m > 0 ? '${h}h ${m}m' : '${h}h';
+  }
+
+  static String _fmtBreakRange(
+    int startMin,
+    int endMin, {
+    required bool use24Hour,
+  }) {
+    final samePeriod =
+        !use24Hour && (startMin ~/ 60 >= 12) == (endMin ~/ 60 >= 12);
+    final startStr = formatClassTime(
+      '$startMin',
+      use24Hour: use24Hour,
+      includePeriod: !samePeriod,
+    );
+    final endStr = formatClassTime('$endMin', use24Hour: use24Hour);
+    return '$startStr – $endStr';
+  }
+
+  static String _previewDishes(
+    MealMenuItem? item,
+    String stayMode, {
+    int maxCount = 3,
+  }) {
+    if (item == null || item.isEmpty) return '';
+    String raw;
+    if (item.isSplit) {
+      final mode = stayMode.trim().toLowerCase();
+      raw = mode == 'girls'
+          ? item.girls!.trim()
+          : (mode == 'boys' ? item.boys!.trim() : item.singleLineSummary);
+    } else {
+      raw = item.singleLineSummary;
+    }
+    final parts = raw
+        .split(',')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .take(maxCount)
+        .toList();
+    return parts.join(', ');
   }
 
   static HomeAccentTone _toneForAttendance(
@@ -211,6 +271,21 @@ class HomeContextResolver {
     return null;
   }
 
+  static String _classSubtitle(
+    MergedTimetableSlot slot, {
+    required bool use24Hour,
+    bool includeRange = true,
+  }) {
+    final parts = [
+      includeRange
+          ? formatTimeRange(slot.startTime, slot.endTime, use24Hour: use24Hour)
+          : formatClassTime(slot.startTime, use24Hour: use24Hour),
+      formatRoomLabel(slot.room),
+      if (slot.isMerged) '${slot.slotCount} slots',
+    ];
+    return parts.join(' · ');
+  }
+
   /// Returns priority-ordered context cards (index `0` is always the primary hero).
   static List<HomeHeroCardData> resolve({
     required DateTime now,
@@ -223,6 +298,7 @@ class HomeContextResolver {
     List<String> importantMessages = const [],
   }) {
     final use24 = prefs.use24HourTime;
+    final effectiveMess = hasHostelMess && !prefs.isDayScholar;
     final nowMins = now.hour * 60 + now.minute;
     final todayKey = _dayShort[now.weekday - 1];
     final todayRaw = timetableEntries
@@ -235,9 +311,12 @@ class HomeContextResolver {
         .firstOrNull;
     final upcomingSlot =
         todayMerged.where((s) => s.startMinutes > nowMins).firstOrNull;
-    final meal = hasHostelMess
+    final meal = effectiveMess
         ? resolveActiveMealWindow(now, use24Hour: use24, messMenu: messMenu)
         : null;
+    final messIsLive = effectiveMess && meal != null && meal.isActive;
+    final messIsUpcomingSoon =
+        effectiveMess && meal != null && !meal.isActive && meal.isUpcomingSoon;
     final shortToday = todayShortSubjectCodes(
       now: now,
       timetableEntries: timetableEntries,
@@ -255,7 +334,6 @@ class HomeContextResolver {
       final start = parseExamStart(ex);
       if (start == null) continue;
       final diffMins = start.difference(now).inMinutes;
-      // Include ongoing exams within 3 hours past start and upcoming within 48h
       if (diffMins >= -180 && diffMins <= 48 * 60) {
         upcomingExams.add((start, ex));
       }
@@ -289,7 +367,7 @@ class HomeContextResolver {
       ];
 
       HomeDockedStrip? docked;
-      if (hasHostelMess && meal != null && meal.isActive) {
+      if (messIsLive) {
         docked = HomeDockedStrip(
           text: '${meal.mealName} Live · ${meal.remainingLabel}',
           action: HomeDockedAction.qr,
@@ -305,6 +383,7 @@ class HomeContextResolver {
       }
 
       cards.add(HomeHeroCardData(
+        cardId: 'exam',
         mode: HomeContextMode.exam,
         kicker: isToday ? 'EXAM TODAY' : 'NEXT EXAM',
         badgeLabel: _fmtExamCountdown(minsAway),
@@ -325,46 +404,111 @@ class HomeContextResolver {
     }
 
     // ------------------------------------------------------------------
-    // Priority 2 — Class Mode (live now OR starts within <= 60 min)
+    // Build Candidate Class Card (live, swapped <= 10m pre-class, or upcoming)
     // ------------------------------------------------------------------
-    final classFocus = currentSlot ??
-        ((upcomingSlot != null && (upcomingSlot.startMinutes - nowMins) <= 60)
-            ? upcomingSlot
-            : null);
+    final shouldSwapPreClass = currentSlot != null &&
+        upcomingSlot != null &&
+        (upcomingSlot.startMinutes - nowMins) <= preClassSwapMinutes;
 
-    if (classFocus != null) {
-      final isLive = currentSlot != null;
-      final att = matchAttendanceForSlot(classFocus.primary, attendanceSubjects);
+    HomeHeroCardData? classCard;
+    if (shouldSwapPreClass) {
+      final minsToNext = upcomingSlot.startMinutes - nowMins;
+      final minsLeftCurrent = currentSlot.endMinutes - nowMins;
+      final nextAtt =
+          matchAttendanceForSlot(upcomingSlot.primary, attendanceSubjects);
+      final nextGoal = nextAtt != null
+          ? effectiveGoalPercentForSubject(prefs, nextAtt.subjectCode)
+          : prefs.targetAttendance;
+      classCard = HomeHeroCardData(
+        cardId: 'class',
+        mode: HomeContextMode.classHours,
+        kicker: 'UP NEXT',
+        badgeLabel: 'IN ${_fmtCountdown(minsToNext)}',
+        accentTone: HomeAccentTone.blue,
+        title: upcomingSlot.subjectName,
+        subtitle: _classSubtitle(upcomingSlot, use24Hour: use24),
+        rightBadgeLabel: _statusPillForAttendance(
+          nextAtt,
+          nextGoal,
+          includeAdvice: true,
+        ),
+        rightBadgeTone: _toneForAttendance(nextAtt, nextGoal),
+        slot: upcomingSlot,
+        attendance: nextAtt,
+        goalPercent: nextGoal,
+        dockedStrip: HomeDockedStrip(
+          text:
+              'Live now · ${currentSlot.subjectName} · ${_fmtCountdown(minsLeftCurrent)} left',
+          action: HomeDockedAction.classDetail,
+          slot: currentSlot,
+          showLiveDot: true,
+          liveDotTone: HomeAccentTone.red,
+        ),
+      );
+    } else if (currentSlot != null) {
+      final att = matchAttendanceForSlot(currentSlot.primary, attendanceSubjects);
       final goal = att != null
           ? effectiveGoalPercentForSubject(prefs, att.subjectCode)
           : prefs.targetAttendance;
-      final afterFocus = isLive ? upcomingSlot : (() {
-        final idx = todayMerged.indexOf(classFocus);
-        return (idx >= 0 && idx + 1 < todayMerged.length)
-            ? todayMerged[idx + 1]
-            : null;
-      })();
 
       HomeDockedStrip? docked;
-      if (afterFocus != null) {
-        final nextAtt =
-            matchAttendanceForSlot(afterFocus.primary, attendanceSubjects);
-        final nextGoal = nextAtt != null
-            ? effectiveGoalPercentForSubject(prefs, nextAtt.subjectCode)
-            : prefs.targetAttendance;
-        final mergedTag =
-            afterFocus.isMerged ? ' (${afterFocus.slotCount} slots)' : '';
-        docked = HomeDockedStrip(
-          text:
-              'Next · ${formatClassTime(afterFocus.startTime, use24Hour: use24)} · ${afterFocus.subjectName}$mergedTag',
-          attendancePercent: (nextAtt != null && nextAtt.delivered > 0)
-              ? nextAtt.percentage.round()
-              : null,
-          attendanceTone: _toneForAttendance(nextAtt, nextGoal),
-          action: HomeDockedAction.classDetail,
-          slot: afterFocus,
-        );
-      } else if (hasHostelMess && meal != null && meal.isActive) {
+      if (upcomingSlot != null) {
+        final gapMins = upcomingSlot.startMinutes - currentSlot.endMinutes;
+        if (gapMins > 0) {
+          final overlappingMeal = effectiveMess
+              ? findOverlappingMealWindow(
+                  now,
+                  startMin: currentSlot.endMinutes,
+                  endMin: upcomingSlot.startMinutes,
+                  messMenu: messMenu,
+                )
+              : null;
+          if (overlappingMeal != null) {
+            final endsLabel = formatClassTime(
+              '${overlappingMeal.endMin}',
+              use24Hour: use24,
+            );
+            final dishesPreview = _previewDishes(
+              resolveMealItem(messMenu, now, overlappingMeal.name),
+              prefs.stayMode,
+            );
+            docked = HomeDockedStrip(
+              text: dishesPreview.isNotEmpty
+                  ? 'Next · ${overlappingMeal.name} (Ends $endsLabel) · $dishesPreview'
+                  : 'Next · ${overlappingMeal.name} (Ends $endsLabel)',
+              action: HomeDockedAction.qr,
+              actionLabel: 'QR',
+            );
+          } else {
+            final breakRange = _fmtBreakRange(
+              currentSlot.endMinutes,
+              upcomingSlot.startMinutes,
+              use24Hour: use24,
+            );
+            docked = HomeDockedStrip(
+              text: 'Next · ${_fmtCountdown(gapMins)} break · $breakRange',
+              action: HomeDockedAction.classDetail,
+              slot: upcomingSlot,
+            );
+          }
+        } else {
+          final nextAtt =
+              matchAttendanceForSlot(upcomingSlot.primary, attendanceSubjects);
+          final nextGoal = nextAtt != null
+              ? effectiveGoalPercentForSubject(prefs, nextAtt.subjectCode)
+              : prefs.targetAttendance;
+          docked = HomeDockedStrip(
+            text:
+                'Next · ${formatClassTime(upcomingSlot.startTime, use24Hour: use24)} · ${upcomingSlot.subjectName}',
+            attendancePercent: (nextAtt != null && nextAtt.delivered > 0)
+                ? nextAtt.percentage.round()
+                : null,
+            attendanceTone: _toneForAttendance(nextAtt, nextGoal),
+            action: HomeDockedAction.classDetail,
+            slot: upcomingSlot,
+          );
+        }
+      } else if (messIsLive) {
         docked = HomeDockedStrip(
           text: '${meal.mealName} Live · ${meal.remainingLabel}',
           action: HomeDockedAction.qr,
@@ -372,52 +516,93 @@ class HomeContextResolver {
         );
       }
 
-      final subtitleParts = [
-        formatTimeRange(
-          classFocus.startTime,
-          classFocus.endTime,
-          use24Hour: use24,
-        ),
-        formatRoomLabel(classFocus.room),
-        if (classFocus.isMerged) '${classFocus.slotCount} slots',
-      ];
-
-      cards.add(HomeHeroCardData(
+      classCard = HomeHeroCardData(
+        cardId: 'class',
         mode: HomeContextMode.classHours,
-        kicker: isLive ? 'LIVE' : 'UP NEXT',
-        badgeLabel: isLive
-            ? '${_fmtCountdown(classFocus.endMinutes - nowMins)} left'
-            : 'IN ${_fmtCountdown(classFocus.startMinutes - nowMins)}',
-        accentTone: isLive ? HomeAccentTone.red : HomeAccentTone.blue,
-        title: classFocus.subjectName,
-        subtitle: subtitleParts.join(' · '),
+        kicker: 'LIVE',
+        badgeLabel: '${_fmtCountdown(currentSlot.endMinutes - nowMins)} left',
+        accentTone: HomeAccentTone.red,
+        title: currentSlot.subjectName,
+        subtitle: _classSubtitle(currentSlot, use24Hour: use24),
         rightBadgeLabel: _statusPillForAttendance(
           att,
           goal,
           includeAdvice: true,
         ),
         rightBadgeTone: _toneForAttendance(att, goal),
-        progress: isLive
-            ? ((nowMins - classFocus.startMinutes) /
-                    (classFocus.endMinutes - classFocus.startMinutes)
-                        .clamp(1, 300))
-                .clamp(0.0, 1.0)
-            : null,
-        slot: classFocus,
+        progress: ((nowMins - currentSlot.startMinutes) /
+                (currentSlot.endMinutes - currentSlot.startMinutes)
+                    .clamp(1, 300))
+            .clamp(0.0, 1.0),
+        slot: currentSlot,
         attendance: att,
         goalPercent: goal,
         dockedStrip: docked,
-      ));
+      );
+    } else if (upcomingSlot != null &&
+        ((upcomingSlot.startMinutes - nowMins) <= 60 || messIsLive)) {
+      final minsAway = upcomingSlot.startMinutes - nowMins;
+      final att =
+          matchAttendanceForSlot(upcomingSlot.primary, attendanceSubjects);
+      final goal = att != null
+          ? effectiveGoalPercentForSubject(prefs, att.subjectCode)
+          : prefs.targetAttendance;
+      final idx = todayMerged.indexOf(upcomingSlot);
+      final afterUpcoming = (idx >= 0 && idx + 1 < todayMerged.length)
+          ? todayMerged[idx + 1]
+          : null;
+
+      HomeDockedStrip? docked;
+      if (afterUpcoming != null) {
+        final nextAtt =
+            matchAttendanceForSlot(afterUpcoming.primary, attendanceSubjects);
+        final nextGoal = nextAtt != null
+            ? effectiveGoalPercentForSubject(prefs, nextAtt.subjectCode)
+            : prefs.targetAttendance;
+        docked = HomeDockedStrip(
+          text:
+              'Next · ${formatClassTime(afterUpcoming.startTime, use24Hour: use24)} · ${afterUpcoming.subjectName}',
+          attendancePercent: (nextAtt != null && nextAtt.delivered > 0)
+              ? nextAtt.percentage.round()
+              : null,
+          attendanceTone: _toneForAttendance(nextAtt, nextGoal),
+          action: HomeDockedAction.classDetail,
+          slot: afterUpcoming,
+        );
+      } else if (messIsLive) {
+        docked = HomeDockedStrip(
+          text: '${meal.mealName} Live · ${meal.remainingLabel}',
+          action: HomeDockedAction.qr,
+          actionLabel: 'QR',
+        );
+      }
+
+      classCard = HomeHeroCardData(
+        cardId: 'class',
+        mode: HomeContextMode.classHours,
+        kicker: 'UP NEXT',
+        badgeLabel: 'IN ${_fmtCountdown(minsAway)}',
+        accentTone: HomeAccentTone.blue,
+        title: upcomingSlot.subjectName,
+        subtitle: _classSubtitle(upcomingSlot, use24Hour: use24),
+        rightBadgeLabel: _statusPillForAttendance(
+          att,
+          goal,
+          includeAdvice: true,
+        ),
+        rightBadgeTone: _toneForAttendance(att, goal),
+        slot: upcomingSlot,
+        attendance: att,
+        goalPercent: goal,
+        dockedStrip: docked,
+      );
     }
 
     // ------------------------------------------------------------------
-    // Priority 3 — Live or Upcoming Meal Mode (hosteller only, NO live class)
+    // Build Candidate Mess Card (always present when mess is LIVE!)
     // ------------------------------------------------------------------
-    final showMealCard = hasHostelMess &&
-        meal != null &&
-        currentSlot == null &&
-        (meal.isActive || meal.isUpcomingSoon);
-    if (showMealCard) {
+    HomeHeroCardData? mealCard;
+    if (messIsLive || (currentSlot == null && messIsUpcomingSoon)) {
       HomeDockedStrip? docked;
       if (upcomingSlot != null) {
         final nextAtt =
@@ -457,7 +642,8 @@ class HomeContextResolver {
       }
 
       if (meal.isActive) {
-        cards.add(HomeHeroCardData(
+        mealCard = HomeHeroCardData(
+          cardId: 'meal',
           mode: HomeContextMode.meal,
           kicker: '${meal.mealName.toUpperCase()} LIVE',
           badgeLabel: meal.remainingLabel,
@@ -470,9 +656,10 @@ class HomeContextResolver {
           showOpenQrButton: true,
           dockedStrip: docked,
           mealMenuItem: resolveMealItem(messMenu, now, meal.mealName),
-        ));
+        );
       } else {
-        cards.add(HomeHeroCardData(
+        mealCard = HomeHeroCardData(
+          cardId: 'meal',
           mode: HomeContextMode.meal,
           kicker:
               '${meal.mealName.toUpperCase()} IN ${meal.minutesUntilNext}m',
@@ -483,15 +670,17 @@ class HomeContextResolver {
           showOpenQrButton: true,
           dockedStrip: docked,
           mealMenuItem: resolveMealItem(messMenu, now, meal.mealName),
-        ));
+        );
       }
     }
 
     // ------------------------------------------------------------------
-    // Priority 4 — Morning Briefing / Off-Hours (only if no higher-priority card
-    // or as the calm fallback when between events)
+    // Build Candidate Morning Briefing / Tomorrow / All Done Card
     // ------------------------------------------------------------------
-    if (cards.isEmpty || (classFocus == null && !showMealCard)) {
+    HomeHeroCardData? dayBriefCard;
+    final needsDayBrief = (currentSlot == null && classCard == null) &&
+        (cards.isEmpty && mealCard == null || (messIsLive && upcomingSlot == null));
+    if (needsDayBrief) {
       if (upcomingSlot != null) {
         final att =
             matchAttendanceForSlot(upcomingSlot.primary, attendanceSubjects);
@@ -506,17 +695,18 @@ class HomeContextResolver {
               )
             : '';
         final shortCount = shortToday.length;
-        cards.add(HomeHeroCardData(
+        dayBriefCard = HomeHeroCardData(
+          cardId: 'dayBrief',
           mode: HomeContextMode.dayBrief,
           kicker: 'TODAY · ${todayRaw.length} CLASSES',
           badgeLabel: spanRange.isNotEmpty ? spanRange : 'SCHEDULED',
           accentTone: HomeAccentTone.blue,
           title: upcomingSlot.subjectName,
-          subtitle: [
-            formatClassTime(upcomingSlot.startTime, use24Hour: use24),
-            formatRoomLabel(upcomingSlot.room),
-            if (upcomingSlot.isMerged) '${upcomingSlot.slotCount} slots',
-          ].join(' · '),
+          subtitle: _classSubtitle(
+            upcomingSlot,
+            use24Hour: use24,
+            includeRange: false,
+          ),
           rightBadgeLabel: _statusPillForAttendance(att, goal),
           rightBadgeTone: _toneForAttendance(att, goal),
           slot: upcomingSlot,
@@ -529,7 +719,7 @@ class HomeContextResolver {
                   attendanceTone: HomeAccentTone.red,
                 )
               : null,
-        ));
+        );
       } else {
         final nextDay = _findNextDayFirstSlot(timetableEntries, now);
         if (nextDay != null) {
@@ -538,11 +728,12 @@ class HomeContextResolver {
           final goal = att != null
               ? effectiveGoalPercentForSubject(prefs, att.subjectCode)
               : prefs.targetAttendance;
-          final isTomorrow = dt.difference(
-                DateTime(now.year, now.month, now.day),
-              ).inDays ==
+          final isTomorrow = dt
+                  .difference(DateTime(now.year, now.month, now.day))
+                  .inDays ==
               1;
-          cards.add(HomeHeroCardData(
+          dayBriefCard = HomeHeroCardData(
+            cardId: 'dayBrief',
             mode: HomeContextMode.dayBrief,
             kicker: 'ALL DONE FOR TODAY',
             badgeLabel: isTomorrow
@@ -550,28 +741,59 @@ class HomeContextResolver {
                 : DateFormat('EEE, MMM d').format(dt).toUpperCase(),
             accentTone: HomeAccentTone.green,
             title: s.subjectName,
-            subtitle: [
-              formatClassTime(s.startTime, use24Hour: use24),
-              formatRoomLabel(s.room),
-              if (s.isMerged) '${s.slotCount} slots',
-            ].join(' · '),
+            subtitle: _classSubtitle(
+              s,
+              use24Hour: use24,
+              includeRange: false,
+            ),
             rightBadgeLabel: _statusPillForAttendance(att, goal),
             rightBadgeTone: _toneForAttendance(att, goal),
             slot: s,
             attendance: att,
             goalPercent: goal,
-          ));
+          );
         } else {
-          cards.add(const HomeHeroCardData(
+          dayBriefCard = const HomeHeroCardData(
+            cardId: 'dayBrief',
             mode: HomeContextMode.dayBrief,
             kicker: 'ALL DONE FOR TODAY',
             badgeLabel: 'FREE DAY',
             accentTone: HomeAccentTone.green,
             title: 'No classes scheduled',
             subtitle: 'Pull down anytime to refresh from CUIMS',
-          ));
+          );
         }
       }
+    }
+
+    // ------------------------------------------------------------------
+    // Carousel Ordering Rules (Task 3A)
+    // ------------------------------------------------------------------
+    if (currentSlot != null) {
+      // Live class active (or swapped into Next Class <= 10m):
+      // Class Card 1, Live Mess Card 2.
+      if (classCard != null) cards.add(classCard);
+      if (mealCard != null) cards.add(mealCard);
+    } else if (upcomingSlot != null) {
+      final imminentClass =
+          (upcomingSlot.startMinutes - nowMins) <= preClassSwapMinutes;
+      if (imminentClass) {
+        // Break & next class <= 10m away: Next Class promotes to Card 1!
+        if (classCard != null) cards.add(classCard);
+        if (mealCard != null) cards.add(mealCard);
+      } else {
+        // Break & next class > 10m away: Live/Upcoming Mess Card 1, Class Card 2.
+        if (mealCard != null) cards.add(mealCard);
+        if (classCard != null) cards.add(classCard);
+      }
+    } else {
+      // After last class of the day: Live/Upcoming Mess Card 1, Tomorrow Card 2.
+      if (mealCard != null) cards.add(mealCard);
+      if (dayBriefCard != null) cards.add(dayBriefCard);
+    }
+
+    if (cards.isEmpty && dayBriefCard != null) {
+      cards.add(dayBriefCard);
     }
 
     return cards;
