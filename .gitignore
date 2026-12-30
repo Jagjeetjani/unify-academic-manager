@@ -20,6 +20,14 @@ AUDIT_REPORT_*.md
 *.html
 !packages/portal_engine/test/fixtures/*.html
 !tools/mess_menu_admin/index.html
+!tools/admin-panel/web/index.html
+# Firebase Admin Control Panel (never commit keys, env, history, or build outputs)
+tools/admin-panel/server/service-account.json
+tools/admin-panel/server/.env
+tools/admin-panel/server/broadcast-history.json
+tools/admin-panel/server/node_modules/
+tools/admin-panel/web/node_modules/
+tools/admin-panel/web/dist/
 .idea/
 .vscode/
 .DS_Store
