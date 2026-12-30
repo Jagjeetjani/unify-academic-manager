@@ -48,8 +48,7 @@ jobs:
           GOOGLE_SERVICE_INFO_PLIST_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_B64 }}
         run: |
           if [ -n "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
-            printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 --decode > apps/mobile/ios/Runner/GoogleService-Info.plist
-            echo "Decoded GoogleService-Info.plist into apps/mobile/ios/Runner/"
+            python3 -c 'import base64,os,pathlib; raw="".join(os.environ["GOOGLE_SERVICE_INFO_PLIST_B64"].split()); data=base64.b64decode(raw); assert b"<plist" in data, "invalid plist"; pathlib.Path("apps/mobile/ios/Runner/GoogleService-Info.plist").write_bytes(data); print("Decoded GoogleService-Info.plist bytes:", len(data))'
           else
             echo "GOOGLE_SERVICE_INFO_PLIST_B64 not set; building with offline Firebase fallback."
           fi
