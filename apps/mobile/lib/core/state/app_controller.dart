@@ -24,6 +24,7 @@ import '../services/lecture_plan_cache.dart';
 import '../services/notification_service.dart';
 import '../services/remote_config_service.dart';
 import '../services/secure_credentials.dart';
+import '../services/session_results_cache.dart';
 import '../services/smart_alert_engine.dart';
 import '../services/widget_sync_service.dart';
 import '../../features/contacts/campus_contacts_models.dart';
@@ -65,6 +66,9 @@ class AppState {
     this.appUpdate,
     this.featureFlags,
     this.dismissedBannerIds = const {},
+    this.sessionResults = const [],
+    this.isScanningAllSessions = false,
+    this.sessionScanProgress = '',
   });
 
   final bool isInitialized;
@@ -104,6 +108,9 @@ class AppState {
   final AppUpdateConfig? appUpdate;
   final FeatureFlagsConfig? featureFlags;
   final Set<String> dismissedBannerIds;
+  final List<SessionResultEntry> sessionResults;
+  final bool isScanningAllSessions;
+  final String sessionScanProgress;
 
   /// Combined deduplicated `Important Message` list from persisted store and
   /// `snapshot.notices` entries categorized as `'Important'`.
@@ -170,6 +177,9 @@ class AppState {
     AppUpdateConfig? appUpdate,
     FeatureFlagsConfig? featureFlags,
     Set<String>? dismissedBannerIds,
+    List<SessionResultEntry>? sessionResults,
+    bool? isScanningAllSessions,
+    String? sessionScanProgress,
   }) =>
       AppState(
         isInitialized: isInitialized ?? this.isInitialized,
@@ -207,6 +217,10 @@ class AppState {
         appUpdate: appUpdate ?? this.appUpdate,
         featureFlags: featureFlags ?? this.featureFlags,
         dismissedBannerIds: dismissedBannerIds ?? this.dismissedBannerIds,
+        sessionResults: sessionResults ?? this.sessionResults,
+        isScanningAllSessions:
+            isScanningAllSessions ?? this.isScanningAllSessions,
+        sessionScanProgress: sessionScanProgress ?? this.sessionScanProgress,
       );
 }
 
@@ -216,16 +230,19 @@ class AppController extends StateNotifier<AppState> {
     SecureCredentialsStore? credentialsStore,
     PortalRegistry? registry,
     DuoService? duoService,
+    SessionResultsCache? sessionResultsCache,
   })  : _db = database,
         _creds = credentialsStore ?? SecureCredentialsStore(),
         _registry = registry ?? _defaultRegistry(),
         _duoService = duoService ?? DuoService(),
+        _sessionResultsCache = sessionResultsCache ?? SessionResultsCache(),
         super(const AppState());
 
   AcademicDatabase? _db;
   final SecureCredentialsStore _creds;
   final PortalRegistry _registry;
   final DuoService _duoService;
+  final SessionResultsCache _sessionResultsCache;
   final DebugCaptureService _debugCapture = DebugCaptureService();
   final CuimsBrowserTransport? _browserTransport =
       (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
@@ -674,9 +691,11 @@ class AppController extends StateNotifier<AppState> {
       _academicCalendarFile =
           File(p.join(dir.path, '.unify_academic_calendar.json'));
       _duoService.attachDocumentsDirectory(dir.path);
+      _sessionResultsCache.attachDocumentsDirectory(dir.path);
       await _loadSectionTimestamps();
       final savedImpMsgs = await _loadImportantMessages();
       final initialCalendar = await _loadInitialAcademicCalendar();
+      final cachedSessionResults = await _sessionResultsCache.load();
       final initialUid = savedCreds?.$1 ?? savedSnap?.profile.uid ?? '';
       final initialDuoKey =
           initialUid.trim().isNotEmpty ? computeUserKey(initialUid) : '';
@@ -702,6 +721,7 @@ class AppController extends StateNotifier<AppState> {
         duoState: initialDuoState,
         importantMessages: savedImpMsgs,
         dismissedBannerIds: dismissedBanners,
+        sessionResults: cachedSessionResults,
       );
 
       if (!deferPostBootTasks) {
@@ -965,6 +985,7 @@ class AppController extends StateNotifier<AppState> {
         await _importantMessagesFile!.delete();
       } catch (_) {}
     }
+    await _sessionResultsCache.clear();
     _db?.clearAccountData();
   }
 
@@ -1546,9 +1567,18 @@ class AppController extends StateNotifier<AppState> {
           }(),
         'results' => () async {
             final r = await a.fetchResults();
-            return r.isErr
-                ? PortalErr<AcademicSnapshot>(r.failureOrNull!)
-                : PortalOk(current.copyWith(results: r.dataOrNull!, fetchedAt: DateTime.now()));
+            if (r.isErr) {
+              return PortalErr<AcademicSnapshot>(r.failureOrNull!);
+            }
+            if (a is CuimsMohaliAdapter) {
+              await _syncSessionResultsIncremental(a, current.profile.uid);
+            }
+            return PortalOk(
+              current.copyWith(
+                results: r.dataOrNull!,
+                fetchedAt: DateTime.now(),
+              ),
+            );
           }(),
         'dateSheet' => () async {
             final r = await a.fetchDateSheet();
@@ -1899,6 +1929,35 @@ class AppController extends StateNotifier<AppState> {
         },
       );
 
+  Future<void> _syncSessionResultsIncremental(
+    CuimsMohaliAdapter adapter,
+    String fallbackUid,
+  ) async {
+    try {
+      final uid = state.savedUid.trim().isNotEmpty
+          ? state.savedUid.trim()
+          : fallbackUid.trim();
+      final cachedLabels = state.sessionResults
+          .map((e) => e.session.trim())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+      final sessRes = await adapter.fetchSessionResults(
+        uid: uid,
+        fullScan: false,
+        cachedSessions: cachedLabels,
+      );
+      if (sessRes.isErr || !mounted) return;
+      final incoming = sessRes.dataOrNull!;
+      if (incoming.isEmpty) return;
+      final merged = await _sessionResultsCache.mergeAndSave(
+        state.sessionResults,
+        incoming,
+      );
+      if (!mounted) return;
+      state = state.copyWith(sessionResults: merged);
+    } catch (_) {}
+  }
+
   Future<void> refreshMarksAndResults() => _refreshSection(
         scope: 'academics',
         label: 'marks & results',
@@ -1909,6 +1968,31 @@ class AppController extends StateNotifier<AppState> {
           final resultsRes = await adapter.fetchResults();
           if (marksRes.isErr && resultsRes.isErr) {
             return PortalErr(marksRes.failureOrNull!);
+          }
+          if (resultsRes.isOk && adapter is CuimsMohaliAdapter) {
+            final uid = state.savedUid.trim().isNotEmpty
+                ? state.savedUid.trim()
+                : current.profile.uid.trim();
+            final cachedLabels = state.sessionResults
+                .map((e) => e.session.trim())
+                .where((s) => s.isNotEmpty)
+                .toSet();
+            try {
+              final sessRes = await adapter.fetchSessionResults(
+                uid: uid,
+                fullScan: false,
+                cachedSessions: cachedLabels,
+              );
+              if (sessRes.isOk && sessRes.dataOrNull!.isNotEmpty) {
+                final merged = await _sessionResultsCache.mergeAndSave(
+                  state.sessionResults,
+                  sessRes.dataOrNull!,
+                );
+                if (mounted) {
+                  state = state.copyWith(sessionResults: merged);
+                }
+              }
+            } catch (_) {}
           }
           final warnings = <String>[
             if (marksRes.isErr) 'Marks kept cached (${marksRes.failureOrNull?.message})',
@@ -1922,6 +2006,127 @@ class AppController extends StateNotifier<AppState> {
           ));
         },
       );
+
+  /// Scans every admission-relevant CUIMS Session (`Regular`, `Reappear`,
+  /// `Improvement`, etc.) on demand and merges them into `.unify_session_results.json`.
+  Future<void> scanAllResultSessions() async {
+    final current = state.snapshot;
+    if (current == null || state.isScanningAllSessions) return;
+
+    final bundle = state.bundle ?? PortalBundle.cuimsDefault();
+    var adapter =
+        _activeAdapter ?? _createAdapter(state.preferences.portalId, bundle);
+    _activeAdapter = adapter;
+    if (adapter is! CuimsMohaliAdapter) return;
+
+    await _hydrateCookiesIfLive(adapter);
+    _loadingSections.add('results');
+    _syncActiveSectionsState();
+    state = state.copyWith(
+      isScanningAllSessions: true,
+      sessionScanProgress: 'Loading official results...',
+      clearError: true,
+    );
+
+    try {
+      final uid = state.savedUid.trim().isNotEmpty
+          ? state.savedUid.trim()
+          : current.profile.uid.trim();
+
+      Future<
+          PortalResult<
+              ({
+                List<SemesterResult>? finalResults,
+                List<SessionResultEntry> sessions,
+              })>> runScan(CuimsMohaliAdapter a) async {
+        final finalRes = await a.fetchResults();
+        if (finalRes.isErr &&
+            finalRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+          return PortalErr(finalRes.failureOrNull!);
+        }
+        final sessRes = await a.fetchSessionResults(
+          uid: uid,
+          fullScan: true,
+          onProgress: (stage, _, __) {
+            if (mounted) {
+              state = state.copyWith(sessionScanProgress: stage);
+            }
+          },
+        );
+        if (sessRes.isErr) {
+          if (sessRes.failureOrNull?.code == PortalErrorCode.sessionExpired) {
+            return PortalErr(sessRes.failureOrNull!);
+          }
+          return PortalOk((
+            finalResults: finalRes.dataOrNull,
+            sessions: const <SessionResultEntry>[],
+          ));
+        }
+        return PortalOk((
+          finalResults: finalRes.dataOrNull,
+          sessions: sessRes.dataOrNull!,
+        ));
+      }
+
+      var scanRes = await runScan(adapter);
+      if (scanRes.isErr &&
+          _shouldAttemptSilentRelogin(scanRes.failureOrNull, adapter)) {
+        final renewed = await _silentReloginOnce();
+        if (renewed.isOk) {
+          adapter = renewed.dataOrNull!;
+          scanRes = await runScan(adapter);
+        }
+      }
+
+      if (scanRes.isOk && mounted) {
+        await _persistCookiesIfLive(adapter);
+        final data = scanRes.dataOrNull!;
+        final nextSessions = data.sessions.isNotEmpty
+            ? await _sessionResultsCache.mergeAndSave(
+                state.sessionResults,
+                data.sessions,
+              )
+            : state.sessionResults;
+        final latestSnap = state.snapshot ?? current;
+        final nextSnap = data.finalResults != null
+            ? latestSnap.copyWith(
+                results: data.finalResults!,
+                fetchedAt: DateTime.now(),
+              )
+            : latestSnap;
+        if (data.finalResults != null) {
+          await _db?.saveSnapshot(nextSnap);
+        }
+        await _markSectionsSynced(const ['results']);
+        if (mounted) {
+          state = state.copyWith(
+            snapshot: nextSnap,
+            sessionResults: nextSessions,
+            isScanningAllSessions: false,
+            sessionScanProgress: '',
+          );
+          _bumpCompletedSeq(const ['results']);
+        }
+      } else if (mounted) {
+        state = state.copyWith(
+          isScanningAllSessions: false,
+          sessionScanProgress: '',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        state = state.copyWith(
+          isScanningAllSessions: false,
+          sessionScanProgress: '',
+        );
+      }
+    } finally {
+      _loadingSections.remove('results');
+      if (mounted) {
+        _syncActiveSectionsState();
+      }
+    }
+  }
 
   Future<void> _refreshSection({
     required String scope,
@@ -2935,6 +3140,9 @@ class AppController extends StateNotifier<AppState> {
       importantMessages: const [],
       dismissedBannerIds:
           wipeLocalData ? const {} : state.dismissedBannerIds,
+      sessionResults: const [],
+      isScanningAllSessions: false,
+      sessionScanProgress: '',
     );
   }
 

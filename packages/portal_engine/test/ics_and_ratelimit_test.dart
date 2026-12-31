@@ -41,6 +41,13 @@ class _StubBrowserTransport implements CuimsBrowserTransport {
       const BrowserWebMethodResult(ok: false, statusCode: 401, body: '');
 
   @override
+  Future<BrowserWebMethodResult> postForm(
+    String path,
+    String formBody,
+  ) async =>
+      const BrowserWebMethodResult(ok: false, statusCode: 401, body: '');
+
+  @override
   Future<BrowserPageResult> selectDropdownAndWait({
     required String selectCss,
     required String optionValue,

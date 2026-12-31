@@ -401,6 +401,8 @@ class SubjectGrade {
     required this.credits,
     required this.grade,
     this.gradePoints,
+    this.internalMarks,
+    this.externalMarks,
   });
 
   final String subjectCode;
@@ -408,6 +410,27 @@ class SubjectGrade {
   final double credits;
   final String grade;
   final double? gradePoints;
+  final double? internalMarks;
+  final double? externalMarks;
+
+  SubjectGrade copyWith({
+    String? subjectCode,
+    String? subjectName,
+    double? credits,
+    String? grade,
+    double? gradePoints,
+    double? internalMarks,
+    double? externalMarks,
+  }) =>
+      SubjectGrade(
+        subjectCode: subjectCode ?? this.subjectCode,
+        subjectName: subjectName ?? this.subjectName,
+        credits: credits ?? this.credits,
+        grade: grade ?? this.grade,
+        gradePoints: gradePoints ?? this.gradePoints,
+        internalMarks: internalMarks ?? this.internalMarks,
+        externalMarks: externalMarks ?? this.externalMarks,
+      );
 
   Map<String, dynamic> toJson() => {
         'subjectCode': subjectCode,
@@ -415,6 +438,8 @@ class SubjectGrade {
         'credits': credits,
         'grade': grade,
         'gradePoints': gradePoints,
+        if (internalMarks != null) 'internalMarks': internalMarks,
+        if (externalMarks != null) 'externalMarks': externalMarks,
       };
 
   factory SubjectGrade.fromJson(Map<String, dynamic> j) => SubjectGrade(
@@ -423,6 +448,90 @@ class SubjectGrade {
         credits: (j['credits'] as num?)?.toDouble() ?? 0,
         grade: j['grade'] as String? ?? 'F',
         gradePoints: (j['gradePoints'] as num?)?.toDouble(),
+        internalMarks: (j['internalMarks'] as num?)?.toDouble(),
+        externalMarks: (j['externalMarks'] as num?)?.toDouble(),
+      );
+}
+
+/// Session-level result record fetched from `result.aspx` (`Result Type = Session`),
+/// supporting `Regular`, `Reappear`, `Improvement`, and related CUIMS categories.
+class SessionResultEntry {
+  const SessionResultEntry({
+    required this.session,
+    required this.category,
+    required this.semester,
+    this.sgpa,
+    this.estimatedSgpa,
+    required this.subjects,
+    required this.fetchedAt,
+  });
+
+  final String session;
+  final String category;
+  final String semester;
+  final double? sgpa;
+  final double? estimatedSgpa;
+  final List<SubjectGrade> subjects;
+  final DateTime fetchedAt;
+
+  double get totalCredits => subjects.fold(0.0, (sum, s) => sum + s.credits);
+
+  double? get effectiveSgpa => sgpa ?? estimatedSgpa;
+
+  bool get isRegular {
+    final c = category.trim().toLowerCase();
+    return c.isEmpty || c == 'regular';
+  }
+
+  bool get isReappearOrImprovement {
+    final c = category.trim().toLowerCase();
+    return c.contains('reappear') ||
+        c.contains('re-appear') ||
+        c.contains('improv') ||
+        c.contains('special');
+  }
+
+  SessionResultEntry copyWith({
+    String? session,
+    String? category,
+    String? semester,
+    double? sgpa,
+    double? estimatedSgpa,
+    List<SubjectGrade>? subjects,
+    DateTime? fetchedAt,
+  }) =>
+      SessionResultEntry(
+        session: session ?? this.session,
+        category: category ?? this.category,
+        semester: semester ?? this.semester,
+        sgpa: sgpa ?? this.sgpa,
+        estimatedSgpa: estimatedSgpa ?? this.estimatedSgpa,
+        subjects: subjects ?? this.subjects,
+        fetchedAt: fetchedAt ?? this.fetchedAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'session': session,
+        'category': category,
+        'semester': semester,
+        if (sgpa != null) 'sgpa': sgpa,
+        if (estimatedSgpa != null) 'estimatedSgpa': estimatedSgpa,
+        'subjects': subjects.map((s) => s.toJson()).toList(),
+        'fetchedAt': fetchedAt.toIso8601String(),
+      };
+
+  factory SessionResultEntry.fromJson(Map<String, dynamic> j) =>
+      SessionResultEntry(
+        session: j['session'] as String? ?? '',
+        category: j['category'] as String? ?? 'Regular',
+        semester: j['semester'] as String? ?? '',
+        sgpa: (j['sgpa'] as num?)?.toDouble(),
+        estimatedSgpa: (j['estimatedSgpa'] as num?)?.toDouble(),
+        subjects: (j['subjects'] as List<dynamic>? ?? [])
+            .map((e) => SubjectGrade.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        fetchedAt: DateTime.tryParse(j['fetchedAt'] as String? ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
       );
 }
 

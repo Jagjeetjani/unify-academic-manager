@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:html/dom.dart';
 import '../../core/portal_bundle.dart';
+import '../../domain/result_grade_calculator.dart';
 import '../../models/academic_models.dart';
 import '../../webforms/webforms_helper.dart';
 
@@ -983,22 +984,243 @@ class CuimsParsers {
     return parsed;
   }
 
+  /// Parses Session-mode results (`Result Type = Session`) from `result.aspx`,
+  /// handling `Internal Marks`, `External Marks`, blank `SGPA :`, and computing
+  /// `estimatedSgpa` via [ResultGradeCalculator] whenever `SGPA :` is blank.
+  List<SessionResultEntry> parseSessionResults(
+    String rawHtml, {
+    required String session,
+    required String category,
+    DateTime? fetchedAt,
+  }) {
+    final lowerAll = rawHtml.toLowerCase();
+    final containerDoc = WebFormsHelper.parseHtml(rawHtml);
+    final container = containerDoc.querySelector(
+      bundle.selector(
+        'resultContainer',
+        '#ContentPlaceHolder1_wucResult1_dlResult',
+      ),
+    );
+    final scopedText = WebFormsHelper.cleanText(container?.text ?? '').toLowerCase();
+    if (container == null) {
+      if (lowerAll.contains('no record found') ||
+          lowerAll.contains('no result found') ||
+          lowerAll.contains('result not declared')) {
+        return const [];
+      }
+      return const [];
+    }
+    if (scopedText.contains('no record found') ||
+        scopedText.contains('no result found') ||
+        scopedText.contains('result not declared')) {
+      return const [];
+    }
+
+    final timestamp = fetchedAt ?? DateTime.now();
+    final entries = <SessionResultEntry>[];
+    final stickyHeaders = container.querySelectorAll('[id*="_div_sticky_"]');
+
+    if (stickyHeaders.isNotEmpty) {
+      for (final hdr in stickyHeaders) {
+        final idxMatch = RegExp(r'_div_sticky_(\d+)$').firstMatch(hdr.id);
+        final idx = idxMatch?.group(1);
+        final hdrText = WebFormsHelper.cleanText(hdr.text);
+        final semSpan = idx == null
+            ? hdr.querySelector('[id*="_lblSem_"]')
+            : container.querySelector(
+                '#ContentPlaceHolder1_wucResult1_dlResult_lblSem_$idx',
+              );
+        final semVal = WebFormsHelper.cleanText(semSpan?.text ?? '').isNotEmpty
+            ? WebFormsHelper.cleanText(semSpan!.text)
+            : (RegExp(r'Semester\s*:\s*([A-Za-z0-9]+)', caseSensitive: false)
+                    .firstMatch(hdrText)
+                    ?.group(1) ??
+                '');
+        final sgpaRaw = RegExp(
+          r'SGPA\s*:\s*([0-9]+(?:\.[0-9]+)?)',
+          caseSensitive: false,
+        ).firstMatch(hdrText)?.group(1);
+        final parsedSgpa = sgpaRaw != null ? double.tryParse(sgpaRaw) : null;
+        final validSgpa =
+            (parsedSgpa != null && parsedSgpa > 0) ? parsedSgpa : null;
+
+        final table = idx == null
+            ? hdr.nextElementSibling?.querySelector('table')
+            : (container.querySelector(
+                  '#ContentPlaceHolder1_wucResult1_dlResult_Repeater1_$idx',
+                ) ??
+                hdr.querySelector('table'));
+        final subjects = _parseResultSubjectTable(table);
+        if (subjects.isEmpty) continue;
+        final estimated = validSgpa == null
+            ? ResultGradeCalculator.estimateSgpa(subjects)
+            : null;
+        entries.add(SessionResultEntry(
+          session: session.trim(),
+          category: category.trim().isEmpty ? 'Regular' : category.trim(),
+          semester:
+              semVal.isEmpty ? 'Sem ${entries.length + 1}' : 'Sem $semVal',
+          sgpa: validSgpa,
+          estimatedSgpa: estimated,
+          subjects: subjects,
+          fetchedAt: timestamp,
+        ));
+      }
+    } else {
+      // Fallback: single table inside dlResult
+      final subjects = _parseResultSubjectTable(container.querySelector('table'));
+      if (subjects.isNotEmpty) {
+        final fullText = WebFormsHelper.cleanText(container.text);
+        final semLabel = WebFormsHelper.textBySelector(
+          containerDoc,
+          '#ContentPlaceHolder1_wucResult1_dlResult_lblSem_0',
+        );
+        final semFallback = semLabel.isNotEmpty
+            ? semLabel
+            : (RegExp(r'Semester\s*:\s*([A-Za-z0-9]+)', caseSensitive: false)
+                    .firstMatch(fullText)
+                    ?.group(1) ??
+                '');
+        final sgpaRaw = RegExp(
+          r'SGPA\s*:\s*([0-9]+(?:\.[0-9]+)?)',
+          caseSensitive: false,
+        ).firstMatch(fullText)?.group(1);
+        final parsedSgpa = sgpaRaw != null ? double.tryParse(sgpaRaw) : null;
+        final validSgpa =
+            (parsedSgpa != null && parsedSgpa > 0) ? parsedSgpa : null;
+        final estimated = validSgpa == null
+            ? ResultGradeCalculator.estimateSgpa(subjects)
+            : null;
+        entries.add(SessionResultEntry(
+          session: session.trim(),
+          category: category.trim().isEmpty ? 'Regular' : category.trim(),
+          semester: semFallback.isEmpty ? 'Latest' : 'Sem $semFallback',
+          sgpa: validSgpa,
+          estimatedSgpa: estimated,
+          subjects: subjects,
+          fetchedAt: timestamp,
+        ));
+      }
+    }
+
+    entries.sort((a, b) {
+      final na =
+          int.tryParse(RegExp(r'\d+').firstMatch(a.semester)?.group(0) ?? '');
+      final nb =
+          int.tryParse(RegExp(r'\d+').firstMatch(b.semester)?.group(0) ?? '');
+      if (na != null && nb != null) return nb.compareTo(na);
+      return 0;
+    });
+    return entries;
+  }
+
   List<SubjectGrade> _parseResultSubjectTable(Element? table) {
     if (table == null) return const [];
+    final allRows = WebFormsHelper.extractTableRows(table, skipHeader: false);
+    if (allRows.isEmpty) return const [];
+
+    int? codeIdx;
+    int? nameIdx;
+    int? internalIdx;
+    int? externalIdx;
+    int? creditsIdx;
+    int? gradeIdx;
+    var dataStart = 0;
+
+    for (var i = 0; i < allRows.length; i++) {
+      final rowLow = allRows[i].map((c) => c.toLowerCase().trim()).toList();
+      final looksHeader = rowLow.any(
+            (c) =>
+                c.contains('subject code') ||
+                c.contains('course code') ||
+                c == 'code',
+          ) &&
+          rowLow.any((c) => c.contains('grade') || c.contains('credit'));
+      if (!looksHeader) continue;
+
+      for (var col = 0; col < rowLow.length; col++) {
+        final h = rowLow[col];
+        if (codeIdx == null &&
+            (h.contains('subject code') ||
+                h.contains('course code') ||
+                h == 'code')) {
+          codeIdx = col;
+        } else if (nameIdx == null &&
+            (h.contains('subject name') ||
+                h.contains('course name') ||
+                h == 'subject' ||
+                h.contains('title'))) {
+          nameIdx = col;
+        } else if (internalIdx == null &&
+            (h.contains('internal') || h.startsWith('int.'))) {
+          internalIdx = col;
+        } else if (externalIdx == null &&
+            (h.contains('external') || h.startsWith('ext.'))) {
+          externalIdx = col;
+        } else if (creditsIdx == null && h.contains('credit')) {
+          creditsIdx = col;
+        } else if (gradeIdx == null && h.contains('grade')) {
+          gradeIdx = col;
+        }
+      }
+      dataStart = i + 1;
+      break;
+    }
+
     final subjects = <SubjectGrade>[];
-    for (final r in WebFormsHelper.extractTableRows(table)) {
+    for (var i = dataStart; i < allRows.length; i++) {
+      final r = allRows[i];
       if (r.length < 4) continue;
-      final code = r[0];
-      if (code.toLowerCase().contains('subject code') ||
-          code.toLowerCase() == 'code' ||
-          code.isEmpty) {
+      final joinedLow = r.join(' ').toLowerCase();
+      if (joinedLow.contains('no record') ||
+          joinedLow.contains('no result') ||
+          joinedLow.contains('result not declared')) {
+        continue;
+      }
+
+      int cIdx = codeIdx ?? 0;
+      int nIdx = nameIdx ?? 1;
+      int? iIdx = internalIdx;
+      int? eIdx = externalIdx;
+      int crIdx;
+      int gIdx;
+
+      if (creditsIdx != null && gradeIdx != null) {
+        crIdx = creditsIdx;
+        gIdx = gradeIdx;
+      } else if (r.length >= 6) {
+        iIdx ??= 2;
+        eIdx ??= 3;
+        crIdx = 4;
+        gIdx = 5;
+      } else {
+        crIdx = 2;
+        gIdx = 3;
+      }
+
+      if (cIdx >= r.length || nIdx >= r.length || crIdx >= r.length || gIdx >= r.length) {
+        continue;
+      }
+      final code = r[cIdx].trim();
+      final codeLow = code.toLowerCase();
+      if (code.isEmpty ||
+          codeLow.contains('subject code') ||
+          codeLow.contains('course code') ||
+          codeLow == 'code' ||
+          codeLow == 'total') {
         continue;
       }
       subjects.add(SubjectGrade(
         subjectCode: code,
-        subjectName: r[1],
-        credits: _parseDouble(r[2]),
-        grade: r[3],
+        subjectName: r[nIdx].trim(),
+        credits: _parseDouble(r[crIdx]),
+        grade: r[gIdx].trim(),
+        internalMarks: (iIdx != null && iIdx < r.length)
+            ? _parseNullableDouble(r[iIdx])
+            : null,
+        externalMarks: (eIdx != null && eIdx < r.length)
+            ? _parseNullableDouble(r[eIdx])
+            : null,
       ));
     }
     return subjects;
@@ -1677,4 +1899,16 @@ class CuimsParsers {
 
   double _parseDouble(String s) =>
       double.tryParse(s.replaceAll(RegExp(r'[^\d.-]'), '')) ?? 0.0;
+
+  double? _parseNullableDouble(String s) {
+    final cleaned = s.trim();
+    if (cleaned.isEmpty) return null;
+    final low = cleaned.toLowerCase();
+    if (low == '-' || low == '--' || low == 'na' || low == 'n/a' || low == 'ab') {
+      return null;
+    }
+    final sanitized = cleaned.replaceAll(RegExp(r'[^\d.-]'), '');
+    if (sanitized.isEmpty || sanitized == '-' || sanitized == '.') return null;
+    return double.tryParse(sanitized);
+  }
 }

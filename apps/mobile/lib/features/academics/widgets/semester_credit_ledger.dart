@@ -12,6 +12,20 @@ String formatCredits(double credits) {
   return credits.toStringAsFixed(1);
 }
 
+/// Compact marks formatter (keeps up to 2 decimals, drops trailing zeros).
+String formatResultMark(double value) {
+  final rounded = value.roundToDouble();
+  if ((value - rounded).abs() < 0.005) return rounded.toInt().toString();
+  var text = value.toStringAsFixed(2);
+  while (text.endsWith('0')) {
+    text = text.substring(0, text.length - 1);
+  }
+  if (text.endsWith('.')) {
+    text = text.substring(0, text.length - 1);
+  }
+  return text;
+}
+
 /// Detects qualifying / pass-only non-GPA courses so CUIMS rows such as
 /// `QUALIFIED` never wrap awkwardly or display `0 pts`.
 bool isQualifyingGrade(String rawGrade) {
@@ -128,10 +142,16 @@ class SemesterCreditLedger extends StatefulWidget {
     super.key,
     required this.semester,
     required this.blurred,
+    this.sessionBadge,
+    this.isEstimatedSgpa = false,
+    this.hasSgpa = true,
   });
 
   final SemesterResult semester;
   final bool blurred;
+  final String? sessionBadge;
+  final bool isEstimatedSgpa;
+  final bool hasSgpa;
 
   @override
   State<SemesterCreditLedger> createState() => _SemesterCreditLedgerState();
@@ -237,21 +257,43 @@ class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                _semesterKicker(sem.semester),
-                style: CuType.kicker.copyWith(
-                  color: CuPalette.secondaryLabel(context),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _semesterKicker(sem.semester),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: CuType.kicker.copyWith(
+                        color: CuPalette.secondaryLabel(context),
+                      ),
+                    ),
+                  ),
+                  if (widget.sessionBadge != null &&
+                      widget.sessionBadge!.trim().isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: StatusPill(
+                        label: widget.sessionBadge!.trim(),
+                        color: widget.sessionBadge!
+                                .toLowerCase()
+                                .startsWith('session')
+                            ? CuPalette.blue(context)
+                            : CuPalette.secondaryLabel(context),
+                      ),
+                    ),
+                  ],
+                ],
               ),
               const SizedBox(height: 4),
               Wrap(
                 spacing: 10,
-                runSpacing: 2,
+                runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   widget.blurred
                       ? Text(
-                          'SGPA •••',
+                          widget.isEstimatedSgpa ? 'Est. SGPA •••' : 'SGPA •••',
                           style: TextStyle(
                             fontSize: 25,
                             fontWeight: FontWeight.w700,
@@ -260,19 +302,39 @@ class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         )
-                      : CuAnimatedNumber(
-                          value: sem.sgpa,
-                          builder: (_, v) => Text(
-                            'SGPA ${v.toStringAsFixed(2)}',
-                            style: TextStyle(
-                              fontSize: 25,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.5,
-                              color: CuPalette.label(context),
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                      : !widget.hasSgpa
+                          ? Text(
+                              'SGPA —',
+                              style: TextStyle(
+                                fontSize: 25,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.5,
+                                color: CuPalette.label(context),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            )
+                          : CuAnimatedNumber(
+                              value: sem.sgpa,
+                              builder: (_, v) => Text(
+                                '${widget.isEstimatedSgpa ? 'Est. SGPA' : 'SGPA'} ${v.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontSize: 25,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.5,
+                                  color: CuPalette.label(context),
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
+                  if (widget.isEstimatedSgpa && !widget.blurred)
+                    StatusPill(
+                      label: 'Estimated',
+                      color: CuPalette.orange(context),
+                    ),
                   Text(
                     '${formatCredits(totalCr)} $creditWord · $subCount $subjectWord',
                     style: TextStyle(
@@ -383,7 +445,7 @@ class _SemesterCreditLedgerState extends State<SemesterCreditLedger> {
             dividerIndent: 16,
             children: [
               for (final sg in sorted)
-                _CreditLedgerRow(
+                CreditLedgerRow(
                   subject: sg,
                   blurred: widget.blurred,
                 ),
@@ -444,14 +506,31 @@ class _CreditWeightBar extends StatelessWidget {
   }
 }
 
-class _CreditLedgerRow extends StatelessWidget {
-  const _CreditLedgerRow({
+class CreditLedgerRow extends StatelessWidget {
+  const CreditLedgerRow({
+    super.key,
     required this.subject,
     required this.blurred,
   });
 
   final SubjectGrade subject;
   final bool blurred;
+
+  String? _marksLine() {
+    final hasInt = subject.internalMarks != null;
+    final hasExt = subject.externalMarks != null;
+    if (!hasInt && !hasExt) return null;
+    if (blurred) {
+      return [
+        if (hasInt) 'Int: ••',
+        if (hasExt) 'Ext: ••',
+      ].join(' · ');
+    }
+    return [
+      if (hasInt) 'Int: ${formatResultMark(subject.internalMarks!)}',
+      if (hasExt) 'Ext: ${formatResultMark(subject.externalMarks!)}',
+    ].join(' · ');
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -464,6 +543,7 @@ class _CreditLedgerRow extends StatelessWidget {
     final metaLabel = code.isEmpty
         ? '${formatCredits(subject.credits)} cr'
         : '$code · ${formatCredits(subject.credits)} cr';
+    final marksLine = _marksLine();
 
     final String pillText;
     if (qualifying) {
@@ -519,6 +599,20 @@ class _CreditLedgerRow extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (marksLine != null) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    marksLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: CuPalette.tertiaryLabel(context),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

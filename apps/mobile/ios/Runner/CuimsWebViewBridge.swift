@@ -204,6 +204,13 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
                     result: result,
                     done: done
                 )
+            case "postForm":
+                self.handlePostForm(
+                    path: args["path"] as? String ?? "",
+                    formBody: args["formBody"] as? String ?? "",
+                    result: result,
+                    done: done
+                )
             case "selectDropdownAndWait":
                 self.handleSelectDropdownAndWait(
                     selectCss: args["selectCss"] as? String ?? "",
@@ -937,6 +944,90 @@ final class CuimsWebViewBridge: NSObject, WKNavigationDelegate {
                         "ok": false,
                         "errorCode": "networkError",
                         "message": obj["error"] as? String ?? "WebMethod failed."
+                    ])
+                }
+            }
+        }
+    }
+
+    private func handlePostForm(
+        path: String,
+        formBody: String,
+        result: SafeResult,
+        done: @escaping () -> Void
+    ) {
+        guard let url = resolvePinnedURL(path) else {
+            result.success(["ok": false, "errorCode": "insecureConnection", "message": "Blocked non-allowlisted form URL."])
+            done()
+            return
+        }
+
+        var replied = false
+        func finish(_ payload: [String: Any]) {
+            guard !replied else { return }
+            replied = true
+            result.success(payload)
+            done()
+        }
+
+        let wv = ensureWebView()
+        let reqId = asyncCounter
+        asyncCounter += 1
+        let qUrl = Self.jsQuote(url)
+        let qBody = Self.jsQuote(formBody)
+        let startJs = """
+        (function() {
+            window.__cupulseAsync = window.__cupulseAsync || {};
+            window.__cupulseAsync[\(reqId)] = { done: false };
+            fetch(\(qUrl), {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                },
+                body: \(qBody)
+            }).then(function(r) {
+                return r.text().then(function(t) {
+                    window.__cupulseAsync[\(reqId)] = { done: true, ok: true, statusCode: r.status, body: t, finalUrl: r.url || \(qUrl) };
+                });
+            }).catch(function(e) {
+                window.__cupulseAsync[\(reqId)] = { done: true, ok: false, error: String(e) };
+            });
+            return true;
+        })()
+        """
+        evalJS(wv, startJs) { _ in
+            let pollJs = """
+            (function() {
+                var s = window.__cupulseAsync && window.__cupulseAsync[\(reqId)];
+                if (s && s.done) {
+                    delete window.__cupulseAsync[\(reqId)];
+                    return JSON.stringify(s);
+                }
+                return '';
+            })()
+            """
+            self.pollCondition(wv, jsExpr: pollJs, timeout: 25, interval: 0.12) { raw in
+                guard let str = raw as? String,
+                      let data = str.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      (obj["done"] as? Bool) == true else {
+                    finish(["ok": false, "errorCode": "timeout", "message": "Form postback timed out."])
+                    return
+                }
+                if (obj["ok"] as? Bool) == true {
+                    finish([
+                        "ok": true,
+                        "statusCode": obj["statusCode"] as? Int ?? 200,
+                        "body": obj["body"] as? String ?? "",
+                        "finalUrl": obj["finalUrl"] as? String ?? url
+                    ])
+                } else {
+                    finish([
+                        "ok": false,
+                        "errorCode": "networkError",
+                        "message": obj["error"] as? String ?? "Form postback failed."
                     ])
                 }
             }

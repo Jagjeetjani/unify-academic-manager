@@ -5,6 +5,7 @@ import '../../core/portal_adapter.dart';
 import '../../core/portal_bundle.dart';
 import '../../core/portal_capabilities.dart';
 import '../../core/portal_result.dart';
+import '../../domain/result_grade_calculator.dart';
 import '../../models/academic_models.dart';
 import '../../net/pacer.dart';
 import '../../net/portal_transport.dart';
@@ -67,6 +68,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
   bool _homeVisited = false;
   bool _recoveryAttemptedThisSync = false;
   String _cachedHomeHtml = '';
+  String _lastResultsHtml = '';
   String _lastPageUrl = '';
   int? _lastMenuLinkCount;
   final Map<String, String> _dynamicMenuHrefs = {};
@@ -1744,11 +1746,256 @@ class CuimsMohaliAdapter implements PortalAdapter {
       captureFile: 'results.html',
     );
     if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
+    _lastResultsHtml = htmlRes.dataOrNull!;
     return _parseWithCapture(
       'results.html',
-      () => _parsers.parseResults(htmlRes.dataOrNull!),
+      () => _parsers.parseResults(_lastResultsHtml),
       (list) => list.length,
     );
+  }
+
+  Future<PortalResult<({String body, Uri finalUri})>> _postResultForm(
+    Map<String, String> payload,
+  ) async {
+    final path = _endpointFor('results', '/result.aspx');
+    final baseUri = Uri.parse(bundle.baseUrl);
+    final targetUri = baseUri.resolve(path);
+    final encoded = WebFormsHelper.encodeFormBody(payload);
+
+    if (browserTransport != null) {
+      await _effectivePageLimiter.pace();
+      try {
+        final res = await browserTransport!.postForm(path, encoded);
+        if (!res.ok) {
+          return PortalErr(
+            PortalFailure(
+              code: _mapBrowserErrorCode(res.errorCode),
+              message: res.message ?? 'CUIMS result postback failed.',
+            ),
+          );
+        }
+        final finalUri = Uri.tryParse(res.finalUrl) ?? targetUri;
+        if (WebFormsHelper.isLoginPage(res.body, finalUri: finalUri)) {
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.sessionExpired,
+              message: 'Your CUIMS session expired. Please sign in again.',
+            ),
+          );
+        }
+        if (WebFormsHelper.isErrorPage(res.body, finalUri: finalUri)) {
+          _lastMenuLinkCount = 0;
+          return const PortalErr(
+            PortalFailure(
+              code: PortalErrorCode.portalDown,
+              message: 'CUIMS returned error.html for result query.',
+            ),
+          );
+        }
+        _lastMenuLinkCount = _countMenuLinks(res.body);
+        return PortalOk((body: res.body, finalUri: finalUri));
+      } finally {
+        _effectivePageLimiter.recordPageLoad();
+      }
+    }
+
+    final postRes = await _transport.postForm(
+      path,
+      payload,
+      headers: {
+        'Referer': targetUri.toString(),
+        'Origin': bundle.baseUrl,
+      },
+      isPageNavigation: true,
+    );
+    if (postRes.isErr) return PortalErr(postRes.failureOrNull!);
+    final resp = postRes.dataOrNull!;
+    if (WebFormsHelper.isLoginPage(resp.body, finalUri: resp.finalUri)) {
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.sessionExpired,
+          message: 'Your CUIMS session expired. Please sign in again.',
+        ),
+      );
+    }
+    if (WebFormsHelper.isErrorPage(resp.body, finalUri: resp.finalUri)) {
+      _lastMenuLinkCount = 0;
+      return const PortalErr(
+        PortalFailure(
+          code: PortalErrorCode.portalDown,
+          message: 'CUIMS returned error.html for result query.',
+        ),
+      );
+    }
+    _lastMenuLinkCount = _countMenuLinks(resp.body);
+    return PortalOk((body: resp.body, finalUri: resp.finalUri));
+  }
+
+  /// Fetches Session-mode results (`Regular`, `Reappear`, `Improvement`, etc.)
+  /// from `result.aspx` via rate-limited ASP.NET WebForms postbacks.
+  ///
+  /// - [fullScan] == `false` (`incremental`): scans latest 2 admission-relevant
+  ///   sessions plus any relevant session missing from [cachedSessions].
+  /// - [fullScan] == `true`: scans every admission-relevant session.
+  Future<PortalResult<List<SessionResultEntry>>> fetchSessionResults({
+    String uid = '',
+    bool fullScan = false,
+    Set<String> cachedSessions = const {},
+    String? initialResultsHtml,
+    void Function(String stage, int done, int total)? onProgress,
+  }) async {
+    final typeSel = bundle.selector(
+      'resultTypeDropdown',
+      '#ContentPlaceHolder1_wucResult1_ddlResultType',
+    );
+    final sessionSel = bundle.selector(
+      'resultSessionDropdown',
+      '#ContentPlaceHolder1_wucResult1_ddlSession',
+    );
+    final categorySel = bundle.selector(
+      'resultCategoryDropdown',
+      '#ContentPlaceHolder1_wucResult1_ddlCategory',
+    );
+    final showBtnSel = bundle.selector(
+      'resultShowButton',
+      '#ContentPlaceHolder1_wucResult1_btnShowResult',
+    );
+
+    var seedHtml = initialResultsHtml ?? _lastResultsHtml;
+    if (seedHtml.isEmpty ||
+        WebFormsHelper.parseHtml(seedHtml).querySelector(typeSel) == null) {
+      final htmlRes = await _fetchAuthenticatedHtml(
+        'results',
+        '/result.aspx',
+        captureFile: 'results.html',
+      );
+      if (htmlRes.isErr) return PortalErr(htmlRes.failureOrNull!);
+      seedHtml = htmlRes.dataOrNull!;
+      _lastResultsHtml = seedHtml;
+    }
+
+    var currentDoc = WebFormsHelper.parseHtml(seedHtml);
+    final typeEl = currentDoc.querySelector(typeSel);
+    if (typeEl == null) return const PortalOk([]);
+    final typeName = typeEl.attributes['name'] ??
+        r'ctl00$ContentPlaceHolder1$wucResult1$ddlResultType';
+    final typeOpts = WebFormsHelper.extractSelectOptions(currentDoc, typeSel);
+    final sessionTypeVal = typeOpts.entries
+        .firstWhere(
+          (e) =>
+              e.key.toLowerCase() == 'session' ||
+              e.value.toLowerCase() == 'session',
+          orElse: () => const MapEntry('Session', 'Session'),
+        )
+        .key;
+
+    // Step 2: Switch Result Type -> Session.
+    onProgress?.call('Loading available sessions...', 0, 1);
+    final switchTypePayload = WebFormsHelper.buildFormStatePostback(
+      currentDoc,
+      eventTarget: typeName,
+      overrides: {typeName: sessionTypeVal},
+    );
+    final typeRes = await _postResultForm(switchTypePayload);
+    if (typeRes.isErr) return PortalErr(typeRes.failureOrNull!);
+    currentDoc = WebFormsHelper.parseHtml(typeRes.dataOrNull!.body);
+
+    // Step 3: Filter Session dropdown by admission year & mode.
+    final rawSessions = WebFormsHelper.extractSelectOptions(currentDoc, sessionSel);
+    final resolvedUid = uid.trim().isNotEmpty ? uid.trim() : _lastUid;
+    final targets = ResultGradeCalculator.selectTargetSessions(
+      rawSessions,
+      uid: resolvedUid,
+      fullScan: fullScan,
+      cachedSessionLabels: cachedSessions,
+    );
+    if (targets.isEmpty) return const PortalOk([]);
+
+    final collected = <SessionResultEntry>[];
+    for (var sIdx = 0; sIdx < targets.length; sIdx++) {
+      final sessionEntry = targets[sIdx];
+      final sessionVal = sessionEntry.key;
+      final sessionLabel = sessionEntry.value;
+      onProgress?.call(
+        'Checking $sessionLabel (${sIdx + 1}/${targets.length})...',
+        sIdx,
+        targets.length,
+      );
+
+      final sessEl = currentDoc.querySelector(sessionSel);
+      final sessName = sessEl?.attributes['name'] ??
+          r'ctl00$ContentPlaceHolder1$wucResult1$ddlSession';
+      final selectSessionPayload = WebFormsHelper.buildFormStatePostback(
+        currentDoc,
+        eventTarget: sessName,
+        overrides: {
+          typeName: sessionTypeVal,
+          sessName: sessionVal,
+        },
+      );
+      final sessRes = await _postResultForm(selectSessionPayload);
+      if (sessRes.isErr) return PortalErr(sessRes.failureOrNull!);
+      currentDoc = WebFormsHelper.parseHtml(sessRes.dataOrNull!.body);
+
+      // Step 4: Dynamically read available Category options for this Session.
+      final catEl = currentDoc.querySelector(categorySel);
+      final catName = catEl?.attributes['name'] ??
+          r'ctl00$ContentPlaceHolder1$wucResult1$ddlCategory';
+      final rawCats = catEl != null
+          ? WebFormsHelper.extractSelectOptions(currentDoc, categorySel)
+          : const <String, String>{};
+      final validCats = rawCats.entries.where((e) {
+        final v = e.key.trim().toLowerCase();
+        final t = e.value.trim().toLowerCase();
+        return v.isNotEmpty &&
+            t.isNotEmpty &&
+            v != '0' &&
+            v != '-1' &&
+            !v.contains('select') &&
+            !t.contains('select');
+      }).toList();
+
+      final categoriesToQuery = validCats.isNotEmpty
+          ? validCats
+          : const [MapEntry('', 'Regular')];
+
+      for (final cat in categoriesToQuery) {
+        final btnEl = currentDoc.querySelector(showBtnSel);
+        final btnName = btnEl?.attributes['name'] ??
+            r'ctl00$ContentPlaceHolder1$wucResult1$btnShowResult';
+        final btnVal = btnEl?.attributes['value']?.trim().isNotEmpty == true
+            ? btnEl!.attributes['value']!.trim()
+            : 'Show Result';
+
+        final showPayload = WebFormsHelper.buildFormStatePostback(
+          currentDoc,
+          eventTarget: '',
+          eventArgument: '',
+          overrides: {
+            typeName: sessionTypeVal,
+            sessName: sessionVal,
+            if (catEl != null && cat.key.isNotEmpty) catName: cat.key,
+            btnName: btnVal,
+          },
+        );
+        final showRes = await _postResultForm(showPayload);
+        if (showRes.isErr) return PortalErr(showRes.failureOrNull!);
+        final showHtml = showRes.dataOrNull!.body;
+        currentDoc = WebFormsHelper.parseHtml(showHtml);
+
+        final parsedEntries = _parsers.parseSessionResults(
+          showHtml,
+          session: sessionLabel,
+          category: cat.value,
+        );
+        if (parsedEntries.isNotEmpty) {
+          collected.addAll(parsedEntries);
+        }
+      }
+    }
+
+    onProgress?.call('Done', targets.length, targets.length);
+    return PortalOk(collected);
   }
 
   @override

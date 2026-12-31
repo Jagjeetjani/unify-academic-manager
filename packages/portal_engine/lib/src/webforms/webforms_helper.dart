@@ -145,6 +145,40 @@ class WebFormsHelper {
     return payload;
   }
 
+  /// Builds a full ASP.NET WebForms POST payload preserving hidden fields AND
+  /// the currently selected `<option>` value of every named `<select>` inside
+  /// the main `<form>`, avoiding `__EVENTVALIDATION` or lost-dropdown issues.
+  static Map<String, String> buildFormStatePostback(
+    Document doc, {
+    String eventTarget = '',
+    String eventArgument = '',
+    Map<String, String> overrides = const {},
+  }) {
+    final payload = extractHiddenFields(doc);
+    final root = doc.querySelector('form') ?? doc;
+    for (final select in root.querySelectorAll('select[name]')) {
+      final name = select.attributes['name']?.trim() ?? '';
+      if (name.isEmpty) continue;
+      final selected = select.querySelector('option[selected]') ??
+          select.querySelector('option');
+      if (selected != null) {
+        payload[name] = selected.attributes['value'] ?? selected.text.trim();
+      }
+    }
+    payload['__EVENTTARGET'] = eventTarget;
+    payload['__EVENTARGUMENT'] = eventArgument;
+    payload.addAll(overrides);
+    return payload;
+  }
+
+  /// Encodes a form field map as `application/x-www-form-urlencoded`.
+  static String encodeFormBody(Map<String, String> fields) => fields.entries
+      .map(
+        (e) =>
+            '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+      )
+      .join('&');
+
   /// Extracts `<option>` value -> label pairs for a `<select>` CSS selector.
   static Map<String, String> extractSelectOptions(
     Document doc,

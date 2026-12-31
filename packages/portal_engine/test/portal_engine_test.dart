@@ -1420,6 +1420,17 @@ class _FakeBrowserTransport implements CuimsBrowserTransport {
   }
 
   @override
+  Future<BrowserWebMethodResult> postForm(String path, String formBody) async {
+    onPageOrPostback?.call();
+    return BrowserWebMethodResult(
+      ok: true,
+      statusCode: 200,
+      body: '<html><body>No Record Found</body></html>',
+      finalUrl: 'https://students.cuchd.in$path',
+    );
+  }
+
+  @override
   Future<BrowserPageResult> selectDropdownAndWait({
     required String selectCss,
     required String optionValue,

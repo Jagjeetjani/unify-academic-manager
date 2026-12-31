@@ -106,6 +106,7 @@ abstract interface class CuimsBrowserTransport {
     int extraWaitMs = 0,
   });
   Future<BrowserWebMethodResult> postWebMethod(String path, String jsonBody);
+  Future<BrowserWebMethodResult> postForm(String path, String formBody);
   Future<BrowserPageResult> selectDropdownAndWait({
     required String selectCss,
     required String optionValue,

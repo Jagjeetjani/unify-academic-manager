@@ -206,6 +206,11 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                     val jsonBody = call.argument<String>("jsonBody") ?: "{}"
                     handlePostWebMethod(path, jsonBody, safeResult, done)
                 }
+                "postForm" -> {
+                    val path = call.argument<String>("path") ?: ""
+                    val formBody = call.argument<String>("formBody") ?: ""
+                    handlePostForm(path, formBody, safeResult, done)
+                }
                 "selectDropdownAndWait" -> {
                     val selectCss = call.argument<String>("selectCss") ?: ""
                     val optionValue = call.argument<String>("optionValue") ?: ""
@@ -1028,6 +1033,101 @@ class CuimsWebViewBridge(private val appContext: Context) : MethodChannel.Method
                     }
                 } catch (_: Throwable) {
                     finish(mapOf("ok" to false, "errorCode" to "networkError", "message" to "WebMethod parse error."))
+                }
+            }
+        }
+    }
+
+    private fun handlePostForm(
+        path: String,
+        formBody: String,
+        result: SafeResult,
+        done: () -> Unit,
+    ) {
+        val url = resolvePinnedUrl(path)
+        if (url == null) {
+            result.success(
+                mapOf(
+                    "ok" to false,
+                    "errorCode" to "insecureConnection",
+                    "message" to "Blocked non-allowlisted form URL.",
+                ),
+            )
+            done()
+            return
+        }
+
+        val replied = AtomicBoolean(false)
+        fun finish(payload: Map<String, Any?>) {
+            if (replied.compareAndSet(false, true)) {
+                result.success(payload)
+                done()
+            }
+        }
+
+        val wv = ensureWebView()
+        val reqId = asyncCounter.getAndIncrement()
+        val qUrl = JSONObject.quote(url)
+        val qBody = JSONObject.quote(formBody)
+        val startJs = """
+            (function() {
+                window.__cupulseAsync = window.__cupulseAsync || {};
+                window.__cupulseAsync[$reqId] = { done: false };
+                fetch($qUrl, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                    },
+                    body: $qBody
+                }).then(function(r) {
+                    return r.text().then(function(t) {
+                        window.__cupulseAsync[$reqId] = { done: true, ok: true, statusCode: r.status, body: t, finalUrl: r.url || $qUrl };
+                    });
+                }).catch(function(e) {
+                    window.__cupulseAsync[$reqId] = { done: true, ok: false, error: String(e) };
+                });
+                return true;
+            })()
+        """.trimIndent()
+
+        evalDecoded(wv, startJs) {
+            val pollJs = """
+                (function() {
+                    var s = window.__cupulseAsync && window.__cupulseAsync[$reqId];
+                    if (s && s.done) {
+                        delete window.__cupulseAsync[$reqId];
+                        return JSON.stringify(s);
+                    }
+                    return '';
+                })()
+            """.trimIndent()
+            pollCondition(wv, pollJs, 25_000L, 120L) { raw ->
+                try {
+                    val obj = JSONObject((raw as? String) ?: "{}")
+                    if (!obj.optBoolean("done", false)) {
+                        finish(mapOf("ok" to false, "errorCode" to "timeout", "message" to "Form postback timed out."))
+                    } else if (obj.optBoolean("ok", false)) {
+                        finish(
+                            mapOf(
+                                "ok" to true,
+                                "statusCode" to obj.optInt("statusCode", 200),
+                                "body" to obj.optString("body", ""),
+                                "finalUrl" to obj.optString("finalUrl", url),
+                            ),
+                        )
+                    } else {
+                        finish(
+                            mapOf(
+                                "ok" to false,
+                                "errorCode" to "networkError",
+                                "message" to obj.optString("error", "Form postback failed."),
+                            ),
+                        )
+                    }
+                } catch (_: Throwable) {
+                    finish(mapOf("ok" to false, "errorCode" to "networkError", "message" to "Form postback parse error."))
                 }
             }
         }

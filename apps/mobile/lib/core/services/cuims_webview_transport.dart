@@ -137,6 +137,32 @@ class CuimsWebViewTransport implements CuimsBrowserTransport {
   }
 
   @override
+  Future<BrowserWebMethodResult> postForm(
+    String path,
+    String formBody,
+  ) async {
+    final map = await _channel.invokeMapMethod<String, dynamic>(
+      'postForm',
+      {'path': path, 'formBody': formBody},
+    );
+    if (map == null) {
+      return const BrowserWebMethodResult(
+        ok: false,
+        errorCode: 'networkError',
+        message: 'Native WebView form POST returned empty response.',
+      );
+    }
+    return BrowserWebMethodResult(
+      ok: map['ok'] as bool? ?? false,
+      statusCode: (map['statusCode'] as num?)?.toInt() ?? 0,
+      body: map['body'] as String? ?? '',
+      finalUrl: map['finalUrl'] as String? ?? '',
+      errorCode: map['errorCode'] as String?,
+      message: map['message'] as String?,
+    );
+  }
+
+  @override
   Future<BrowserPageResult> selectDropdownAndWait({
     required String selectCss,
     required String optionValue,
