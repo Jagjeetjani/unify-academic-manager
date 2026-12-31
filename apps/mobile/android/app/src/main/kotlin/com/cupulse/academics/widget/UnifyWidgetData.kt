@@ -278,6 +278,33 @@ object UnifyWidgetData {
         }
 
         val todayCal = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val todayDk = dateKey(todayCal)
+        val scheduleObj = snap.optJSONObject("schedule")
+        val holidayTitle = scheduleObj
+            ?.optJSONObject("holidays")
+            ?.optString(todayDk, "")
+            ?.trim()
+            .orEmpty()
+        if (holidayTitle.isNotEmpty()) {
+            return ScheduleViewState(
+                signedIn = true,
+                isExamMode = false,
+                hasClass = false,
+                badgeText = "CAMPUS HOLIDAY",
+                title = "Campus Holiday · $holidayTitle",
+                timeText = "No regular classes scheduled",
+                locationText = "",
+                footerText = "Tap to view academic calendar",
+                blockPill = "",
+                slotPill = "",
+                bodyDeepLink = "unify://calendar",
+            )
+        }
+        val workingSatNote = scheduleObj
+            ?.optJSONObject("workingSaturdays")
+            ?.optString(todayDk, "")
+            ?.trim()
+            .orEmpty()
         val todaySlots = slotsForCalendar(snap, todayCal)
         val activeIdx = todaySlots.indexOfFirst { it.startEpochMs <= nowMs && it.endEpochMs > nowMs }
         val nextIdx = todaySlots.indexOfFirst { it.startEpochMs > nowMs }
@@ -292,10 +319,10 @@ object UnifyWidgetData {
                 "NEXT · ${slot.startLabel}"
             }
             val thenSlot = todaySlots.getOrNull(idx + 1)
-            val footer = if (thenSlot != null) {
-                "Then ${thenSlot.startLabel} · ${thenSlot.subject}"
-            } else {
-                "Last class of the day"
+            val footer = when {
+                thenSlot != null -> "Then ${thenSlot.startLabel} · ${thenSlot.subject}"
+                workingSatNote.isNotEmpty() -> workingSatNote
+                else -> "Last class of the day"
             }
             return ScheduleViewState(
                 signedIn = true,

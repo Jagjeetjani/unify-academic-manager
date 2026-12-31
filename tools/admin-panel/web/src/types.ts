@@ -5,6 +5,8 @@ export interface StatusSummary {
   minSupportedVersion: string;
   maintenanceMode: boolean;
   contactsCount: number;
+  calendarEventsCount?: number;
+  calendarSemester?: string;
   messWeekOf: string;
   broadcastsSent: number;
 }
@@ -89,9 +91,32 @@ export interface CampusContactsDoc {
   contacts: CampusContact[];
 }
 
+export type AcademicCalendarEventType =
+  | 'holiday'
+  | 'exam'
+  | 'working_saturday'
+  | 'event';
+
+export interface AcademicCalendarEvent {
+  id: string;
+  date: string;
+  endDate?: string;
+  title: string;
+  type: AcademicCalendarEventType;
+  followsWeekday?: number;
+}
+
+export interface AcademicCalendarDoc {
+  semester: string;
+  session: string;
+  updatedAt: string;
+  events: AcademicCalendarEvent[];
+}
+
 export interface RemoteConfigValues {
   mess_menu_json: WeeklyMessMenu;
   campus_contacts_json: CampusContactsDoc;
+  academic_calendar_json: AcademicCalendarDoc;
   home_banner_json: HomeBannerConfig;
   app_update_json: AppUpdateConfig;
   feature_flags_json: FeatureFlagsConfig;
@@ -128,6 +153,7 @@ export type NavSection =
   | 'banner'
   | 'mess'
   | 'contacts'
+  | 'calendar'
   | 'updates'
   | 'versions';
 
@@ -138,6 +164,7 @@ export const ALLOWLISTED_ROUTES = [
   { value: '/academics?tab=marks', label: '/academics?tab=marks — Marks' },
   { value: '/academics?tab=results', label: '/academics?tab=results — Results' },
   { value: '/datesheet', label: '/datesheet — Exam Date Sheet' },
+  { value: '/calendar', label: '/calendar — Academic Calendar' },
   { value: '/contacts', label: '/contacts — Campus Contacts' },
   { value: '/attendance', label: '/attendance — Attendance' },
   { value: '/timetable', label: '/timetable — Timetable' },

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:local_db/local_db.dart';
 import '../../app/theme.dart';
+import '../../core/services/academic_calendar_engine.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/cached_student_avatar.dart';
 import '../../core/widgets/shared_widgets.dart';
@@ -37,6 +38,13 @@ class MoreHubPage extends ConsumerWidget {
       use24Hour: prefs.use24HourTime,
       messMenu: state.messMenu,
     );
+    final nextHol = AcademicCalendarEngine(state.academicCalendar)
+        .nextHoliday(DateTime.now());
+    final nextHolPill = nextHol == null
+        ? null
+        : (nextHol.isToday
+            ? 'Today · ${nextHol.event.title}'
+            : '${nextHol.event.title} · ${nextHol.daysRemaining}d');
     final receiptCount = filterDownloadableReceipts(snap?.feeSummary).length;
     final messSubtitle = prefs.isDayScholar
         ? 'Hostel residents only'
@@ -161,6 +169,14 @@ class MoreHubPage extends ConsumerWidget {
             CuInsetGroupedList(
               dividerIndent: 58,
               children: [
+                _CampusRow(
+                  icon: Icons.calendar_month_rounded,
+                  badgeColor: CuPalette.green(context),
+                  title: 'Academic Calendar',
+                  trailingPill: nextHolPill,
+                  trailingPillColor: CuPalette.green(context),
+                  onTap: () => context.push('/calendar'),
+                ),
                 _CampusRow(
                   icon: Icons.event_available_rounded,
                   badgeColor: CuPalette.orange(context),
@@ -425,6 +441,8 @@ class _CampusRow extends StatelessWidget {
     required this.onTap,
     this.subtitle,
     this.trailingText,
+    this.trailingPill,
+    this.trailingPillColor,
     this.badgeCount = 0,
   });
 
@@ -434,6 +452,8 @@ class _CampusRow extends StatelessWidget {
   final VoidCallback onTap;
   final String? subtitle;
   final String? trailingText;
+  final String? trailingPill;
+  final Color? trailingPillColor;
   final int badgeCount;
 
   @override
@@ -478,6 +498,37 @@ class _CampusRow extends StatelessWidget {
                   child: StatusPill(
                     label: '$badgeCount',
                     color: CuPalette.red(context),
+                  ),
+                )
+              else if (trailingPill != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 148),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (trailingPillColor ?? CuPalette.green(context))
+                            .withValues(
+                          alpha: CuPalette.isDark(context) ? 0.2 : 0.12,
+                        ),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        trailingPill!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: trailingPillColor ?? CuPalette.green(context),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
                   ),
                 )
               else if (trailingText != null)

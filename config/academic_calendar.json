@@ -1,0 +1,30 @@
+{
+  "semester": "Even Semester 2027",
+  "session": "2026-27",
+  "updatedAt": "2026-12-31",
+  "events": [
+    {"id":"sem-start-2-4","date":"2027-01-04","title":"Semester Starts (2nd & 4th Yr)","type":"event"},
+    {"id":"sem-start-1-3-5","date":"2027-01-05","title":"Semester Starts (1st, 3rd & 5th Yr)","type":"event"},
+    {"id":"wsat-jan-9","date":"2027-01-09","title":"Working Saturday (Monday Timetable)","type":"working_saturday","followsWeekday":1},
+    {"id":"hol-republic","date":"2027-01-26","title":"Republic Day","type":"holiday"},
+    {"id":"wsat-jan-30","date":"2027-01-30","title":"Working Saturday (Tuesday Timetable)","type":"working_saturday","followsWeekday":2},
+    {"id":"ist-1","date":"2027-02-08","endDate":"2027-02-13","title":"In-Semester Test 1 (IST-1)","type":"exam"},
+    {"id":"innovfest","date":"2027-02-26","endDate":"2027-02-27","title":"Innovfest","type":"event"},
+    {"id":"vac-week","date":"2027-03-01","endDate":"2027-03-05","title":"Value Added Courses (VAC) Week","type":"event"},
+    {"id":"project-expo","date":"2027-03-05","endDate":"2027-03-06","title":"Project Expo 2027","type":"event"},
+    {"id":"prac-ist","date":"2027-03-08","endDate":"2027-03-13","title":"Practical IST","type":"exam"},
+    {"id":"hol-eid","date":"2027-03-10","title":"Eid-ul-Fitr","type":"holiday"},
+    {"id":"ist-2","date":"2027-03-22","endDate":"2027-03-27","title":"In-Semester Test 2 (IST-2)","type":"exam"},
+    {"id":"hol-holi","date":"2027-03-23","title":"Holi","type":"holiday"},
+    {"id":"hol-good-friday","date":"2027-03-26","title":"Good Friday","type":"holiday"},
+    {"id":"wsat-apr-3","date":"2027-04-03","title":"Working Saturday (Friday Timetable)","type":"working_saturday","followsWeekday":5},
+    {"id":"hol-ram-navami","date":"2027-04-15","title":"Ram Navami","type":"holiday"},
+    {"id":"hol-mahavir","date":"2027-04-19","title":"Mahavir Jayanti","type":"holiday"},
+    {"id":"last-teaching","date":"2027-04-23","title":"Last Teaching Day","type":"event"},
+    {"id":"est-prac","date":"2027-04-26","endDate":"2027-04-30","title":"End-Sem Practical Exams","type":"exam"},
+    {"id":"est-theory","date":"2027-05-01","endDate":"2027-05-27","title":"End-Sem Theory Exams","type":"exam"},
+    {"id":"sem-end","date":"2027-05-27","title":"End of Semester","type":"event"},
+    {"id":"result-day","date":"2027-06-11","title":"Announcement of Results","type":"exam"},
+    {"id":"next-session","date":"2027-07-14","title":"Start of Academic Session (AY 2027-28)","type":"event"}
+  ]
+}

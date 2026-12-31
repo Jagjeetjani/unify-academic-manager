@@ -55,6 +55,8 @@ struct WidgetAttendanceData: Codable {
 struct WidgetScheduleData: Codable {
     let days: [String: [WidgetSlotItem]]?
     let weeklyByDay: [String: [WidgetSlotItem]]?
+    let holidays: [String: String]?
+    let workingSaturdays: [String: String]?
 }
 
 struct WidgetSlotItem: Codable {
@@ -285,6 +287,27 @@ enum WidgetTimelineResolver {
             }
         }
 
+        let todayKey = dayKeyFormatter.string(from: date)
+        if let holidayTitle = snap.schedule?.holidays?[todayKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !holidayTitle.isEmpty {
+            return ScheduleDisplayState(
+                signedIn: true,
+                isExamMode: false,
+                hasClass: false,
+                badgeText: "CAMPUS HOLIDAY",
+                lockHeader: "HOLIDAY",
+                title: "Campus Holiday · \(holidayTitle)",
+                timeLabel: "No regular classes scheduled",
+                roomLabel: "",
+                footerText: "Tap to view academic calendar",
+                lockSubline: holidayTitle,
+                blockPill: "",
+                slotPill: "",
+                bodyDeepLink: "unify://calendar"
+            )
+        }
+        let workingSatNote = snap.schedule?.workingSaturdays?[todayKey]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let todaySlots = slots(for: date, in: snap)
         let activeIdx = todaySlots.firstIndex { $0.startMs <= nowMs && $0.endMs > nowMs }
         let nextIdx = todaySlots.firstIndex { $0.startMs > nowMs }
@@ -293,7 +316,8 @@ enum WidgetTimelineResolver {
             let slot = todaySlots[idx]
             let isLive = activeIdx != nil
             let thenSlot = (idx + 1 < todaySlots.count) ? todaySlots[idx + 1] : nil
-            let footer = thenSlot.map { "Up Next · \($0.startLabel) \($0.subject)" } ?? "Last class of the day"
+            let footer = thenSlot.map { "Up Next · \($0.startLabel) \($0.subject)" }
+                ?? (workingSatNote.isEmpty ? "Last class of the day" : workingSatNote)
             return ScheduleDisplayState(
                 signedIn: true,
                 isExamMode: false,

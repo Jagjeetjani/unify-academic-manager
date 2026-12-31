@@ -5,6 +5,7 @@ import {
   Megaphone,
   UtensilsCrossed,
   Contact,
+  CalendarDays,
   ShieldCheck,
   History,
   RefreshCw,
@@ -23,6 +24,7 @@ import { BroadcastsView } from './components/BroadcastsView';
 import { BannerEditorView } from './components/BannerEditorView';
 import { MessMenuEditorView } from './components/MessMenuEditorView';
 import { ContactsEditorView } from './components/ContactsEditorView';
+import { CalendarEditorView } from './components/CalendarEditorView';
 import { UpdateFlagsView } from './components/UpdateFlagsView';
 import { VersionsView } from './components/VersionsView';
 
@@ -32,6 +34,7 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashb
   { id: 'banner', label: 'Home Banner', icon: Megaphone },
   { id: 'mess', label: 'Mess Menu', icon: UtensilsCrossed },
   { id: 'contacts', label: 'Campus Contacts', icon: Contact },
+  { id: 'calendar', label: 'Academic Calendar', icon: CalendarDays },
   { id: 'updates', label: 'Updates & Flags', icon: ShieldCheck },
   { id: 'versions', label: 'Version History', icon: History },
 ];
@@ -44,6 +47,12 @@ const EMPTY_CONFIG: RemoteConfigValues = {
     helplineIvr: [],
     infoDesks: [],
     contacts: [],
+  },
+  academic_calendar_json: {
+    semester: '',
+    session: '',
+    updatedAt: '',
+    events: [],
   },
   home_banner_json: {
     id: '',
@@ -98,6 +107,10 @@ export default function App() {
           mess_menu_json: rc.values.mess_menu_json || EMPTY_CONFIG.mess_menu_json,
           campus_contacts_json:
             rc.values.campus_contacts_json || EMPTY_CONFIG.campus_contacts_json,
+          academic_calendar_json:
+            rc.values.academic_calendar_json?.events
+              ? rc.values.academic_calendar_json
+              : EMPTY_CONFIG.academic_calendar_json,
           home_banner_json: rc.values.home_banner_json || EMPTY_CONFIG.home_banner_json,
           app_update_json: rc.values.app_update_json || EMPTY_CONFIG.app_update_json,
           feature_flags_json: rc.values.feature_flags_json || EMPTY_CONFIG.feature_flags_json,
@@ -269,6 +282,17 @@ export default function App() {
               initial={config.campus_contacts_json}
               onPublished={(next) => {
                 setConfig((c) => ({ ...c, campus_contacts_json: next }));
+                void loadAll(false);
+              }}
+              onToast={showToast}
+            />
+          )}
+          {section === 'calendar' && (
+            <CalendarEditorView
+              connected={connected}
+              initial={config.academic_calendar_json}
+              onPublished={(next) => {
+                setConfig((c) => ({ ...c, academic_calendar_json: next }));
                 void loadAll(false);
               }}
               onToast={showToast}

@@ -6,6 +6,7 @@ import '../core/state/app_controller.dart';
 import '../features/academics/academics_page.dart';
 import '../features/attendance/attendance_page.dart';
 import '../features/attendance/subject_detail_page.dart';
+import '../features/calendar/academic_calendar_page.dart';
 import '../features/campus/courses_page.dart';
 import '../features/campus/datesheet_page.dart';
 import '../features/campus/fees_page.dart';
@@ -101,6 +102,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (_, st) => CupertinoPage<void>(
           key: st.pageKey,
           child: const DateSheetPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/calendar',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const AcademicCalendarPage(),
         ),
       ),
       GoRoute(

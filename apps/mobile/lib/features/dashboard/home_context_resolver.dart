@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
+import '../../core/services/academic_calendar_engine.dart';
 import '../attendance/attendance_helpers.dart';
 import '../campus/datesheet_helpers.dart';
 import '../mess/mess_menu_models.dart';
@@ -11,7 +12,7 @@ enum HomeContextMode { exam, classHours, meal, dayBrief }
 
 enum HomeAccentTone { red, blue, orange, green, indigo, neutral }
 
-enum HomeDockedAction { none, qr, classDetail, timetable, datesheet }
+enum HomeDockedAction { none, qr, classDetail, timetable, datesheet, calendar }
 
 class HomeDockedStrip {
   const HomeDockedStrip({
@@ -57,6 +58,7 @@ class HomeHeroCardData {
     this.examQualifierBadge,
     this.roomStatusLabel,
     this.roomConfirmed = false,
+    this.contextPill,
   });
 
   /// Stable semantic key (`exam`, `class`, `meal`, `dayBrief`) used to detect
@@ -81,6 +83,7 @@ class HomeHeroCardData {
   final String? examQualifierBadge;
   final String? roomStatusLabel;
   final bool roomConfirmed;
+  final String? contextPill;
 }
 
 /// Pure-Dart priority resolver for the adaptive time-aware `Home` hero card stack.
@@ -239,8 +242,12 @@ class HomeContextResolver {
     required List<TimetableSlot> timetableEntries,
     required List<SubjectAttendance> attendanceSubjects,
     required AppPreferences prefs,
+    AcademicCalendar? academicCalendar,
   }) {
-    final todayKey = _dayShort[now.weekday - 1];
+    final engine = AcademicCalendarEngine(academicCalendar);
+    final effectiveWd = engine.effectiveTimetableWeekday(now);
+    if (effectiveWd == null) return const {};
+    final todayKey = _dayShort[effectiveWd - 1];
     final todaySlots = timetableEntries.where((s) => s.dayOfWeek == todayKey);
     final shortSet = <String>{};
     for (final slot in todaySlots) {
@@ -257,12 +264,17 @@ class HomeContextResolver {
 
   static (DateTime, MergedTimetableSlot)? _findNextDayFirstSlot(
     List<TimetableSlot> timetable,
-    DateTime now,
-  ) {
+    DateTime now, {
+    AcademicCalendarEngine? calendarEngine,
+  }) {
     if (timetable.isEmpty) return null;
-    for (var offset = 1; offset <= 7; offset++) {
+    for (var offset = 1; offset <= 14; offset++) {
       final dt = now.add(Duration(days: offset));
-      final key = _dayShort[dt.weekday - 1];
+      final effectiveWd = calendarEngine != null
+          ? calendarEngine.effectiveTimetableWeekday(dt)
+          : dt.weekday;
+      if (effectiveWd == null) continue;
+      final key = _dayShort[effectiveWd - 1];
       final raw = timetable.where((s) => s.dayOfWeek == key).toList();
       if (raw.isEmpty) continue;
       final merged = mergeConsecutiveSlots(raw);
@@ -295,16 +307,28 @@ class HomeContextResolver {
     required AppPreferences prefs,
     required bool hasHostelMess,
     WeeklyMessMenu? messMenu,
+    AcademicCalendar? academicCalendar,
     List<String> importantMessages = const [],
   }) {
     final use24 = prefs.use24HourTime;
     final effectiveMess = hasHostelMess && !prefs.isDayScholar;
     final nowMins = now.hour * 60 + now.minute;
-    final todayKey = _dayShort[now.weekday - 1];
-    final todayRaw = timetableEntries
-        .where((s) => s.dayOfWeek == todayKey)
-        .toList()
-      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+    final calendarEngine = AcademicCalendarEngine(academicCalendar);
+    final todayHoliday = calendarEngine.holidayOn(now);
+    final todayWorkingSat = calendarEngine.workingSaturdayFor(now);
+    final effectiveWd = calendarEngine.effectiveTimetableWeekday(now);
+    final workingSatPill = (todayHoliday == null &&
+            todayWorkingSat != null &&
+            todayWorkingSat.followsWeekdayName != null)
+        ? 'Working Saturday · Follows ${todayWorkingSat.followsWeekdayName}'
+        : null;
+    final todayKey = effectiveWd != null
+        ? _dayShort[effectiveWd - 1]
+        : _dayShort[now.weekday - 1];
+    final todayRaw = todayHoliday != null
+        ? <TimetableSlot>[]
+        : (timetableEntries.where((s) => s.dayOfWeek == todayKey).toList()
+          ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes)));
     final todayMerged = mergeConsecutiveSlots(todayRaw);
     final currentSlot = todayMerged
         .where((s) => s.startMinutes <= nowMins && s.endMinutes > nowMins)
@@ -322,6 +346,7 @@ class HomeContextResolver {
       timetableEntries: timetableEntries,
       attendanceSubjects: attendanceSubjects,
       prefs: prefs,
+      academicCalendar: academicCalendar,
     );
 
     final cards = <HomeHeroCardData>[];
@@ -436,6 +461,7 @@ class HomeContextResolver {
         slot: upcomingSlot,
         attendance: nextAtt,
         goalPercent: nextGoal,
+        contextPill: workingSatPill,
         dockedStrip: HomeDockedStrip(
           text:
               'Live now · ${currentSlot.subjectName} · ${_fmtCountdown(minsLeftCurrent)} left',
@@ -537,6 +563,7 @@ class HomeContextResolver {
         slot: currentSlot,
         attendance: att,
         goalPercent: goal,
+        contextPill: workingSatPill,
         dockedStrip: docked,
       );
     } else if (upcomingSlot != null &&
@@ -594,6 +621,7 @@ class HomeContextResolver {
         slot: upcomingSlot,
         attendance: att,
         goalPercent: goal,
+        contextPill: workingSatPill,
         dockedStrip: docked,
       );
     }
@@ -621,7 +649,11 @@ class HomeContextResolver {
           slot: upcomingSlot,
         );
       } else {
-        final nextDay = _findNextDayFirstSlot(timetableEntries, now);
+        final nextDay = _findNextDayFirstSlot(
+          timetableEntries,
+          now,
+          calendarEngine: calendarEngine,
+        );
         if (nextDay != null) {
           final (dt, s) = nextDay;
           final nextAtt =
@@ -678,90 +710,129 @@ class HomeContextResolver {
     // Build Candidate Morning Briefing / Tomorrow / All Done Card
     // ------------------------------------------------------------------
     HomeHeroCardData? dayBriefCard;
-    final needsDayBrief = (currentSlot == null && classCard == null) &&
-        (cards.isEmpty && mealCard == null || (messIsLive && upcomingSlot == null));
-    if (needsDayBrief) {
-      if (upcomingSlot != null) {
-        final att =
-            matchAttendanceForSlot(upcomingSlot.primary, attendanceSubjects);
-        final goal = att != null
-            ? effectiveGoalPercentForSubject(prefs, att.subjectCode)
-            : prefs.targetAttendance;
-        final spanRange = todayRaw.isNotEmpty
-            ? formatTimeRange(
-                todayRaw.first.startTime,
-                todayRaw.last.endTime,
-                use24Hour: use24,
-              )
-            : '';
-        final shortCount = shortToday.length;
-        dayBriefCard = HomeHeroCardData(
-          cardId: 'dayBrief',
-          mode: HomeContextMode.dayBrief,
-          kicker: 'TODAY · ${todayRaw.length} CLASSES',
-          badgeLabel: spanRange.isNotEmpty ? spanRange : 'SCHEDULED',
-          accentTone: HomeAccentTone.blue,
-          title: upcomingSlot.subjectName,
-          subtitle: _classSubtitle(
-            upcomingSlot,
-            use24Hour: use24,
-            includeRange: false,
-          ),
-          rightBadgeLabel: _statusPillForAttendance(att, goal),
-          rightBadgeTone: _toneForAttendance(att, goal),
-          slot: upcomingSlot,
-          attendance: att,
-          goalPercent: goal,
-          dockedStrip: shortCount > 0
-              ? HomeDockedStrip(
-                  text:
-                      '$shortCount short subject${shortCount == 1 ? '' : 's'} scheduled today',
-                  attendanceTone: HomeAccentTone.red,
-                )
-              : null,
+    if (todayHoliday != null) {
+      final isLongWknd = calendarEngine.isLongWeekendFor(todayHoliday);
+      final nextDay = _findNextDayFirstSlot(
+        timetableEntries,
+        now,
+        calendarEngine: calendarEngine,
+      );
+      HomeDockedStrip? docked;
+      if (messIsLive) {
+        docked = HomeDockedStrip(
+          text: '${meal.mealName} Live · ${meal.remainingLabel}',
+          action: HomeDockedAction.qr,
+          actionLabel: 'QR',
         );
-      } else {
-        final nextDay = _findNextDayFirstSlot(timetableEntries, now);
-        if (nextDay != null) {
-          final (dt, s) = nextDay;
-          final att = matchAttendanceForSlot(s.primary, attendanceSubjects);
+      } else if (nextDay != null) {
+        final (dt, s) = nextDay;
+        docked = HomeDockedStrip(
+          text:
+              'Next · ${DateFormat('EEE, MMM d').format(dt)} ${formatClassTime(s.startTime, use24Hour: use24)} · ${s.subjectName}',
+          action: HomeDockedAction.calendar,
+        );
+      }
+      dayBriefCard = HomeHeroCardData(
+        cardId: 'holiday',
+        mode: HomeContextMode.dayBrief,
+        kicker: 'CAMPUS HOLIDAY',
+        badgeLabel: isLongWknd ? 'LONG WEEKEND' : 'HOLIDAY',
+        accentTone: HomeAccentTone.green,
+        title: 'Campus Holiday · ${todayHoliday.title}',
+        subtitle: 'No regular classes scheduled today',
+        dockedStrip: docked,
+      );
+    } else {
+      final needsDayBrief = (currentSlot == null && classCard == null) &&
+          (cards.isEmpty && mealCard == null || (messIsLive && upcomingSlot == null));
+      if (needsDayBrief) {
+        if (upcomingSlot != null) {
+          final att =
+              matchAttendanceForSlot(upcomingSlot.primary, attendanceSubjects);
           final goal = att != null
               ? effectiveGoalPercentForSubject(prefs, att.subjectCode)
               : prefs.targetAttendance;
-          final isTomorrow = dt
-                  .difference(DateTime(now.year, now.month, now.day))
-                  .inDays ==
-              1;
+          final spanRange = todayRaw.isNotEmpty
+              ? formatTimeRange(
+                  todayRaw.first.startTime,
+                  todayRaw.last.endTime,
+                  use24Hour: use24,
+                )
+              : '';
+          final shortCount = shortToday.length;
           dayBriefCard = HomeHeroCardData(
             cardId: 'dayBrief',
             mode: HomeContextMode.dayBrief,
-            kicker: 'ALL DONE FOR TODAY',
-            badgeLabel: isTomorrow
-                ? 'TOMORROW'
-                : DateFormat('EEE, MMM d').format(dt).toUpperCase(),
-            accentTone: HomeAccentTone.green,
-            title: s.subjectName,
+            kicker: 'TODAY · ${todayRaw.length} CLASSES',
+            badgeLabel: spanRange.isNotEmpty ? spanRange : 'SCHEDULED',
+            accentTone: HomeAccentTone.blue,
+            title: upcomingSlot.subjectName,
             subtitle: _classSubtitle(
-              s,
+              upcomingSlot,
               use24Hour: use24,
               includeRange: false,
             ),
             rightBadgeLabel: _statusPillForAttendance(att, goal),
             rightBadgeTone: _toneForAttendance(att, goal),
-            slot: s,
+            slot: upcomingSlot,
             attendance: att,
             goalPercent: goal,
+            contextPill: workingSatPill,
+            dockedStrip: shortCount > 0
+                ? HomeDockedStrip(
+                    text:
+                        '$shortCount short subject${shortCount == 1 ? '' : 's'} scheduled today',
+                    attendanceTone: HomeAccentTone.red,
+                  )
+                : null,
           );
         } else {
-          dayBriefCard = const HomeHeroCardData(
-            cardId: 'dayBrief',
-            mode: HomeContextMode.dayBrief,
-            kicker: 'ALL DONE FOR TODAY',
-            badgeLabel: 'FREE DAY',
-            accentTone: HomeAccentTone.green,
-            title: 'No classes scheduled',
-            subtitle: 'Pull down anytime to refresh from CUIMS',
+          final nextDay = _findNextDayFirstSlot(
+            timetableEntries,
+            now,
+            calendarEngine: calendarEngine,
           );
+          if (nextDay != null) {
+            final (dt, s) = nextDay;
+            final att = matchAttendanceForSlot(s.primary, attendanceSubjects);
+            final goal = att != null
+                ? effectiveGoalPercentForSubject(prefs, att.subjectCode)
+                : prefs.targetAttendance;
+            final isTomorrow = dt
+                    .difference(DateTime(now.year, now.month, now.day))
+                    .inDays ==
+                1;
+            dayBriefCard = HomeHeroCardData(
+              cardId: 'dayBrief',
+              mode: HomeContextMode.dayBrief,
+              kicker: 'ALL DONE FOR TODAY',
+              badgeLabel: isTomorrow
+                  ? 'TOMORROW'
+                  : DateFormat('EEE, MMM d').format(dt).toUpperCase(),
+              accentTone: HomeAccentTone.green,
+              title: s.subjectName,
+              subtitle: _classSubtitle(
+                s,
+                use24Hour: use24,
+                includeRange: false,
+              ),
+              rightBadgeLabel: _statusPillForAttendance(att, goal),
+              rightBadgeTone: _toneForAttendance(att, goal),
+              slot: s,
+              attendance: att,
+              goalPercent: goal,
+            );
+          } else {
+            dayBriefCard = const HomeHeroCardData(
+              cardId: 'dayBrief',
+              mode: HomeContextMode.dayBrief,
+              kicker: 'ALL DONE FOR TODAY',
+              badgeLabel: 'FREE DAY',
+              accentTone: HomeAccentTone.green,
+              title: 'No classes scheduled',
+              subtitle: 'Pull down anytime to refresh from CUIMS',
+            );
+          }
         }
       }
     }
@@ -769,7 +840,11 @@ class HomeContextResolver {
     // ------------------------------------------------------------------
     // Carousel Ordering Rules (Task 3A)
     // ------------------------------------------------------------------
-    if (currentSlot != null) {
+    if (todayHoliday != null) {
+      // On a campus holiday, keep holiday hero card primary (after any exam card).
+      if (dayBriefCard != null) cards.add(dayBriefCard);
+      if (mealCard != null) cards.add(mealCard);
+    } else if (currentSlot != null) {
       // Live class active (or swapped into Next Class <= 10m):
       // Class Card 1, Live Mess Card 2.
       if (classCard != null) cards.add(classCard);

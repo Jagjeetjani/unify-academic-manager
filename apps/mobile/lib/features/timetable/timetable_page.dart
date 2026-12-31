@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../app/theme.dart';
+import '../../core/services/academic_calendar_engine.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../../core/widgets/unify_motion.dart';
@@ -32,12 +34,25 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     _selectedDay = wd >= 1 && wd <= 6 ? _days[wd - 1] : 'Mon';
   }
 
+  DateTime _dateForSelectedDay(DateTime now, String dayShort) {
+    final idx = _days.indexOf(dayShort);
+    final base = DateTime(now.year, now.month, now.day);
+    if (idx < 0) return base;
+    final monday = base.subtract(Duration(days: now.weekday - 1));
+    return monday.add(Duration(days: idx));
+  }
+
   String _daySummaryLine(
     String day,
     List<TimetableSlot> rawSlots, {
     required bool use24Hour,
+    AcademicCalendarEvent? holiday,
+    AcademicCalendarEvent? workingSat,
   }) {
     final dayUpper = day.toUpperCase();
+    if (holiday != null) {
+      return '$dayUpper · CAMPUS HOLIDAY · ${holiday.title}';
+    }
     if (rawSlots.isEmpty) return '$dayUpper · No classes scheduled';
     final count = rawSlots.length;
     final word = count == 1 ? 'CLASS' : 'CLASSES';
@@ -50,7 +65,10 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
       last.endTime,
       use24Hour: use24Hour,
     );
-    return '$dayUpper · $count $word · $range';
+    final prefix = workingSat != null && workingSat.followsWeekdayShort != null
+        ? '$dayUpper (${workingSat.followsWeekdayShort!.toUpperCase()})'
+        : dayUpper;
+    return '$prefix · $count $word · $range';
   }
 
   void _saveNote(String key, String text) {
@@ -85,11 +103,23 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
         ? _allWeekDays[now.weekday - 1]
         : 'Mon';
     final isViewingToday = _selectedDay == todayName;
+    final calendarEngine = AcademicCalendarEngine(state.academicCalendar);
+    final selectedDate = _dateForSelectedDay(now, _selectedDay);
+    final selectedHoliday = calendarEngine.holidayOn(selectedDate);
+    final selectedWorkingSat = selectedHoliday == null
+        ? calendarEngine.workingSaturdayFor(selectedDate)
+        : null;
+    final effectiveDayKey = (selectedWorkingSat != null &&
+            selectedWorkingSat.followsWeekdayShort != null)
+        ? selectedWorkingSat.followsWeekdayShort!
+        : _selectedDay;
 
-    final dayRawSlots = snap.timetable
-        .where((s) => s.dayOfWeek == _selectedDay)
-        .toList()
-      ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+    final dayRawSlots = selectedHoliday != null
+        ? <TimetableSlot>[]
+        : (snap.timetable
+            .where((s) => s.dayOfWeek == effectiveDayKey)
+            .toList()
+          ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes)));
     // Keep every CUIMS period separate (1:1 card per slot matching header class count).
     final daySlots = [
       for (final s in dayRawSlots)
@@ -113,6 +143,14 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
             completedSeq: state.completedSeqFor('timetable'),
             onPressed: () =>
                 ref.read(appControllerProvider.notifier).refreshTimetable(),
+          ),
+          IconButton(
+            tooltip: 'Academic Calendar',
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              context.push('/calendar');
+            },
+            icon: const Icon(Icons.calendar_month_rounded),
           ),
           IconButton(
             tooltip: _weekMode ? 'Day view' : 'Week overview',
@@ -147,13 +185,17 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                   _selectedDay,
                   dayRawSlots,
                   use24Hour: use24Hour,
+                  holiday: selectedHoliday,
+                  workingSat: selectedWorkingSat,
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: CuType.kicker.copyWith(
                   fontSize: 11.5,
                   letterSpacing: 0.35,
-                  color: CuPalette.secondaryLabel(context),
+                  color: selectedHoliday != null
+                      ? CuPalette.green(context)
+                      : CuPalette.secondaryLabel(context),
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
@@ -195,22 +237,38 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                       children: [
                         for (var i = 0; i < _days.length; i++)
                           Expanded(
-                            child: _DayPill(
-                              day: _days[i],
-                              count: snap.timetable
-                                  .where((s) => s.dayOfWeek == _days[i])
-                                  .length,
-                              selected: _days[i] == _selectedDay,
-                              isToday: _days[i] == todayName,
-                              onTap: () {
-                                if (_selectedDay != _days[i]) {
-                                  final prevIdx = _days.indexOf(_selectedDay);
-                                  HapticFeedback.selectionClick();
-                                  setState(() {
-                                    _dayDirection = i >= prevIdx ? 1 : -1;
-                                    _selectedDay = _days[i];
-                                  });
-                                }
+                            child: Builder(
+                              builder: (_) {
+                                final dDate = _dateForSelectedDay(now, _days[i]);
+                                final dHol = calendarEngine.holidayOn(dDate);
+                                final dWs = dHol == null
+                                    ? calendarEngine.workingSaturdayFor(dDate)
+                                    : null;
+                                final dKey = (dWs != null &&
+                                        dWs.followsWeekdayShort != null)
+                                    ? dWs.followsWeekdayShort!
+                                    : _days[i];
+                                final dCount = dHol != null
+                                    ? 0
+                                    : snap.timetable
+                                        .where((s) => s.dayOfWeek == dKey)
+                                        .length;
+                                return _DayPill(
+                                  day: _days[i],
+                                  count: dCount,
+                                  selected: _days[i] == _selectedDay,
+                                  isToday: _days[i] == todayName,
+                                  onTap: () {
+                                    if (_selectedDay != _days[i]) {
+                                      final prevIdx = _days.indexOf(_selectedDay);
+                                      HapticFeedback.selectionClick();
+                                      setState(() {
+                                        _dayDirection = i >= prevIdx ? 1 : -1;
+                                        _selectedDay = _days[i];
+                                      });
+                                    }
+                                  },
+                                );
                               },
                             ),
                           ),
@@ -221,29 +279,101 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
               ),
             ),
           ],
+          if (!_weekMode &&
+              selectedWorkingSat != null &&
+              selectedWorkingSat.followsWeekdayName != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: StatusPill(
+                  label:
+                      'Working Saturday · Follows ${selectedWorkingSat.followsWeekdayName}',
+                  color: CuPalette.blue(context),
+                ),
+              ),
+            ),
           Expanded(
             child: _weekMode
-                ? _buildWeekOverview(snap.timetable, use24Hour: use24Hour)
+                ? _buildWeekOverview(
+                    snap.timetable,
+                    use24Hour: use24Hour,
+                    now: now,
+                    calendarEngine: calendarEngine,
+                  )
                 : CuDirectionalSwitch(
                     direction: _dayDirection,
                     duration: const Duration(milliseconds: 200),
                     child: KeyedSubtree(
                       key: ValueKey('tt-day-$_selectedDay'),
-                      child: _buildDaySchedule(
-                        daySlots,
-                        attendance: snap.attendance,
-                        targetPercent: prefs.targetAttendance,
-                        subjectGoals: prefs.subjectGoals,
-                        classNotes: prefs.classNotes,
-                        use24Hour: use24Hour,
-                        isViewingToday: isViewingToday,
-                        nowMinutes: now.hour * 60 + now.minute,
-                      ),
+                      child: selectedHoliday != null
+                          ? _buildHolidayState(context, selectedHoliday, calendarEngine)
+                          : _buildDaySchedule(
+                              daySlots,
+                              attendance: snap.attendance,
+                              targetPercent: prefs.targetAttendance,
+                              subjectGoals: prefs.subjectGoals,
+                              classNotes: prefs.classNotes,
+                              use24Hour: use24Hour,
+                              isViewingToday: isViewingToday,
+                              nowMinutes: now.hour * 60 + now.minute,
+                            ),
                     ),
                   ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildHolidayState(
+    BuildContext context,
+    AcademicCalendarEvent holiday,
+    AcademicCalendarEngine engine,
+  ) {
+    final green = CuPalette.green(context);
+    final isLong = engine.isLongWeekendFor(holiday);
+    final bottomPad =
+        kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, bottomPad),
+      children: [
+        CuGroupedCard(
+          padding: const EdgeInsets.all(20),
+          onTap: () => context.push('/calendar'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  StatusPill(label: 'Campus Holiday', color: green),
+                  if (isLong) StatusPill(label: 'Long Weekend', color: green),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Campus Holiday · ${holiday.title}',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: CuPalette.label(context),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'No regular classes scheduled. Tap to open Academic Calendar.',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: CuPalette.secondaryLabel(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -532,6 +662,8 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
   Widget _buildWeekOverview(
     List<TimetableSlot> all, {
     required bool use24Hour,
+    required DateTime now,
+    required AcademicCalendarEngine calendarEngine,
   }) {
     final bottomPad =
         kFloatingDockClearance + MediaQuery.paddingOf(context).bottom;
@@ -541,8 +673,18 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPad),
       children: days.map((d) {
-        final rawSlots = all.where((s) => s.dayOfWeek == d).toList()
-          ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
+        final dDate = _dateForSelectedDay(now, d);
+        final dHol = d == 'Sun' ? null : calendarEngine.holidayOn(dDate);
+        final dWs = (d == 'Sun' || dHol != null)
+            ? null
+            : calendarEngine.workingSaturdayFor(dDate);
+        final dKey = (dWs != null && dWs.followsWeekdayShort != null)
+            ? dWs.followsWeekdayShort!
+            : d;
+        final rawSlots = dHol != null
+            ? <TimetableSlot>[]
+            : (all.where((s) => s.dayOfWeek == dKey).toList()
+              ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes)));
         return Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: CuGroupedCard(
@@ -565,17 +707,36 @@ class _TimetablePageState extends ConsumerState<TimetablePage> {
                         fontSize: 15,
                       ),
                     ),
+                    if (dWs != null && dWs.followsWeekdayShort != null) ...[
+                      const SizedBox(width: 8),
+                      StatusPill(
+                        label: 'Follows ${dWs.followsWeekdayShort}',
+                        color: CuPalette.blue(context),
+                      ),
+                    ],
                     const Spacer(),
                     StatusPill(
-                      label: rawSlots.isEmpty
-                          ? 'Free'
-                          : '${rawSlots.length} class${rawSlots.length == 1 ? '' : 'es'}',
-                      color: rawSlots.isEmpty
+                      label: dHol != null
+                          ? 'Holiday'
+                          : (rawSlots.isEmpty
+                              ? 'Free'
+                              : '${rawSlots.length} class${rawSlots.length == 1 ? '' : 'es'}'),
+                      color: dHol != null || rawSlots.isEmpty
                           ? CuPalette.green(context)
                           : CuPalette.blue(context),
                     ),
                   ],
                 ),
+                if (dHol != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Campus Holiday · ${dHol.title}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                ],
                 if (rawSlots.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Wrap(

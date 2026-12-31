@@ -58,6 +58,7 @@ app.get('/api/status', async (_req, res) => {
     const flags = safeParseJson(params.feature_flags_json?.defaultValue?.value, {});
     const contacts = safeParseJson(params.campus_contacts_json?.defaultValue?.value, {});
     const mess = safeParseJson(params.mess_menu_json?.defaultValue?.value, {});
+    const calendar = safeParseJson(params.academic_calendar_json?.defaultValue?.value, {});
     const history = readBroadcastHistory();
 
     return res.json({
@@ -73,6 +74,8 @@ app.get('/api/status', async (_req, res) => {
         minSupportedVersion: update.minSupportedVersion || '1.0.0',
         maintenanceMode: Boolean(flags.maintenanceMode),
         contactsCount: Array.isArray(contacts.contacts) ? contacts.contacts.length : 0,
+        calendarEventsCount: Array.isArray(calendar.events) ? calendar.events.length : 0,
+        calendarSemester: calendar.semester || '',
         messWeekOf: mess.weekOf || '',
         broadcastsSent: history.length,
       },

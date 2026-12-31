@@ -52,4 +52,5 @@ flutter:
     - assets/cuims_bundle.json
     - assets/mess_menu.json
     - assets/campus_contacts.json
+    - assets/academic_calendar.json
     - assets/branding/unify_app_icon.png

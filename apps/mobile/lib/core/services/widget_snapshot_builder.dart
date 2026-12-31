@@ -6,6 +6,7 @@ import '../../features/campus/datesheet_helpers.dart';
 import '../../features/mess/mess_menu_models.dart';
 import '../../features/mess/mess_pass_helpers.dart';
 import '../../features/timetable/timetable_helpers.dart';
+import 'academic_calendar_engine.dart';
 
 /// Pure-Dart precomputed snapshot serializer for native iOS WidgetKit and
 /// Android AppWidgets. Emits a compact, self-contained JSON payload so widgets
@@ -106,6 +107,7 @@ class WidgetSnapshotBuilder {
     required AcademicSnapshot? snapshot,
     required AppPreferences prefs,
     WeeklyMessMenu? messMenu,
+    AcademicCalendar? academicCalendar,
     List<String> importantMessages = const [],
     DateTime? now,
   }) =>
@@ -114,6 +116,7 @@ class WidgetSnapshotBuilder {
           snapshot: snapshot,
           prefs: prefs,
           messMenu: messMenu,
+          academicCalendar: academicCalendar,
           importantMessages: importantMessages,
           now: now,
         ),
@@ -123,6 +126,7 @@ class WidgetSnapshotBuilder {
     required AcademicSnapshot? snapshot,
     required AppPreferences prefs,
     WeeklyMessMenu? messMenu,
+    AcademicCalendar? academicCalendar,
     List<String> importantMessages = const [],
     DateTime? now,
   }) {
@@ -196,20 +200,40 @@ class WidgetSnapshotBuilder {
       ];
     }
 
+    final calendarEngine = AcademicCalendarEngine(academicCalendar);
     final scheduleDays = <String, List<Map<String, dynamic>>>{};
+    final holidaysMap = <String, String>{};
+    final workingSaturdaysMap = <String, String>{};
     final baseDay = DateTime(ts.year, ts.month, ts.day);
     for (var offset = 0; offset < rollingDays; offset++) {
       final dt = baseDay.add(Duration(days: offset));
-      final dayName = _dayShort[dt.weekday - 1];
+      final dk = dateKey(dt);
+      final holiday = calendarEngine.holidayOn(dt);
+      if (holiday != null) {
+        holidaysMap[dk] = holiday.title;
+        scheduleDays[dk] = const [];
+        continue;
+      }
+      final workingSat = calendarEngine.workingSaturdayFor(dt);
+      final effectiveWeekday = calendarEngine.effectiveTimetableWeekday(dt);
+      if (workingSat != null && workingSat.followsWeekdayName != null) {
+        workingSaturdaysMap[dk] =
+            'Working Saturday · Follows ${workingSat.followsWeekdayName}';
+      }
+      final dayName = effectiveWeekday != null &&
+              effectiveWeekday >= 1 &&
+              effectiveWeekday <= 7
+          ? _dayShort[effectiveWeekday - 1]
+          : _dayShort[dt.weekday - 1];
       final raw = snapshot.timetable
           .where((s) => s.dayOfWeek == dayName)
           .toList()
         ..sort((a, b) => a.startMinutes.compareTo(b.startMinutes));
       if (raw.isEmpty) {
-        scheduleDays[dateKey(dt)] = const [];
+        scheduleDays[dk] = const [];
         continue;
       }
-      scheduleDays[dateKey(dt)] = [
+      scheduleDays[dk] = [
         for (final slot in raw)
           _serializeDatedSlot(
             dt,
@@ -327,6 +351,9 @@ class WidgetSnapshotBuilder {
       'schedule': {
         'days': scheduleDays,
         'weeklyByDay': weeklyByDay,
+        if (holidaysMap.isNotEmpty) 'holidays': holidaysMap,
+        if (workingSaturdaysMap.isNotEmpty)
+          'workingSaturdays': workingSaturdaysMap,
       },
       'exams': exams,
       'mess': {

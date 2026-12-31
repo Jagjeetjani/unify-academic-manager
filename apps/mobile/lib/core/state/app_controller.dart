@@ -10,6 +10,8 @@ import 'package:local_db/local_db.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:portal_engine/portal_engine.dart';
+import '../services/academic_calendar_engine.dart';
+import '../services/academic_calendar_service.dart';
 import '../services/background_sync_service.dart';
 import '../services/cuims_webview_transport.dart';
 import '../services/debug_capture_service.dart';
@@ -51,6 +53,7 @@ class AppState {
     this.savedUid = '',
     this.messMenu,
     this.campusContacts,
+    this.academicCalendar,
     this.importantMessages = const [],
     this.homeBanner,
     this.appUpdate,
@@ -85,6 +88,7 @@ class AppState {
   final String savedUid;
   final WeeklyMessMenu? messMenu;
   final CampusContactsDirectory? campusContacts;
+  final AcademicCalendar? academicCalendar;
   /// Persisted CUIMS dashboard `Important Message` strings (zero SQLite migration).
   final List<String> importantMessages;
   final HomeBannerConfig? homeBanner;
@@ -146,6 +150,8 @@ class AppState {
     bool clearMessMenu = false,
     CampusContactsDirectory? campusContacts,
     bool clearCampusContacts = false,
+    AcademicCalendar? academicCalendar,
+    bool clearAcademicCalendar = false,
     List<String>? importantMessages,
     HomeBannerConfig? homeBanner,
     AppUpdateConfig? appUpdate,
@@ -177,6 +183,9 @@ class AppState {
         campusContacts: clearCampusContacts
             ? null
             : (campusContacts ?? this.campusContacts),
+        academicCalendar: clearAcademicCalendar
+            ? null
+            : (academicCalendar ?? this.academicCalendar),
         importantMessages: importantMessages ?? this.importantMessages,
         homeBanner: homeBanner ?? this.homeBanner,
         appUpdate: appUpdate ?? this.appUpdate,
@@ -213,9 +222,12 @@ class AppController extends StateNotifier<AppState> {
   DateTime? _lastBgFetchAt;
   File? _syncTimestampsFile;
   File? _importantMessagesFile;
+  File? _academicCalendarFile;
   final MessMenuService _messMenuService = const MessMenuService();
   final CampusContactsService _campusContactsService =
       const CampusContactsService();
+  final AcademicCalendarService _academicCalendarService =
+      const AcademicCalendarService();
   bool _permissionAskedThisRun = false;
   bool _reloginInProgress = false;
   bool _reloginInvalidCredentialsLatched = false;
@@ -275,6 +287,7 @@ class AppController extends StateNotifier<AppState> {
           snapshot: snap,
           prefs: prefs,
           messMenu: state.messMenu,
+          academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
         ),
       );
@@ -639,8 +652,11 @@ class AppController extends StateNotifier<AppState> {
       _syncTimestampsFile = File(p.join(dir.path, '.unify_section_sync_ts.json'));
       _importantMessagesFile =
           File(p.join(dir.path, '.unify_important_messages.json'));
+      _academicCalendarFile =
+          File(p.join(dir.path, '.unify_academic_calendar.json'));
       await _loadSectionTimestamps();
       final savedImpMsgs = await _loadImportantMessages();
+      final initialCalendar = await _loadInitialAcademicCalendar();
 
       state = state.copyWith(
         isInitialized: true,
@@ -656,6 +672,7 @@ class AppController extends StateNotifier<AppState> {
         campusContacts: CampusContactsService.tryParseCached(
           prefs.cachedCampusContactsJson,
         ),
+        academicCalendar: initialCalendar,
         importantMessages: savedImpMsgs,
         dismissedBannerIds: dismissedBanners,
       );
@@ -1253,6 +1270,7 @@ class AppController extends StateNotifier<AppState> {
           snapshot: data.snapshot,
           prefs: state.preferences,
           messMenu: state.messMenu,
+          academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
         ),
       );
@@ -1599,6 +1617,7 @@ class AppController extends StateNotifier<AppState> {
             snapshot: merged,
             prefs: state.preferences,
             messMenu: state.messMenu,
+            academicCalendar: state.academicCalendar,
             importantMessages: state.resolvedImportantMessages,
           ),
         );
@@ -1827,6 +1846,7 @@ class AppController extends StateNotifier<AppState> {
               snapshot: next,
               prefs: state.preferences,
               messMenu: state.messMenu,
+              academicCalendar: state.academicCalendar,
               importantMessages: state.resolvedImportantMessages,
             ),
           );
@@ -1977,6 +1997,7 @@ class AppController extends StateNotifier<AppState> {
           snapshot: state.snapshot,
           prefs: next,
           messMenu: state.messMenu,
+          academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
         ),
       );
@@ -2411,6 +2432,26 @@ class AppController extends StateNotifier<AppState> {
     RemoteConfigService.instance.setUpdateListener(_applyRemoteConfigSnapshot);
   }
 
+  Future<AcademicCalendar?> _loadInitialAcademicCalendar() async {
+    try {
+      final f = _academicCalendarFile;
+      if (f != null && await f.exists()) {
+        final parsed = AcademicCalendar.tryParse(await f.readAsString());
+        if (parsed != null) return parsed;
+      }
+    } catch (_) {}
+    return _academicCalendarService.loadBundled();
+  }
+
+  Future<void> _persistAcademicCalendarCache(Map<String, dynamic> raw) async {
+    try {
+      final f = _academicCalendarFile;
+      if (f != null) {
+        await f.writeAsString(jsonEncode(raw), flush: true);
+      }
+    } catch (_) {}
+  }
+
   /// Applies a freshly fetched or real-time `onConfigUpdated` snapshot
   /// immediately to in-memory state + local cache without any CUIMS sync.
   void _applyRemoteConfigSnapshot(RemoteConfigSnapshot rcSnap) {
@@ -2419,7 +2460,9 @@ class AppController extends StateNotifier<AppState> {
     var nextPrefs = state.preferences;
     WeeklyMessMenu? nextMess = state.messMenu;
     CampusContactsDirectory? nextContacts = state.campusContacts;
+    AcademicCalendar? nextCalendar = state.academicCalendar;
     var prefsDirty = false;
+    var widgetDirty = false;
 
     final rcMenu = RemoteConfigDataResolver.resolveMessMenu(
       remoteConfigRaw: rcSnap.messMenuJson,
@@ -2431,6 +2474,7 @@ class AppController extends StateNotifier<AppState> {
         messMenuFetchedAtIso: DateTime.now().toIso8601String(),
       );
       prefsDirty = true;
+      widgetDirty = true;
     }
 
     final rcContacts = RemoteConfigDataResolver.resolveCampusContacts(
@@ -2445,6 +2489,17 @@ class AppController extends StateNotifier<AppState> {
       prefsDirty = true;
     }
 
+    final rcCalendar = RemoteConfigDataResolver.resolveAcademicCalendar(
+      remoteConfigRaw: rcSnap.academicCalendarJson,
+    );
+    if (rcCalendar != null &&
+        rcCalendar.source == 'remote_config' &&
+        rcCalendar.rawJson != null) {
+      nextCalendar = rcCalendar.calendar;
+      unawaited(_persistAcademicCalendarCache(rcCalendar.rawJson!));
+      widgetDirty = true;
+    }
+
     if (prefsDirty) {
       _db?.savePreferences(nextPrefs);
     }
@@ -2453,20 +2508,20 @@ class AppController extends StateNotifier<AppState> {
       preferences: nextPrefs,
       messMenu: nextMess,
       campusContacts: nextContacts,
+      academicCalendar: nextCalendar,
       homeBanner: rcSnap.banner,
       appUpdate: rcSnap.update,
       featureFlags: rcSnap.flags,
       dismissedBannerIds: dismissed,
     );
 
-    if (rcMenu != null &&
-        rcMenu.source == 'remote_config' &&
-        state.snapshot != null) {
+    if (widgetDirty && state.snapshot != null) {
       unawaited(
         WidgetSyncService.syncSnapshot(
           snapshot: state.snapshot,
           prefs: nextPrefs,
           messMenu: nextMess,
+          academicCalendar: nextCalendar,
           importantMessages: state.resolvedImportantMessages,
         ),
       );
@@ -2529,6 +2584,7 @@ class AppController extends StateNotifier<AppState> {
             snapshot: state.snapshot,
             prefs: state.preferences,
             messMenu: rcMenu.menu,
+            academicCalendar: state.academicCalendar,
             importantMessages: state.resolvedImportantMessages,
           ),
         );
@@ -2558,6 +2614,7 @@ class AppController extends StateNotifier<AppState> {
           snapshot: state.snapshot,
           prefs: state.preferences,
           messMenu: res.menu,
+          academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
         ),
       );
@@ -2630,6 +2687,12 @@ class AppController extends StateNotifier<AppState> {
     if (wipeLocalData) {
       _db?.wipeAll();
       await RemoteConfigService.instance.clearDismissedBanners();
+      try {
+        if (_academicCalendarFile != null &&
+            await _academicCalendarFile!.exists()) {
+          await _academicCalendarFile!.delete();
+        }
+      } catch (_) {}
     }
     final clearedPrefs = wipeLocalData
         ? const AppPreferences()

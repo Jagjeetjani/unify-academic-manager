@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:workmanager/workmanager.dart';
 import '../../features/mess/mess_menu_service.dart';
+import 'academic_calendar_engine.dart';
+import 'academic_calendar_service.dart';
 import 'secure_credentials.dart';
 import 'widget_snapshot_builder.dart';
 import 'widget_sync_service.dart';
@@ -61,10 +63,17 @@ void cuPulseCallbackDispatcher() {
       // WebMethod session heartbeat (zero full .aspx bursts).
       final cachedSnap = await db.loadSnapshot(prefs.portalId);
       if (cachedSnap != null && Platform.isAndroid) {
+        AcademicCalendar? cal;
+        final calCache = File(p.join(dir.path, '.unify_academic_calendar.json'));
+        if (await calCache.exists()) {
+          cal = AcademicCalendar.tryParse(await calCache.readAsString());
+        }
+        cal ??= await const AcademicCalendarService().loadBundled();
         final payload = WidgetSnapshotBuilder.buildJson(
           snapshot: cachedSnap,
           prefs: prefs,
           messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
+          academicCalendar: cal,
         );
         await HomeWidget.saveWidgetData<String>(
           WidgetSyncService.snapshotKey,

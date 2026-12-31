@@ -3,6 +3,7 @@ import {
   Megaphone,
   UtensilsCrossed,
   Contact,
+  CalendarDays,
   ShieldCheck,
   History,
   ArrowUpRight,
@@ -85,6 +86,12 @@ export function OverviewView({ status, onNavigate }: OverviewViewProps) {
       label: 'Manage Contacts',
       desc: 'Add, edit, or verify campus emergency desks.',
       icon: Contact,
+    },
+    {
+      id: 'calendar',
+      label: 'Academic Calendar',
+      desc: 'Manage holidays, exams, and working-Saturday swaps.',
+      icon: CalendarDays,
     },
     {
       id: 'updates',

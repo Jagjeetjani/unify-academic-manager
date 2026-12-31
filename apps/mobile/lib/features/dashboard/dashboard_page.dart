@@ -135,6 +135,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       prefs: prefs,
       hasHostelMess: hasHostelMess,
       messMenu: state.messMenu,
+      academicCalendar: state.academicCalendar,
       importantMessages: state.resolvedImportantMessages,
     );
     final orderSig = heroCards.map((c) => c.cardId).join('|');
@@ -166,6 +167,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
       timetableEntries: snap.timetable,
       attendanceSubjects: snap.attendance,
       prefs: prefs,
+      academicCalendar: state.academicCalendar,
     );
     final shortSubjects = snap.attendance
         .where((a) {
@@ -827,7 +829,9 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         showMessPassSheet(context);
       case HomeContextMode.classHours:
       case HomeContextMode.dayBrief:
-        if (card.slot != null) {
+        if (card.cardId == 'holiday') {
+          context.push('/calendar');
+        } else if (card.slot != null) {
           _openClassSheet(context, card.slot!, attendance, prefs, ctrl);
         } else {
           context.go('/timetable');
@@ -850,6 +854,8 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
         context.push('/datesheet');
       case HomeDockedAction.timetable:
         context.go('/timetable');
+      case HomeDockedAction.calendar:
+        context.push('/calendar');
       case HomeDockedAction.classDetail:
         if (strip.slot != null) {
           _openClassSheet(context, strip.slot!, attendance, prefs, ctrl);
@@ -1004,6 +1010,14 @@ class _HeroContextCard extends StatelessWidget {
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
+                    if (data.contextPill != null &&
+                        data.contextPill!.isNotEmpty) ...[
+                      const SizedBox(height: 7),
+                      StatusPill(
+                        label: data.contextPill!,
+                        color: CuPalette.blue(context),
+                      ),
+                    ],
                     if (data.mode == HomeContextMode.exam &&
                         ((data.examStageBadge?.isNotEmpty ?? false) ||
                             (data.examQualifierBadge?.isNotEmpty ?? false) ||

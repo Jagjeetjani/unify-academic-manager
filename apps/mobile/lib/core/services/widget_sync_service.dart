@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../features/mess/mess_menu_models.dart';
+import 'academic_calendar_engine.dart';
 import 'widget_deep_link.dart';
 import 'widget_snapshot_builder.dart';
 
@@ -86,6 +87,7 @@ class WidgetSyncService {
     required AcademicSnapshot? snapshot,
     required AppPreferences prefs,
     WeeklyMessMenu? messMenu,
+    AcademicCalendar? academicCalendar,
     List<String> importantMessages = const [],
   }) async {
     if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
@@ -95,6 +97,7 @@ class WidgetSyncService {
         snapshot: snapshot,
         prefs: prefs,
         messMenu: messMenu,
+        academicCalendar: academicCalendar,
         importantMessages: importantMessages,
       );
       await _channel.invokeMethod<void>('saveSnapshot', {'json': payload});

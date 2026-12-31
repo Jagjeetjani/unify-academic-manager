@@ -14,6 +14,7 @@ export const HISTORY_PATH = path.join(__dirname, 'broadcast-history.json');
 export const REMOTE_CONFIG_KEYS = [
   'mess_menu_json',
   'campus_contacts_json',
+  'academic_calendar_json',
   'home_banner_json',
   'app_update_json',
   'feature_flags_json',
@@ -33,11 +34,19 @@ export const ALLOWED_ROUTES = new Set([
   '/academics?tab=marks',
   '/academics?tab=results',
   '/datesheet',
+  '/calendar',
   '/contacts',
   '/attendance',
   '/timetable',
   '/fees',
   '/settings',
+]);
+
+export const ALLOWED_CALENDAR_TYPES = new Set([
+  'holiday',
+  'exam',
+  'working_saturday',
+  'event',
 ]);
 
 export const ALLOWED_BANNER_TONES = new Set([
@@ -195,6 +204,51 @@ export function validateRemoteConfigValue(key, value) {
       for (const c of value.contacts) {
         if (!c || typeof c.id !== 'string' || !c.id.trim() || typeof c.title !== 'string' || !c.title.trim()) {
           return 'Every contact must have non-empty string id and title.';
+        }
+      }
+      return null;
+    }
+    case 'academic_calendar_json': {
+      const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+      if (typeof value.semester !== 'string' || !value.semester.trim()) {
+        return 'academic_calendar_json must include a non-empty "semester" string.';
+      }
+      if (!Array.isArray(value.events)) {
+        return 'academic_calendar_json must include an "events" array.';
+      }
+      const seenIds = new Set();
+      for (const ev of value.events) {
+        if (!ev || typeof ev !== 'object' || Array.isArray(ev)) {
+          return 'Every calendar event must be an object.';
+        }
+        const id = typeof ev.id === 'string' ? ev.id.trim() : '';
+        const title = typeof ev.title === 'string' ? ev.title.trim() : '';
+        const date = typeof ev.date === 'string' ? ev.date.trim() : '';
+        const type = typeof ev.type === 'string' ? ev.type.trim() : '';
+        if (!id) return 'Every calendar event requires a non-empty "id".';
+        if (seenIds.has(id)) return `Duplicate calendar event id "${id}".`;
+        seenIds.add(id);
+        if (!title) return `Calendar event "${id}" requires a non-empty "title".`;
+        if (!isoDateRe.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) {
+          return `Calendar event "${id}" has invalid date "${date}" (expected YYYY-MM-DD).`;
+        }
+        if (ev.endDate !== undefined && ev.endDate !== null && String(ev.endDate).trim() !== '') {
+          const endDate = String(ev.endDate).trim();
+          if (!isoDateRe.test(endDate) || Number.isNaN(Date.parse(`${endDate}T00:00:00Z`))) {
+            return `Calendar event "${id}" has invalid endDate "${endDate}".`;
+          }
+          if (endDate < date) {
+            return `Calendar event "${id}" endDate cannot be before start date.`;
+          }
+        }
+        if (!ALLOWED_CALENDAR_TYPES.has(type)) {
+          return `Calendar event "${id}" has invalid type "${type}". Allowed: holiday, exam, working_saturday, event.`;
+        }
+        if (type === 'working_saturday') {
+          const fw = Number(ev.followsWeekday);
+          if (!Number.isInteger(fw) || fw < 1 || fw > 5) {
+            return `Working Saturday "${id}" requires integer followsWeekday between 1 (Mon) and 5 (Fri).`;
+          }
         }
       }
       return null;

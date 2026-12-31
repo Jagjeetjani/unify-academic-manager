@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../../features/contacts/campus_contacts_models.dart';
 import '../../features/mess/mess_menu_models.dart';
+import 'academic_calendar_engine.dart';
 import 'firebase_bootstrap.dart';
 
 class HomeBannerConfig {
@@ -141,6 +142,7 @@ class RemoteConfigSnapshot {
   const RemoteConfigSnapshot({
     this.messMenuJson = '',
     this.campusContactsJson = '',
+    this.academicCalendarJson = '',
     this.banner = const HomeBannerConfig(),
     this.update = const AppUpdateConfig(),
     this.flags = const FeatureFlagsConfig(),
@@ -148,6 +150,7 @@ class RemoteConfigSnapshot {
 
   final String messMenuJson;
   final String campusContactsJson;
+  final String academicCalendarJson;
   final HomeBannerConfig banner;
   final AppUpdateConfig update;
   final FeatureFlagsConfig flags;
@@ -174,6 +177,19 @@ class ResolvedContactsFeed {
   });
 
   final CampusContactsDirectory directory;
+  /// One of `'remote_config'`, `'cache'`, or `'bundled'`.
+  final String source;
+  final Map<String, dynamic>? rawJson;
+}
+
+class ResolvedAcademicCalendarFeed {
+  const ResolvedAcademicCalendarFeed({
+    required this.calendar,
+    required this.source,
+    this.rawJson,
+  });
+
+  final AcademicCalendar calendar;
   /// One of `'remote_config'`, `'cache'`, or `'bundled'`.
   final String source;
   final Map<String, dynamic>? rawJson;
@@ -260,6 +276,50 @@ class RemoteConfigDataResolver {
     return null;
   }
 
+  static ResolvedAcademicCalendarFeed? resolveAcademicCalendar({
+    String remoteConfigRaw = '',
+    Map<String, dynamic>? cachedJson,
+    String bundledAssetRaw = '',
+  }) {
+    final fromRc = _parseMapString(remoteConfigRaw);
+    if (fromRc != null) {
+      try {
+        final cal = AcademicCalendar.fromJson(fromRc);
+        if (cal.isValid) {
+          return ResolvedAcademicCalendarFeed(
+            calendar: cal,
+            source: 'remote_config',
+            rawJson: fromRc,
+          );
+        }
+      } catch (_) {}
+    }
+    if (cachedJson != null && cachedJson.isNotEmpty) {
+      try {
+        final cal = AcademicCalendar.fromJson(cachedJson);
+        if (cal.isValid) {
+          return ResolvedAcademicCalendarFeed(
+            calendar: cal,
+            source: 'cache',
+          );
+        }
+      } catch (_) {}
+    }
+    final fromBundled = _parseMapString(bundledAssetRaw);
+    if (fromBundled != null) {
+      try {
+        final cal = AcademicCalendar.fromJson(fromBundled);
+        if (cal.isValid) {
+          return ResolvedAcademicCalendarFeed(
+            calendar: cal,
+            source: 'bundled',
+          );
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   static Map<String, dynamic>? _parseMapString(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
@@ -285,6 +345,7 @@ class RemoteConfigService {
 
   static const String keyMessMenu = 'mess_menu_json';
   static const String keyCampusContacts = 'campus_contacts_json';
+  static const String keyAcademicCalendar = 'academic_calendar_json';
   static const String keyHomeBanner = 'home_banner_json';
   static const String keyAppUpdate = 'app_update_json';
   static const String keyFeatureFlags = 'feature_flags_json';
@@ -313,6 +374,7 @@ class RemoteConfigService {
       RemoteConfigSnapshot(
         messMenuJson: rc.getString(keyMessMenu),
         campusContactsJson: rc.getString(keyCampusContacts),
+        academicCalendarJson: rc.getString(keyAcademicCalendar),
         banner: HomeBannerConfig.tryParse(rc.getString(keyHomeBanner)),
         update: AppUpdateConfig.tryParse(rc.getString(keyAppUpdate)),
         flags: FeatureFlagsConfig.tryParse(rc.getString(keyFeatureFlags)),
@@ -420,6 +482,7 @@ class RemoteConfigService {
       await rc.setDefaults(const {
         keyMessMenu: '',
         keyCampusContacts: '',
+        keyAcademicCalendar: '',
         keyHomeBanner:
             '{"id":"","title":"","body":"","route":"","tone":"info","dismissible":true}',
         keyAppUpdate:
