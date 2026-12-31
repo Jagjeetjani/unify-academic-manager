@@ -25,6 +25,85 @@ export interface StatusResponse {
   summary: StatusSummary | null;
 }
 
+export interface StatsResponse {
+  ok: boolean;
+  totalInstalls: number;
+  dau: number;
+  wau: number;
+  androidCount: number;
+  iosCount: number;
+  activeDuos: number;
+  linkedUsers: number;
+  activePairCodes: number;
+  expiredPairCodes: number;
+  openFeedbackCount: number;
+  versionBreakdown: Array<{ version: string; count: number }>;
+  versionSampleSize: number;
+  checkedAt: string;
+}
+
+export interface CuimsHealthResponse {
+  ok: boolean;
+  statusCode: number;
+  latencyMs: number;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface CrashIssue {
+  name?: string;
+  title?: string;
+  subtitle?: string;
+  state?: string;
+  eventCount?: string | number;
+  affectedUsersCount?: string | number;
+}
+
+export interface CrashesResponse {
+  ok: boolean;
+  available: boolean;
+  statusCode?: number;
+  reason?: string;
+  detail?: string;
+  issues: CrashIssue[];
+  consoleUrl: string;
+}
+
+export interface FeedbackItem {
+  id: string;
+  category: 'bug' | 'mess' | 'feature' | 'other' | string;
+  message: string;
+  platform: 'android' | 'ios' | string;
+  appVersion: string;
+  status: 'open' | 'resolved';
+  createdAt: string;
+}
+
+export interface BuildArtifact {
+  label: string;
+  platform: 'android' | 'ios';
+  relPath: string;
+  exists: boolean;
+  sizeBytes: number;
+  updatedAt: string | null;
+  sha256: string | null;
+}
+
+export interface BuildsResponse {
+  ok: boolean;
+  android: BuildArtifact;
+  ios: BuildArtifact;
+}
+
+export interface SyncRepoResult {
+  file: string;
+  key: string;
+  synced: boolean;
+  parity?: boolean;
+  sha256?: string;
+  error?: string;
+}
+
 export interface HomeBannerConfig {
   id: string;
   title: string;
@@ -43,7 +122,9 @@ export interface AppUpdateConfig {
 
 export interface FeatureFlagsConfig {
   maintenanceMode: boolean;
-  adsEnabled: boolean;
+  adsEnabled?: boolean;
+  duoEnabled?: boolean;
+  wrappedEnabled?: boolean;
 }
 
 export type MealValue = string | { boys: string; girls: string };
@@ -140,6 +221,7 @@ export interface RemoteConfigVersion {
 
 export interface BroadcastEntry {
   id: string;
+  messageId?: string;
   topic: string;
   title: string;
   body: string;
@@ -149,13 +231,15 @@ export interface BroadcastEntry {
 
 export type NavSection =
   | 'overview'
-  | 'broadcasts'
-  | 'banner'
+  | 'crashes'
+  | 'feedback'
+  | 'banner_flags'
   | 'mess'
   | 'contacts'
   | 'calendar'
-  | 'updates'
-  | 'versions';
+  | 'versions'
+  | 'broadcasts'
+  | 'builds';
 
 export const ALLOWLISTED_ROUTES = [
   { value: '', label: 'None (open app)' },

@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../services/academic_calendar_engine.dart';
 import '../services/academic_calendar_service.dart';
+import '../services/app_ping_service.dart';
 import '../services/background_sync_service.dart';
 import '../services/cuims_webview_transport.dart';
 import '../services/debug_capture_service.dart';
@@ -726,6 +727,9 @@ class AppController extends StateNotifier<AppState> {
     unawaited(refreshRemoteConfig());
     unawaited(refreshMessMenu());
     unawaited(refreshCampusContacts());
+    if (FirebaseBootstrap.isAvailable) {
+      unawaited(AppPingService.instance.pingIfNeeded());
+    }
     if (savedSnap != null) {
       unawaited(_maybeRequestNotificationPermissionOnce());
       _syncRemindersAndWidget(savedSnap, prefsOverride: prefs);

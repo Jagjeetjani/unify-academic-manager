@@ -13,6 +13,7 @@ import '../mess/mess_pass_sheet.dart';
 import '../mess/weekly_mess_menu_sheet.dart';
 import '../shell/main_shell.dart';
 import 'campus_shared.dart';
+import 'feedback_sheet.dart';
 import 'profile_id_card_page.dart';
 
 class MoreHubPage extends ConsumerWidget {
@@ -276,6 +277,12 @@ class MoreHubPage extends ConsumerWidget {
                   title: 'Campus Contacts',
                   trailingText: '24×7 SOS',
                   onTap: () => context.push('/contacts'),
+                ),
+                _CampusRow(
+                  icon: Icons.feedback_rounded,
+                  badgeColor: CuPalette.teal(context),
+                  title: 'Report Issue / Request Feature',
+                  onTap: () => showFeedbackSheet(context),
                 ),
               ],
             ),

@@ -1,15 +1,19 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import admin from 'firebase-admin';
+import { getFirestore } from 'firebase-admin/firestore';
 import { getRemoteConfig } from 'firebase-admin/remote-config';
 import { getMessaging } from 'firebase-admin/messaging';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+export const REPO_ROOT = path.resolve(__dirname, '../../..');
 export const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'unify-cu-app';
 export const SERVICE_ACCOUNT_PATH = path.join(__dirname, 'service-account.json');
-export const HISTORY_PATH = path.join(__dirname, 'broadcast-history.json');
+export const HISTORY_PATH = path.join(__dirname, 'fcm-history.json');
+export const LEGACY_HISTORY_PATH = path.join(__dirname, 'broadcast-history.json');
 
 export const REMOTE_CONFIG_KEYS = [
   'mess_menu_json',
@@ -142,6 +146,37 @@ export function requireMessaging() {
   return getMessaging(appInstance);
 }
 
+export function requireFirestore() {
+  if (!appInstance) initFirebaseAdmin();
+  if (!appInstance) {
+    const err = new Error('Firebase Admin credentials not found.');
+    err.statusCode = 503;
+    throw err;
+  }
+  return getFirestore(appInstance);
+}
+
+export async function getAdminAccessToken() {
+  if (!appInstance) initFirebaseAdmin();
+  if (!appInstance) {
+    const err = new Error('Firebase Admin credentials not found.');
+    err.statusCode = 503;
+    throw err;
+  }
+  const cred = appInstance.options?.credential;
+  if (!cred || typeof cred.getAccessToken !== 'function') {
+    throw new Error('Active credential cannot mint OAuth2 access tokens.');
+  }
+  const tok = await cred.getAccessToken();
+  return tok.access_token;
+}
+
+export function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex').toUpperCase();
+}
+
 export function safeParseJson(raw, fallback) {
   if (typeof raw !== 'string' || !raw.trim()) return fallback;
   try {
@@ -186,8 +221,13 @@ export function validateRemoteConfigValue(key, value) {
       return null;
     }
     case 'feature_flags_json': {
-      if (typeof value.maintenanceMode !== 'boolean' || typeof value.adsEnabled !== 'boolean') {
-        return 'maintenanceMode and adsEnabled must be booleans.';
+      if (typeof value.maintenanceMode !== 'boolean') {
+        return 'maintenanceMode must be a boolean.';
+      }
+      for (const optKey of ['adsEnabled', 'duoEnabled', 'wrappedEnabled']) {
+        if (value[optKey] !== undefined && typeof value[optKey] !== 'boolean') {
+          return `${optKey} must be a boolean when provided.`;
+        }
       }
       return null;
     }
@@ -259,9 +299,12 @@ export function validateRemoteConfigValue(key, value) {
 }
 
 export function readBroadcastHistory() {
-  if (!fs.existsSync(HISTORY_PATH)) return [];
+  const primary = fs.existsSync(HISTORY_PATH)
+    ? HISTORY_PATH
+    : (fs.existsSync(LEGACY_HISTORY_PATH) ? LEGACY_HISTORY_PATH : null);
+  if (!primary) return [];
   try {
-    const parsed = JSON.parse(fs.readFileSync(HISTORY_PATH, 'utf8'));
+    const parsed = JSON.parse(fs.readFileSync(primary, 'utf8'));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];

@@ -117,10 +117,14 @@ class FeatureFlagsConfig {
   const FeatureFlagsConfig({
     this.maintenanceMode = false,
     this.adsEnabled = false,
+    this.duoEnabled = true,
+    this.wrappedEnabled = true,
   });
 
   final bool maintenanceMode;
   final bool adsEnabled;
+  final bool duoEnabled;
+  final bool wrappedEnabled;
 
   static FeatureFlagsConfig tryParse(String raw) {
     final trimmed = raw.trim();
@@ -131,6 +135,11 @@ class FeatureFlagsConfig {
       return FeatureFlagsConfig(
         maintenanceMode: decoded['maintenanceMode'] == true,
         adsEnabled: decoded['adsEnabled'] == true,
+        duoEnabled:
+            decoded['duoEnabled'] is bool ? decoded['duoEnabled'] as bool : true,
+        wrappedEnabled: decoded['wrappedEnabled'] is bool
+            ? decoded['wrappedEnabled'] as bool
+            : true,
       );
     } catch (_) {
       return const FeatureFlagsConfig();
@@ -487,7 +496,8 @@ class RemoteConfigService {
             '{"id":"","title":"","body":"","route":"","tone":"info","dismissible":true}',
         keyAppUpdate:
             '{"latestVersion":"$kUnifyAppVersion","minSupportedVersion":"$kUnifyAppVersion","updateUrl":"","notes":""}',
-        keyFeatureFlags: '{"maintenanceMode":false,"adsEnabled":false}',
+        keyFeatureFlags:
+            '{"maintenanceMode":false,"adsEnabled":false,"duoEnabled":true,"wrappedEnabled":true}',
       });
       await rc.setConfigSettings(
         RemoteConfigSettings(

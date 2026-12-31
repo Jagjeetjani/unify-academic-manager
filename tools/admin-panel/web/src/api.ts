@@ -1,9 +1,15 @@
 import type {
   BroadcastEntry,
+  BuildsResponse,
+  CrashesResponse,
+  CuimsHealthResponse,
+  FeedbackItem,
   RemoteConfigResponse,
   RemoteConfigValues,
   RemoteConfigVersion,
+  StatsResponse,
   StatusResponse,
+  SyncRepoResult,
 } from './types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -21,6 +27,24 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const adminApi = {
   getStatus: () => requestJson<StatusResponse>('/api/status'),
   reconnect: () => requestJson<StatusResponse>('/api/reconnect', { method: 'POST' }),
+  getStats: () => requestJson<StatsResponse>('/api/stats'),
+  cleanupDuoCodes: () =>
+    requestJson<{ ok: boolean; deletedCount: number }>('/api/duo/cleanup-codes', {
+      method: 'POST',
+    }),
+  getCrashes: () => requestJson<CrashesResponse>('/api/crashes'),
+  getCuimsHealth: () => fetch('/api/cuims-health').then((r) => r.json() as Promise<CuimsHealthResponse>),
+  getFeedback: () => requestJson<{ ok: boolean; items: FeedbackItem[] }>('/api/feedback'),
+  updateFeedbackStatus: (id: string, status: 'open' | 'resolved') =>
+    requestJson<{ ok: boolean; id: string; status: 'open' | 'resolved' }>(`/api/feedback/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  getBuilds: () => requestJson<BuildsResponse>('/api/builds'),
+  syncRepo: () =>
+    requestJson<{ ok: boolean; results: SyncRepoResult[] }>('/api/sync-repo', {
+      method: 'POST',
+    }),
   getRemoteConfig: () => requestJson<RemoteConfigResponse>('/api/remote-config'),
   publishConfigKey: <K extends keyof RemoteConfigValues>(key: K, value: RemoteConfigValues[K]) =>
     requestJson<{ ok: boolean; versionNumber: string | null; updateTime: string | null }>(
@@ -35,9 +59,9 @@ export const adminApi = {
       body: JSON.stringify({ versionNumber }),
     }),
   getBroadcastHistory: () =>
-    requestJson<{ ok: boolean; history: BroadcastEntry[] }>('/api/broadcast/history'),
+    requestJson<{ ok: boolean; history: BroadcastEntry[] }>('/api/fcm/history'),
   sendBroadcast: (payload: { topic: string; title: string; body: string; route: string }) =>
-    requestJson<{ ok: boolean; messageId: string; history: BroadcastEntry[] }>('/api/broadcast', {
+    requestJson<{ ok: boolean; messageId: string; history: BroadcastEntry[] }>('/api/fcm/send', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

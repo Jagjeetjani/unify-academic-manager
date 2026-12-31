@@ -25,6 +25,7 @@ AUDIT_REPORT_*.md
 tools/admin-panel/server/service-account.json
 tools/admin-panel/server/.env
 tools/admin-panel/server/broadcast-history.json
+tools/admin-panel/server/fcm-history.json
 tools/admin-panel/server/node_modules/
 tools/admin-panel/web/node_modules/
 tools/admin-panel/web/dist/
