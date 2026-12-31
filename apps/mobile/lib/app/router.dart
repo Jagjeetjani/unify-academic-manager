@@ -19,6 +19,7 @@ import '../features/campus/notices_page.dart';
 import '../features/campus/profile_id_card_page.dart';
 import '../features/contacts/campus_contacts_page.dart';
 import '../features/dashboard/dashboard_page.dart';
+import '../features/duo/duo_page.dart';
 import '../features/onboarding/login_page.dart';
 import '../features/planner/planner_page.dart';
 import '../features/predictor/predictor_page.dart';
@@ -109,6 +110,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (_, st) => CupertinoPage<void>(
           key: st.pageKey,
           child: const AcademicCalendarPage(),
+        ),
+      ),
+      GoRoute(
+        path: '/duo',
+        pageBuilder: (_, st) => CupertinoPage<void>(
+          key: st.pageKey,
+          child: const DuoPage(),
         ),
       ),
       GoRoute(

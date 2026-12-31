@@ -178,6 +178,18 @@ class MoreHubPage extends ConsumerWidget {
                   onTap: () => context.push('/calendar'),
                 ),
                 _CampusRow(
+                  icon: Icons.group_rounded,
+                  badgeColor: CuPalette.pink(context),
+                  title: 'Duo Mode',
+                  trailingPill: state.duoState.isPaired
+                      ? 'Paired · ${state.duoState.partnerProfile!.nickname}'
+                      : 'Pair',
+                  trailingPillColor: state.duoState.isPaired
+                      ? CuPalette.green(context)
+                      : CuPalette.pink(context),
+                  onTap: () => context.push('/duo'),
+                ),
+                _CampusRow(
                   icon: Icons.event_available_rounded,
                   badgeColor: CuPalette.orange(context),
                   title: 'Datesheet & Exams',

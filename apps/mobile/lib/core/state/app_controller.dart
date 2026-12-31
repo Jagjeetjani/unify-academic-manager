@@ -15,6 +15,8 @@ import '../services/academic_calendar_service.dart';
 import '../services/background_sync_service.dart';
 import '../services/cuims_webview_transport.dart';
 import '../services/debug_capture_service.dart';
+import '../services/duo_engine.dart';
+import '../services/duo_service.dart';
 import '../services/fcm_topic_service.dart';
 import '../services/firebase_bootstrap.dart';
 import '../services/lecture_plan_cache.dart';
@@ -54,6 +56,9 @@ class AppState {
     this.messMenu,
     this.campusContacts,
     this.academicCalendar,
+    this.duoState = const DuoLinkState(),
+    this.duoBusy = false,
+    this.duoError,
     this.importantMessages = const [],
     this.homeBanner,
     this.appUpdate,
@@ -89,6 +94,9 @@ class AppState {
   final WeeklyMessMenu? messMenu;
   final CampusContactsDirectory? campusContacts;
   final AcademicCalendar? academicCalendar;
+  final DuoLinkState duoState;
+  final bool duoBusy;
+  final String? duoError;
   /// Persisted CUIMS dashboard `Important Message` strings (zero SQLite migration).
   final List<String> importantMessages;
   final HomeBannerConfig? homeBanner;
@@ -152,6 +160,10 @@ class AppState {
     bool clearCampusContacts = false,
     AcademicCalendar? academicCalendar,
     bool clearAcademicCalendar = false,
+    DuoLinkState? duoState,
+    bool? duoBusy,
+    String? duoError,
+    bool clearDuoError = false,
     List<String>? importantMessages,
     HomeBannerConfig? homeBanner,
     AppUpdateConfig? appUpdate,
@@ -186,6 +198,9 @@ class AppState {
         academicCalendar: clearAcademicCalendar
             ? null
             : (academicCalendar ?? this.academicCalendar),
+        duoState: duoState ?? this.duoState,
+        duoBusy: duoBusy ?? this.duoBusy,
+        duoError: clearDuoError ? null : (duoError ?? this.duoError),
         importantMessages: importantMessages ?? this.importantMessages,
         homeBanner: homeBanner ?? this.homeBanner,
         appUpdate: appUpdate ?? this.appUpdate,
@@ -199,14 +214,17 @@ class AppController extends StateNotifier<AppState> {
     AcademicDatabase? database,
     SecureCredentialsStore? credentialsStore,
     PortalRegistry? registry,
+    DuoService? duoService,
   })  : _db = database,
         _creds = credentialsStore ?? SecureCredentialsStore(),
         _registry = registry ?? _defaultRegistry(),
+        _duoService = duoService ?? DuoService(),
         super(const AppState());
 
   AcademicDatabase? _db;
   final SecureCredentialsStore _creds;
   final PortalRegistry _registry;
+  final DuoService _duoService;
   final DebugCaptureService _debugCapture = DebugCaptureService();
   final CuimsBrowserTransport? _browserTransport =
       (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
@@ -654,9 +672,16 @@ class AppController extends StateNotifier<AppState> {
           File(p.join(dir.path, '.unify_important_messages.json'));
       _academicCalendarFile =
           File(p.join(dir.path, '.unify_academic_calendar.json'));
+      _duoService.attachDocumentsDirectory(dir.path);
       await _loadSectionTimestamps();
       final savedImpMsgs = await _loadImportantMessages();
       final initialCalendar = await _loadInitialAcademicCalendar();
+      final initialUid = savedCreds?.$1 ?? savedSnap?.profile.uid ?? '';
+      final initialDuoKey =
+          initialUid.trim().isNotEmpty ? computeUserKey(initialUid) : '';
+      final initialDuoState = initialDuoKey.isNotEmpty
+          ? await _duoService.loadCached(initialDuoKey)
+          : const DuoLinkState();
 
       state = state.copyWith(
         isInitialized: true,
@@ -667,12 +692,13 @@ class AppController extends StateNotifier<AppState> {
         alerts: loadedAlerts,
         tasks: loadedTasks,
         readNoticeIds: _db!.readNoticeIds(),
-        savedUid: savedCreds?.$1 ?? savedSnap?.profile.uid ?? '',
+        savedUid: initialUid,
         messMenu: MessMenuService.tryParseCached(prefs.cachedMessMenuJson),
         campusContacts: CampusContactsService.tryParseCached(
           prefs.cachedCampusContactsJson,
         ),
         academicCalendar: initialCalendar,
+        duoState: initialDuoState,
         importantMessages: savedImpMsgs,
         dismissedBannerIds: dismissedBanners,
       );
@@ -706,6 +732,7 @@ class AppController extends StateNotifier<AppState> {
       if (prefs.portalId == 'cuims_mohali') {
         enqueueThreeTierStartupSync();
       }
+      unawaited(syncDuo());
     }
   }
 
@@ -908,6 +935,7 @@ class AppController extends StateNotifier<AppState> {
       unawaited(refreshMessMenu());
       unawaited(refreshCampusContacts());
       _syncRemindersAndWidget(snap, prefsOverride: nextPrefs);
+      unawaited(syncDuo(force: true));
       return true;
     } catch (e) {
       state = state.copyWith(
@@ -1628,6 +1656,9 @@ class AppController extends StateNotifier<AppState> {
           pushWidget: false,
         );
       }
+      if (section == 'timetable' && state.duoState.isPaired) {
+        unawaited(syncDuo());
+      }
       _bumpCompletedSeq([section]);
       return true;
     } catch (e, st) {
@@ -1857,6 +1888,9 @@ class AppController extends StateNotifier<AppState> {
               enabled: state.preferences.classRemindersEnabled,
             ),
           );
+          if (state.duoState.isPaired) {
+            unawaited(syncDuo(timetableOverride: next.timetable));
+          }
           return PortalOk(next);
         },
       );
@@ -2667,6 +2701,199 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  void clearDuoError() => state = state.copyWith(clearDuoError: true);
+
+  String get _activeDuoUid {
+    final snapUid = state.snapshot?.profile.uid.trim() ?? '';
+    if (snapUid.isNotEmpty) return snapUid;
+    return state.savedUid.trim();
+  }
+
+  String get defaultDuoNickname {
+    final existing = state.duoState.myProfile?.nickname.trim() ?? '';
+    if (existing.isNotEmpty) return existing;
+    final full = state.snapshot?.profile.name.trim() ?? '';
+    if (full.isEmpty) return 'Partner';
+    final first = full.split(RegExp(r'\s+')).first;
+    return DuoMemberProfile.normalizeNickname(first);
+  }
+
+  DuoMemberProfile _buildMyDuoProfile({
+    required String userKey,
+    String? nicknameOverride,
+    String? stayModeOverride,
+    int? cutoffMinOverride,
+    bool clearCutoff = false,
+    bool? shareRoomsOverride,
+    List<TimetableSlot>? timetableOverride,
+  }) {
+    final prev = state.duoState.myProfile;
+    final nickname = nicknameOverride ?? defaultDuoNickname;
+    final stayMode = stayModeOverride ??
+        prev?.stayMode ??
+        (state.preferences.isDayScholar ? 'D' : 'H');
+    final shareRooms = shareRoomsOverride ?? prev?.shareRooms ?? false;
+    final cutoffMin = clearCutoff
+        ? null
+        : (cutoffMinOverride ?? prev?.cutoffMin);
+    final slots = DuoMemberProfile.slotsFromTimetable(
+      timetableOverride ?? state.snapshot?.timetable ?? const [],
+      shareRooms: shareRooms,
+    );
+    return DuoMemberProfile.build(
+      userKey: userKey,
+      nickname: nickname,
+      stayMode: stayMode,
+      shareRooms: shareRooms,
+      rawSlots: slots,
+      cutoffMin: cutoffMin,
+    );
+  }
+
+  /// Syncs Duo Mode v1 state (throttled to 15m reads, hash-gated writes).
+  Future<void> syncDuo({
+    bool force = false,
+    List<TimetableSlot>? timetableOverride,
+  }) async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) return;
+    final userKey = computeUserKey(uid);
+    final myProfile = _buildMyDuoProfile(
+      userKey: userKey,
+      timetableOverride: timetableOverride,
+    );
+    try {
+      final next = await _duoService.syncDuoState(
+        userKey,
+        myProfile,
+        force: force,
+      );
+      if (!mounted) return;
+      state = state.copyWith(duoState: next, clearDuoError: true);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[AppController] syncDuo skipped: $e');
+      }
+      if (!mounted) return;
+      if (force) {
+        state = state.copyWith(duoError: 'Could not sync Duo right now.');
+      }
+    }
+  }
+
+  Future<DuoPairingCode?> generateDuoCode({
+    required String nickname,
+    required String stayMode,
+    int? cutoffMin,
+    required bool shareRooms,
+  }) async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) {
+      state = state.copyWith(duoError: 'Sign in first to create a Duo code.');
+      return null;
+    }
+    final userKey = computeUserKey(uid);
+    final profile = _buildMyDuoProfile(
+      userKey: userKey,
+      nicknameOverride: nickname,
+      stayModeOverride: stayMode,
+      cutoffMinOverride: cutoffMin,
+      clearCutoff: cutoffMin == null,
+      shareRoomsOverride: shareRooms,
+    );
+    state = state.copyWith(duoBusy: true, clearDuoError: true);
+    try {
+      final next = await _duoService.generatePairCode(userKey, profile);
+      if (!mounted) return null;
+      state = state.copyWith(duoState: next, duoBusy: false);
+      return next.validActiveCode;
+    } catch (e) {
+      if (!mounted) return null;
+      state = state.copyWith(duoBusy: false, duoError: e.toString());
+      return null;
+    }
+  }
+
+  Future<bool> redeemDuoCode({
+    required String code,
+    required String nickname,
+    required String stayMode,
+    int? cutoffMin,
+    required bool shareRooms,
+  }) async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) {
+      state = state.copyWith(duoError: 'Sign in first to pair Duo.');
+      return false;
+    }
+    final userKey = computeUserKey(uid);
+    final profile = _buildMyDuoProfile(
+      userKey: userKey,
+      nicknameOverride: nickname,
+      stayModeOverride: stayMode,
+      cutoffMinOverride: cutoffMin,
+      clearCutoff: cutoffMin == null,
+      shareRoomsOverride: shareRooms,
+    );
+    state = state.copyWith(duoBusy: true, clearDuoError: true);
+    try {
+      final next = await _duoService.redeemPairCode(code, userKey, profile);
+      if (!mounted) return false;
+      state = state.copyWith(duoState: next, duoBusy: false);
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      state = state.copyWith(duoBusy: false, duoError: e.toString());
+      return false;
+    }
+  }
+
+  Future<void> updateDuoProfile({
+    required String nickname,
+    required String stayMode,
+    int? cutoffMin,
+    bool clearCutoff = false,
+    required bool shareRooms,
+  }) async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) return;
+    final userKey = computeUserKey(uid);
+    final profile = _buildMyDuoProfile(
+      userKey: userKey,
+      nicknameOverride: nickname,
+      stayModeOverride: stayMode,
+      cutoffMinOverride: cutoffMin,
+      clearCutoff: clearCutoff,
+      shareRoomsOverride: shareRooms,
+    );
+    state = state.copyWith(duoBusy: true, clearDuoError: true);
+    try {
+      final next = await _duoService.updateMyProfile(userKey, profile);
+      if (!mounted) return;
+      state = state.copyWith(duoState: next, duoBusy: false);
+    } catch (e) {
+      if (!mounted) return;
+      state = state.copyWith(duoBusy: false, duoError: e.toString());
+    }
+  }
+
+  Future<bool> unlinkDuo() async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) return false;
+    final userKey = computeUserKey(uid);
+    state = state.copyWith(duoBusy: true, clearDuoError: true);
+    try {
+      final next = await _duoService.unlinkDuo(userKey);
+      if (!mounted) return false;
+      state = state.copyWith(duoState: next, duoBusy: false);
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      state = state.copyWith(duoBusy: false, duoError: e.toString());
+      return false;
+    }
+  }
+
   Future<void> signOut({bool wipeLocalData = false}) async {
     _cancelBackgroundQueue();
     completeFirstLoginSetup();
@@ -2683,6 +2910,9 @@ class AppController extends StateNotifier<AppState> {
     );
     await BackgroundSyncService.schedule(0);
     await WidgetSyncService.clearSnapshot();
+    // Always wipe ONLY local Duo cache on logout so shared devices never leak
+    // or unlink the previous user's cloud Duo.
+    await _duoService.clearLocalCacheOnly();
     _lastRefreshByScope.clear();
     if (wipeLocalData) {
       _db?.wipeAll();
@@ -2719,6 +2949,8 @@ class AppController extends StateNotifier<AppState> {
       savedUid: '',
       clearMessMenu: wipeLocalData,
       clearCampusContacts: wipeLocalData,
+      duoState: const DuoLinkState(),
+      clearDuoError: true,
       importantMessages: const [],
       dismissedBannerIds:
           wipeLocalData ? const {} : state.dismissedBannerIds,

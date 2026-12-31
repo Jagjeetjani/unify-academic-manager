@@ -8,6 +8,9 @@ import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../app/theme.dart';
+import '../../core/services/academic_calendar_engine.dart';
+import '../../core/services/duo_engine.dart';
+import '../../core/services/duo_service.dart';
 import '../../core/services/fcm_topic_service.dart';
 import '../../core/services/remote_config_service.dart';
 import '../../core/state/app_controller.dart';
@@ -479,6 +482,18 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       ],
                     ),
               const SizedBox(height: 14),
+
+              if (state.duoState.isPaired) ...[
+                _HomeDuoLiveCard(
+                  now: now,
+                  duoState: state.duoState,
+                  myTimetable: snap.timetable,
+                  academicCalendar: state.academicCalendar,
+                  use24Hour: use24Hour,
+                  onTap: () => context.push('/duo'),
+                ),
+                const SizedBox(height: 14),
+              ],
 
               // ZONE 2 — Balanced 2×4 Quick Access Grid (unified Home plane)
               Row(
@@ -1164,6 +1179,115 @@ class _HeroContextCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _HomeDuoLiveCard extends StatelessWidget {
+  const _HomeDuoLiveCard({
+    required this.now,
+    required this.duoState,
+    required this.myTimetable,
+    required this.academicCalendar,
+    required this.use24Hour,
+    required this.onTap,
+  });
+
+  final DateTime now;
+  final DuoLinkState duoState;
+  final List<TimetableSlot> myTimetable;
+  final AcademicCalendar? academicCalendar;
+  final bool use24Hour;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final partner = duoState.partnerProfile!;
+    final mySlots = duoState.myProfile?.slots ??
+        DuoMemberProfile.slotsFromTimetable(
+          myTimetable,
+          shareRooms: duoState.myProfile?.shareRooms ?? false,
+        );
+    final status = DuoEngine.resolvePartnerStatus(
+      now,
+      partner,
+      academicCalendar: academicCalendar,
+      use24Hour: use24Hour,
+    );
+    final breaks = DuoEngine.computeCommonBreaks(
+      now,
+      mySlots,
+      partner.slots,
+      academicCalendar: academicCalendar,
+    );
+    final accent = status.isFree
+        ? CuPalette.green(context)
+        : CuPalette.blue(context);
+    final breakLabel = breaks.isHoliday
+        ? 'Free all day'
+        : (breaks.nextMeetup == null
+            ? 'No common break left today'
+            : (breaks.nextMeetup!.isActiveNow
+                ? 'Free together · ${DuoEngine.formatDuration(breaks.nextMeetup!.minutesRemaining)} left'
+                : 'Next break ${DuoEngine.formatMinutes(breaks.nextMeetup!.startMin, use24Hour: use24Hour)}'));
+
+    return CuGroupedCard(
+      key: const ValueKey('home-duo-live-card'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      borderColor: accent.withValues(
+        alpha: CuPalette.isDark(context) ? 0.35 : 0.22,
+      ),
+      onTap: onTap,
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: accent.withValues(
+                alpha: CuPalette.isDark(context) ? 0.20 : 0.12,
+              ),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(Icons.group_rounded, color: accent, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${partner.nickname} · ${status.headline}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: CuPalette.label(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  breakLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: CuPalette.secondaryLabel(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 18,
+            color: CuPalette.tertiaryLabel(context),
+          ),
+        ],
       ),
     );
   }

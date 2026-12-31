@@ -1,0 +1,133 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSixDigitCode(id) {
+      return id.matches('^[0-9]{6}$');
+    }
+
+    function isHash64(id) {
+      return id.matches('^[0-9a-f]{64}$');
+    }
+
+    function isValidDuoId(id) {
+      return id.matches('^[0-9a-zA-Z_-]{8,80}$');
+    }
+
+    function isValidMember(m) {
+      return m is map
+        && m.keys().hasAll([
+          'nickname',
+          'stayMode',
+          'cutoffMin',
+          'shareRooms',
+          'slotsHash',
+          'slots',
+          'updatedAt'
+        ])
+        && m.keys().hasOnly([
+          'nickname',
+          'stayMode',
+          'cutoffMin',
+          'shareRooms',
+          'slotsHash',
+          'slots',
+          'updatedAt'
+        ])
+        && m.nickname is string
+        && m.nickname.size() >= 1
+        && m.nickname.size() <= 32
+        && m.stayMode is string
+        && (m.stayMode == 'H' || m.stayMode == 'D')
+        && (m.cutoffMin == null || (m.cutoffMin is int && m.cutoffMin >= 0 && m.cutoffMin <= 1439))
+        && m.shareRooms is bool
+        && m.slotsHash is string
+        && isHash64(m.slotsHash)
+        && m.slots is list
+        && m.slots.size() <= 60
+        && m.updatedAt is timestamp;
+    }
+
+    function isValidCodeDoc(data) {
+      return data.keys().hasAll(['creatorKey', 'expiresAt', 'creatorProfile'])
+        && data.keys().hasOnly(['creatorKey', 'expiresAt', 'creatorProfile'])
+        && data.creatorKey is string
+        && isHash64(data.creatorKey)
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(15, 'm')
+        && isValidMember(data.creatorProfile);
+    }
+
+    // One-time 6-digit pairing codes (no listing/scraping allowed).
+    match /duo_codes/{code} {
+      allow list: if false;
+      allow get: if isSixDigitCode(code);
+      allow create: if isSixDigitCode(code) && isValidCodeDoc(request.resource.data);
+      // Only allow overwriting an already-expired code document on rare collisions.
+      allow update: if isSixDigitCode(code)
+        && resource.data.expiresAt <= request.time
+        && isValidCodeDoc(request.resource.data);
+      allow delete: if isSixDigitCode(code);
+    }
+
+    // Strict 1-to-1 anonymous hashed-userKey link index (no listing allowed).
+    match /duo_links/{userKey} {
+      allow list: if false;
+      allow get: if isHash64(userKey);
+      allow create: if isHash64(userKey)
+        && request.resource.data.keys().hasAll(['duoId', 'partnerKey', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['duoId', 'partnerKey', 'updatedAt'])
+        && request.resource.data.duoId is string
+        && isValidDuoId(request.resource.data.duoId)
+        && request.resource.data.partnerKey is string
+        && isHash64(request.resource.data.partnerKey)
+        && request.resource.data.partnerKey != userKey
+        && request.resource.data.updatedAt is timestamp;
+      // Prevent hijacking an existing link to point at another Duo or partner.
+      allow update: if isHash64(userKey)
+        && request.resource.data.keys().hasAll(['duoId', 'partnerKey', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['duoId', 'partnerKey', 'updatedAt'])
+        && request.resource.data.duoId == resource.data.duoId
+        && request.resource.data.partnerKey == resource.data.partnerKey
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if isHash64(userKey);
+    }
+
+    // Paired Duo schedule documents (exactly 2 anonymous members, no listing).
+    match /duos/{duoId} {
+      allow list: if false;
+      allow get: if isValidDuoId(duoId);
+      allow create: if isValidDuoId(duoId)
+        && request.resource.data.keys().hasAll(['memberKeys', 'members'])
+        && request.resource.data.keys().hasOnly(['memberKeys', 'members'])
+        && request.resource.data.memberKeys is list
+        && request.resource.data.memberKeys.size() == 2
+        && request.resource.data.memberKeys[0] is string
+        && request.resource.data.memberKeys[1] is string
+        && isHash64(request.resource.data.memberKeys[0])
+        && isHash64(request.resource.data.memberKeys[1])
+        && request.resource.data.memberKeys[0] != request.resource.data.memberKeys[1]
+        && request.resource.data.members is map
+        && request.resource.data.members.keys().hasAll(request.resource.data.memberKeys)
+        && request.resource.data.members.keys().hasOnly(request.resource.data.memberKeys)
+        && isValidMember(request.resource.data.members[request.resource.data.memberKeys[0]])
+        && isValidMember(request.resource.data.members[request.resource.data.memberKeys[1]]);
+      allow update: if isValidDuoId(duoId)
+        && request.resource.data.keys().hasAll(['memberKeys', 'members'])
+        && request.resource.data.keys().hasOnly(['memberKeys', 'members'])
+        && request.resource.data.memberKeys == resource.data.memberKeys
+        && request.resource.data.members is map
+        && request.resource.data.members.keys().hasAll(resource.data.memberKeys)
+        && request.resource.data.members.keys().hasOnly(resource.data.memberKeys)
+        && isValidMember(request.resource.data.members[resource.data.memberKeys[0]])
+        && isValidMember(request.resource.data.members[resource.data.memberKeys[1]]);
+      allow delete: if isValidDuoId(duoId);
+    }
+
+    // Deny every other path by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

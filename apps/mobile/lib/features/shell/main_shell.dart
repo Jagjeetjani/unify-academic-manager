@@ -50,6 +50,8 @@ class _MainShellState extends ConsumerState<MainShell>
       final ctrl = ref.read(appControllerProvider.notifier);
       // Lightweight Remote Config refresh (throttled >= 60s, zero CUIMS sync).
       unawaited(ctrl.refreshRemoteConfigOnly());
+      // Lightweight Duo refresh (throttled >= 15m reads, hash-gated writes).
+      unawaited(ctrl.syncDuo());
       if (_pausedAt != null) {
         final elapsed = DateTime.now().difference(_pausedAt!);
         _pausedAt = null;

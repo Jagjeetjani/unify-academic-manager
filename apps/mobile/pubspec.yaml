@@ -35,6 +35,8 @@ dependencies:
   firebase_crashlytics: ^6.2.0
   firebase_remote_config: ^7.2.0
   firebase_messaging: ^17.2.0
+  cloud_firestore: ^7.3.0
+  crypto: ^3.0.6
 
 dependency_overrides:
   # pdf 3.12 caps archive <4.1.0 while image 4.11 calls ZLibDecoder.decodeLazy (added in archive 4.1+).
