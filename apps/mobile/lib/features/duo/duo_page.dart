@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,9 +9,11 @@ import '../../core/services/duo_engine.dart';
 import '../../core/services/duo_service.dart';
 import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
+import '../../core/widgets/unify_motion.dart';
 import '../shell/main_shell.dart';
 
-/// Dedicated OLED Duo Mode v1 screen (`/duo`) for anonymous 1-to-1 schedule sync.
+/// Dedicated OLED Dark / Light Duo Mode v1 screen (`/duo`) for anonymous
+/// 1-to-1 schedule sync. Zero curfew/bus cutoff or stay-mode clutter.
 class DuoPage extends ConsumerStatefulWidget {
   const DuoPage({super.key, this.nowOverride});
 
@@ -26,10 +29,10 @@ class _DuoPageState extends ConsumerState<DuoPage> {
 
   late final TextEditingController _nickCtrl;
   late final TextEditingController _codeCtrl;
-  String _stayMode = 'H';
-  int? _cutoffMin;
+  late final FocusNode _codeFocus;
   bool _shareRooms = false;
   bool _initializedForm = false;
+  int _pairTab = 0; // 0 = Generate Code, 1 = Enter Partner's Code
 
   late int _bunkWeekday;
   bool _includeLabs = false;
@@ -40,6 +43,9 @@ class _DuoPageState extends ConsumerState<DuoPage> {
     super.initState();
     _nickCtrl = TextEditingController();
     _codeCtrl = TextEditingController();
+    _codeFocus = FocusNode();
+    _codeCtrl.addListener(_onCodeChanged);
+    _codeFocus.addListener(_onCodeChanged);
     final wd = (widget.nowOverride ?? DateTime.now()).weekday;
     _bunkWeekday = wd >= 1 && wd <= 6 ? wd : 1;
     _tickTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -47,9 +53,16 @@ class _DuoPageState extends ConsumerState<DuoPage> {
     });
   }
 
+  void _onCodeChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _codeCtrl.removeListener(_onCodeChanged);
+    _codeFocus.removeListener(_onCodeChanged);
+    _codeFocus.dispose();
     _nickCtrl.dispose();
     _codeCtrl.dispose();
     super.dispose();
@@ -60,31 +73,13 @@ class _DuoPageState extends ConsumerState<DuoPage> {
     _initializedForm = true;
     final my = state.duoState.myProfile;
     _nickCtrl.text = my?.nickname ?? ctrl.defaultDuoNickname;
-    _stayMode = my?.stayMode ?? (state.preferences.isDayScholar ? 'D' : 'H');
-    _cutoffMin = my?.cutoffMin;
     _shareRooms = my?.shareRooms ?? false;
   }
 
-  String _formatCutoff(int? min, {required bool use24Hour}) {
-    if (min == null) return 'Not set';
-    return DuoEngine.formatMinutes(min, use24Hour: use24Hour);
-  }
-
-  Future<void> _pickCutoffTime(
-    BuildContext context, {
-    required int? initial,
-    required ValueChanged<int?> onSelected,
-  }) async {
-    final initTime = initial != null
-        ? TimeOfDay(hour: initial ~/ 60, minute: initial % 60)
-        : TimeOfDay(
-            hour: _stayMode == 'H' ? 20 : 16,
-            minute: _stayMode == 'H' ? 30 : 40,
-          );
-    final picked = await showTimePicker(context: context, initialTime: initTime);
-    if (picked != null) {
-      onSelected(picked.hour * 60 + picked.minute);
-    }
+  String _initialFor(String name, {String fallback = 'Y'}) {
+    final clean = name.trim();
+    if (clean.isEmpty) return fallback;
+    return clean.substring(0, 1).toUpperCase();
   }
 
   void _openSettingsSheet(
@@ -96,10 +91,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
     final nickController = TextEditingController(
       text: my?.nickname ?? ctrl.defaultDuoNickname,
     );
-    var stay = my?.stayMode ?? (state.preferences.isDayScholar ? 'D' : 'H');
-    int? cutoff = my?.cutoffMin;
     var share = my?.shareRooms ?? false;
-    final use24 = state.preferences.use24HourTime;
 
     showModalBottomSheet<void>(
       context: context,
@@ -107,8 +99,9 @@ class _DuoPageState extends ConsumerState<DuoPage> {
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
-          final isDark = CuPalette.isDark(ctx);
-          final bg = isDark ? CuPalette.darkCard : CuPalette.lightCard;
+          final theme = Theme.of(ctx);
+          final bg = theme.cardTheme.color ??
+              (CuPalette.isDark(ctx) ? CuPalette.darkCard : CuPalette.lightCard);
           return Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.viewInsetsOf(ctx).bottom,
@@ -118,6 +111,9 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                 color: bg,
                 borderRadius: const BorderRadius.vertical(
                   top: Radius.circular(24),
+                ),
+                border: Border(
+                  top: BorderSide(color: theme.dividerColor, width: 0.6),
                 ),
               ),
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
@@ -137,10 +133,10 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 16),
                     Text(
                       'Duo Settings',
-                      style: TextStyle(
+                      style: theme.textTheme.titleMedium?.copyWith(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
                         color: CuPalette.label(ctx),
@@ -153,93 +149,24 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                       decoration: const InputDecoration(
                         labelText: 'Nickname',
                         counterText: '',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _ChoicePill(
-                            label: 'Hostel',
-                            selected: stay == 'H',
-                            onTap: () => setSheetState(() => stay = 'H'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: _ChoicePill(
-                            label: 'Day Scholar',
-                            selected: stay == 'D',
-                            onTap: () => setSheetState(() => stay = 'D'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    CuGroupedCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
-                      ),
-                      onTap: () => _pickCutoffTime(
-                        ctx,
-                        initial: cutoff,
-                        onSelected: (v) => setSheetState(() => cutoff = v),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.schedule_rounded,
-                            size: 18,
-                            color: CuPalette.blue(ctx),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Curfew / Bus Cutoff',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: CuPalette.label(ctx),
-                              ),
-                            ),
-                          ),
-                          Text(
-                            _formatCutoff(cutoff, use24Hour: use24),
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: CuPalette.secondaryLabel(ctx),
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
-                          ),
-                          if (cutoff != null) ...[
-                            const SizedBox(width: 6),
-                            GestureDetector(
-                              onTap: () => setSheetState(() => cutoff = null),
-                              child: Icon(
-                                Icons.close_rounded,
-                                size: 17,
-                                color: CuPalette.tertiaryLabel(ctx),
-                              ),
-                            ),
-                          ],
-                        ],
+                        suffixIcon: Icon(Icons.edit_outlined, size: 18),
                       ),
                     ),
                     const SizedBox(height: 10),
                     SwitchListTile.adaptive(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      title: const Text(
-                        'Share room numbers',
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                      title: Text(
+                        'Share Classroom Codes',
                         style: TextStyle(
                           fontSize: 14.5,
                           fontWeight: FontWeight.w600,
+                          color: CuPalette.label(ctx),
                         ),
                       ),
                       subtitle: Text(
                         share
-                            ? 'Partner sees your room during classes'
-                            : 'Partner only sees "In class"',
+                            ? 'Shows exact room (e.g. C3-204) when busy'
+                            : 'Hidden — shows only "In class"',
                         style: TextStyle(
                           fontSize: 12,
                           color: CuPalette.secondaryLabel(ctx),
@@ -248,21 +175,18 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                       value: share,
                       onChanged: (v) => setSheetState(() => share = v),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     FilledButton(
                       onPressed: () async {
                         await ctrl.updateDuoProfile(
                           nickname: nickController.text,
-                          stayMode: stay,
-                          cutoffMin: cutoff,
-                          clearCutoff: cutoff == null,
                           shareRooms: share,
                         );
                         if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
                       },
                       child: const Text('Save Changes'),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     TextButton(
                       onPressed: () async {
                         final confirm = await showDialog<bool>(
@@ -342,7 +266,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
         ],
       ),
       body: ListView(
-        padding: EdgeInsets.fromLTRB(16, 6, 16, bottomPad),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, bottomPad),
         children: [
           if (state.duoError != null && state.duoError!.isNotEmpty) ...[
             CuGroupedCard(
@@ -379,7 +303,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
             const SizedBox(height: 12),
           ],
           if (!duo.isPaired)
-            _buildUnpairedView(context, state, ctrl, duo, use24)
+            _buildUnpairedView(context, state, ctrl, duo)
           else
             _buildPairedView(context, state, duo, now, use24),
         ],
@@ -392,116 +316,104 @@ class _DuoPageState extends ConsumerState<DuoPage> {
     AppState state,
     AppController ctrl,
     DuoLinkState duo,
-    bool use24,
   ) {
     final activeCode = duo.validActiveCode;
-    final blue = CuPalette.blue(context);
+    final primary = Theme.of(context).colorScheme.primary;
     final green = CuPalette.green(context);
+    final isDark = CuPalette.isDark(context);
+    final myInitial = _initialFor(
+      _nickCtrl.text.isNotEmpty ? _nickCtrl.text : ctrl.defaultDuoNickname,
+    );
+    final reduced = isReducedMotion(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Compact Connected-Orb Visual Hero
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 18),
+          child: Column(
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                decoration: BoxDecoration(
+                  color: primary.withValues(alpha: isDark ? 0.18 : 0.10),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  'PRIVATE 1-TO-1 SCHEDULE SYNC',
+                  style: CuType.kicker.copyWith(
+                    fontSize: 10.5,
+                    letterSpacing: 0.7,
+                    color: primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Link timetables for live free status, common breaks, and joint bunks.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.32,
+                  color: CuPalette.secondaryLabel(context),
+                ),
+              ),
+              const SizedBox(height: 22),
+              _UnpairedOrbConnector(
+                myInitial: myInitial,
+                activeLabel:
+                    activeCode != null ? 'Waiting for partner' : 'Ready to pair',
+                activeColor: activeCode != null ? green : primary,
+              ),
+            ],
+          ),
+        ),
+
+        // Card 1 — Your Profile (Compact & Clean)
         CuGroupedCard(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'PRIVATE 1-TO-1 SCHEDULE SYNC',
-                style: CuType.kicker.copyWith(color: blue),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Pair with one friend to see live free status, common breaks, and the best lecture to skip together.',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.32,
+                'YOUR PROFILE',
+                style: CuType.kicker.copyWith(
                   color: CuPalette.secondaryLabel(context),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
               TextField(
                 controller: _nickCtrl,
                 maxLength: 32,
+                onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
-                  labelText: 'Your nickname',
+                  labelText: 'Your Nickname',
                   counterText: '',
+                  suffixIcon: Icon(Icons.edit_outlined, size: 18),
                 ),
               ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _ChoicePill(
-                      label: 'Hostel',
-                      selected: _stayMode == 'H',
-                      onTap: () => setState(() => _stayMode = 'H'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _ChoicePill(
-                      label: 'Day Scholar',
-                      selected: _stayMode == 'D',
-                      onTap: () => setState(() => _stayMode = 'D'),
-                    ),
-                  ),
-                ],
+              const SizedBox(height: 8),
+              Divider(
+                height: 0.6,
+                thickness: 0.6,
+                color: Theme.of(context).dividerColor,
               ),
-              const SizedBox(height: 12),
-              InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => _pickCutoffTime(
-                  context,
-                  initial: _cutoffMin,
-                  onSelected: (v) => setState(() => _cutoffMin = v),
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 11,
-                  ),
-                  decoration: BoxDecoration(
-                    color: CuPalette.secondaryFill(context),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.schedule_rounded, size: 17, color: blue),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Curfew / Bus Cutoff (optional)',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: CuPalette.label(context),
-                          ),
-                        ),
-                      ),
-                      Text(
-                        _formatCutoff(_cutoffMin, use24Hour: use24),
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: CuPalette.secondaryLabel(context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Share room numbers',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                title: Text(
+                  'Share Classroom Codes',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: CuPalette.label(context),
+                  ),
                 ),
                 subtitle: Text(
                   _shareRooms
-                      ? 'Shows your classroom code when busy'
+                      ? 'Shows exact room (e.g. C3-204) when busy'
                       : 'Hidden — shows only "In class"',
                   style: TextStyle(
                     fontSize: 12,
@@ -516,122 +428,147 @@ class _DuoPageState extends ConsumerState<DuoPage> {
         ),
         const SizedBox(height: 14),
 
-        // Generate 6-digit code card
+        // Card 2 — Connect with Partner (Unified Segmented Switcher)
         CuGroupedCard(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Generate 6-Digit Code',
-                style: CuType.rowTitle.copyWith(color: CuPalette.label(context)),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Valid for 10 minutes. Zero UID or marks leave your device.',
-                style: TextStyle(
-                  fontSize: 12,
+                'CONNECT WITH PARTNER',
+                style: CuType.kicker.copyWith(
                   color: CuPalette.secondaryLabel(context),
                 ),
               ),
-              if (activeCode != null) ...[
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 14,
-                    horizontal: 16,
-                  ),
-                  decoration: BoxDecoration(
-                    color: green.withValues(
-                      alpha: CuPalette.isDark(context) ? 0.16 : 0.10,
-                    ),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    children: [
-                      SelectableText(
-                        activeCode.code.split('').join(' '),
-                        style: TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 2.5,
-                          color: CuPalette.label(context),
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      _CodeExpiryCountdown(expiresAt: activeCode.expiresAt),
-                      const SizedBox(height: 8),
-                      TextButton.icon(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: activeCode.code));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Code copied')),
-                          );
-                        },
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: const Text('Copy Code'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
               const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: state.duoBusy
-                    ? null
-                    : () => ctrl.generateDuoCode(
-                          nickname: _nickCtrl.text,
-                          stayMode: _stayMode,
-                          cutoffMin: _cutoffMin,
-                          shareRooms: _shareRooms,
-                        ),
-                icon: const Icon(Icons.key_rounded, size: 18),
-                label: Text(
-                  activeCode == null ? 'Generate 6-Digit Code' : 'Generate New Code',
-                ),
+              _SegmentedPairSwitcher(
+                selectedIndex: _pairTab,
+                onSelect: (idx) {
+                  if (_pairTab == idx) return;
+                  HapticFeedback.selectionClick();
+                  setState(() => _pairTab = idx);
+                },
               ),
+              const SizedBox(height: 16),
+              reduced
+                  ? (_pairTab == 0
+                      ? _buildGenerateCodeTab(context, state, ctrl, activeCode)
+                      : _buildEnterCodeTab(context, state, ctrl))
+                  : AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: _pairTab == 0
+                          ? _buildGenerateCodeTab(context, state, ctrl, activeCode)
+                          : _buildEnterCodeTab(context, state, ctrl),
+                    ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 12),
+        Text(
+          'Valid for 10 minutes · Zero UID or marks leave your device.',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 11.5,
+            color: CuPalette.tertiaryLabel(context),
+          ),
+        ),
+      ],
+    );
+  }
 
-        // Enter partner's code card
-        CuGroupedCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _buildGenerateCodeTab(
+    BuildContext context,
+    AppState state,
+    AppController ctrl,
+    DuoPairingCode? activeCode,
+  ) {
+    final green = CuPalette.green(context);
+    final digits = activeCode?.code.split('') ?? const <String>[];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (activeCode != null) ...[
+          _OtpDigitRow(
+            digits: digits,
+            accent: green,
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
             children: [
-              Text(
-                "Enter Partner's Code",
-                style: CuType.rowTitle.copyWith(color: CuPalette.label(context)),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _codeCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  hintText: '6-digit code',
-                  counterText: '',
+              _CodeExpiryCountdown(expiresAt: activeCode.expiresAt),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 ),
-              ),
-              const SizedBox(height: 10),
-              FilledButton(
-                onPressed: state.duoBusy
-                    ? null
-                    : () => ctrl.redeemDuoCode(
-                          code: _codeCtrl.text,
-                          nickname: _nickCtrl.text,
-                          stayMode: _stayMode,
-                          cutoffMin: _cutoffMin,
-                          shareRooms: _shareRooms,
-                        ),
-                child: const Text('Pair Duo'),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: activeCode.code));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Code copied')),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 15),
+                label: const Text(
+                  'Copy',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),
+          const SizedBox(height: 12),
+        ],
+        FilledButton.icon(
+          onPressed: state.duoBusy
+              ? null
+              : () => ctrl.generateDuoCode(
+                    nickname: _nickCtrl.text,
+                    shareRooms: _shareRooms,
+                  ),
+          icon: const Icon(Icons.key_rounded, size: 18),
+          label: Text(
+            activeCode == null ? 'Generate 6-Digit Code' : 'Generate New Code',
+          ),
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 13),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEnterCodeTab(
+    BuildContext context,
+    AppState state,
+    AppController ctrl,
+  ) {
+    final canPair = _codeCtrl.text.trim().length == 6 && !state.duoBusy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _OtpCodeInput(
+          controller: _codeCtrl,
+          focusNode: _codeFocus,
+        ),
+        const SizedBox(height: 14),
+        FilledButton(
+          onPressed: canPair
+              ? () => ctrl.redeemDuoCode(
+                    code: _codeCtrl.text,
+                    nickname: _nickCtrl.text,
+                    shareRooms: _shareRooms,
+                  )
+              : null,
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 13),
+          ),
+          child: const Text('Pair Duo'),
         ),
       ],
     );
@@ -650,7 +587,24 @@ class _DuoPageState extends ConsumerState<DuoPage> {
           state.snapshot?.timetable ?? const [],
           shareRooms: duo.myProfile?.shareRooms ?? false,
         );
-    final status = DuoEngine.resolvePartnerStatus(
+    final myNickname = duo.myProfile?.nickname ??
+        ref.read(appControllerProvider.notifier).defaultDuoNickname;
+    final myProfile = duo.myProfile ??
+        DuoMemberProfile.build(
+          userKey: duo.userKey,
+          nickname: myNickname,
+          stayMode: 'H',
+          shareRooms: false,
+          rawSlots: mySlots,
+        );
+
+    final myStatus = DuoEngine.resolvePartnerStatus(
+      now,
+      myProfile,
+      academicCalendar: state.academicCalendar,
+      use24Hour: use24,
+    );
+    final partnerStatus = DuoEngine.resolvePartnerStatus(
       now,
       partner,
       academicCalendar: state.academicCalendar,
@@ -662,11 +616,6 @@ class _DuoPageState extends ConsumerState<DuoPage> {
       partner.slots,
       academicCalendar: state.academicCalendar,
     );
-    final timeLeft = DuoEngine.computeTimeLeftToday(
-      now,
-      duo.myProfile?.cutoffMin,
-      partner.cutoffMin,
-    );
     final bestBunk = DuoEngine.findBestBunkTogether(
       targetWeekday: _bunkWeekday,
       mySlots: mySlots,
@@ -676,218 +625,162 @@ class _DuoPageState extends ConsumerState<DuoPage> {
       targetPercent: state.preferences.targetAttendance,
     );
 
-    final statusAccent = switch (status.kind) {
-      PartnerPresenceKind.holiday => CuPalette.green(context),
-      PartnerPresenceKind.freeNow => CuPalette.green(context),
-      PartnerPresenceKind.inClass => CuPalette.blue(context),
-      PartnerPresenceKind.doneForToday => CuPalette.secondaryLabel(context),
-    };
+    final primary = Theme.of(context).colorScheme.primary;
+    final green = CuPalette.green(context);
+    final myAccent = myStatus.isFree ? green : primary;
+    final partnerAccent = partnerStatus.isFree ? green : primary;
     final syncedLabel = duo.lastSyncedAt != null
         ? 'Synced ${DateFormat(use24 ? 'HH:mm' : 'h:mm a').format(duo.lastSyncedAt!)}'
         : 'Cached locally';
 
+    final meetupPillText = breaks.isHoliday
+        ? 'Campus Holiday'
+        : (breaks.nextMeetup == null
+            ? 'No break left'
+            : (breaks.nextMeetup!.isActiveNow
+                ? 'Free Now · ${DuoEngine.formatDuration(breaks.nextMeetup!.minutesRemaining)}'
+                : 'Next Meetup · ${DuoEngine.formatMinutes(breaks.nextMeetup!.startMin, use24Hour: use24)} · ${DuoEngine.formatDuration(breaks.nextMeetup!.durationMinutes)}'));
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Live Partner Status Hero
+        // Connected Dual-Ring Status Hero
         CuGroupedCard(
-          padding: const EdgeInsets.all(16),
-          borderColor: statusAccent.withValues(
-            alpha: CuPalette.isDark(context) ? 0.42 : 0.25,
-          ),
+          padding: const EdgeInsets.fromLTRB(14, 18, 14, 14),
+          borderColor: (breaks.nextMeetup?.isActiveNow == true || breaks.isHoliday)
+              ? green.withValues(alpha: CuPalette.isDark(context) ? 0.36 : 0.24)
+              : null,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Text(
-                      partner.nickname,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.4,
-                        color: CuPalette.label(context),
-                      ),
+                    child: _StatusAvatarColumn(
+                      initial: _initialFor(myNickname, fallback: 'Y'),
+                      name: 'You',
+                      statusText: myStatus.headline,
+                      accent: myAccent,
+                      isFree: myStatus.isFree,
                     ),
                   ),
-                  StatusPill(
-                    label: partner.stayMode == 'D' ? 'Day Scholar' : 'Hostel',
-                    color: statusAccent,
+                  Padding(
+                    padding: const EdgeInsets.only(top: 18),
+                    child: _PairedBridgeIcon(
+                      accent: breaks.nextMeetup?.isActiveNow == true ||
+                              breaks.isHoliday
+                          ? green
+                          : primary,
+                    ),
+                  ),
+                  Expanded(
+                    child: _StatusAvatarColumn(
+                      initial: _initialFor(partner.nickname, fallback: 'P'),
+                      name: partner.nickname,
+                      statusText: partnerStatus.headline,
+                      accent: partnerAccent,
+                      isFree: partnerStatus.isFree,
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                status.headline,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: statusAccent,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(height: 14),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
+                decoration: BoxDecoration(
+                  color: (breaks.nextMeetup != null || breaks.isHoliday
+                          ? green
+                          : CuPalette.secondaryLabel(context))
+                      .withValues(
+                    alpha: CuPalette.isDark(context) ? 0.16 : 0.10,
+                  ),
+                  borderRadius: BorderRadius.circular(999),
                 ),
-              ),
-              if (status.subline != null && status.subline!.isNotEmpty) ...[
-                const SizedBox(height: 3),
-                Text(
-                  status.subline!,
+                child: Text(
+                  meetupPillText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 13,
-                    color: CuPalette.secondaryLabel(context),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: breaks.nextMeetup != null || breaks.isHoliday
+                        ? green
+                        : CuPalette.secondaryLabel(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-              ],
-              if (status.workingSaturdayNote != null) ...[
+              ),
+              if (partnerStatus.workingSaturdayNote != null) ...[
                 const SizedBox(height: 8),
                 StatusPill(
-                  label: status.workingSaturdayNote!,
-                  color: CuPalette.blue(context),
+                  label: partnerStatus.workingSaturdayNote!,
+                  color: primary,
                 ),
               ],
               const SizedBox(height: 10),
               Text(
                 syncedLabel,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 11,
                   color: CuPalette.tertiaryLabel(context),
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
 
-        // Curfew / Bus Countdown Pill
-        if (timeLeft != null) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: CuPalette.orange(context).withValues(
-                alpha: CuPalette.isDark(context) ? 0.16 : 0.10,
-              ),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  Icons.timelapse_rounded,
-                  size: 18,
-                  color: CuPalette.orange(context),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Time left together today · ${DuoEngine.formatDuration(timeLeft.remainingMinutes)}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: CuPalette.orange(context),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-                Text(
-                  DuoEngine.formatMinutes(
-                    timeLeft.effectiveCutoffMin,
-                    use24Hour: use24,
-                  ),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: CuPalette.secondaryLabel(context),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-
-        // Common Breaks & Next Meetup Strip
+        // Common Breaks Today Card (Timeline-style list)
         CuGroupedCard(
           padding: const EdgeInsets.all(15),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'COMMON BREAKS & NEXT MEETUP',
+                'COMMON BREAKS TODAY',
                 style: CuType.kicker.copyWith(
                   color: CuPalette.secondaryLabel(context),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               if (breaks.isHoliday)
-                Text(
-                  'Campus Holiday · ${breaks.holidayTitle ?? 'Free all day'}',
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                    color: CuPalette.green(context),
-                  ),
+                Row(
+                  children: [
+                    Icon(Icons.celebration_rounded, size: 18, color: green),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Campus Holiday · ${breaks.holidayTitle ?? 'Free all day'}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: green,
+                        ),
+                      ),
+                    ),
+                  ],
                 )
               else if (breaks.windows.isEmpty)
                 Text(
-                  'No overlapping 20m+ free windows today.',
+                  'No overlapping 20m+ free windows remain today.',
                   style: TextStyle(
                     fontSize: 13,
                     color: CuPalette.secondaryLabel(context),
                   ),
                 )
-              else ...[
-                if (breaks.nextMeetup != null) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(11),
-                    decoration: BoxDecoration(
-                      color: CuPalette.green(context).withValues(
-                        alpha: CuPalette.isDark(context) ? 0.16 : 0.10,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      breaks.nextMeetup!.isActiveNow
-                          ? 'Free together now · ${DuoEngine.formatDuration(breaks.nextMeetup!.minutesRemaining)} left (${DuoEngine.formatMinutes(breaks.nextMeetup!.startMin, use24Hour: use24)} – ${DuoEngine.formatMinutes(breaks.nextMeetup!.endMin, use24Hour: use24)})'
-                          : 'Next meetup in ${DuoEngine.formatDuration(breaks.nextMeetup!.minutesUntilStart)} · ${DuoEngine.formatMinutes(breaks.nextMeetup!.startMin, use24Hour: use24)} – ${DuoEngine.formatMinutes(breaks.nextMeetup!.endMin, use24Hour: use24)}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: CuPalette.green(context),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                Wrap(
-                  spacing: 7,
-                  runSpacing: 7,
+              else
+                Column(
                   children: [
-                    for (final w in breaks.windows)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: CuPalette.secondaryFill(context),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${DuoEngine.formatMinutes(w.startMin, use24Hour: use24)} – ${DuoEngine.formatMinutes(w.endMin, use24Hour: use24)} (${DuoEngine.formatDuration(w.durationMinutes)})',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: CuPalette.label(context),
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
+                    for (var i = 0; i < breaks.windows.length; i++)
+                      _BreakTimelineRow(
+                        window: breaks.windows[i],
+                        isNext: identical(breaks.windows[i], breaks.nextMeetup),
+                        isLast: i == breaks.windows.length - 1,
+                        use24Hour: use24,
                       ),
                   ],
                 ),
-              ],
             ],
           ),
         ),
@@ -939,7 +832,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                           padding: const EdgeInsets.symmetric(vertical: 7),
                           decoration: BoxDecoration(
                             color: _bunkWeekday == i + 1
-                                ? CuPalette.blue(context)
+                                ? primary
                                 : CuPalette.secondaryFill(context),
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -950,7 +843,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                               color: _bunkWeekday == i + 1
-                                  ? Colors.white
+                                  ? Theme.of(context).colorScheme.onPrimary
                                   : CuPalette.label(context),
                             ),
                           ),
@@ -981,7 +874,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'New free window: ${DuoEngine.formatMinutes(bestBunk.windowStartMin, use24Hour: use24)} – ${DuoEngine.formatMinutes(bestBunk.windowEndMin, use24Hour: use24)} (${DuoEngine.formatDuration(bestBunk.resultingGapMinutes)})',
+                  'Unlocks ${DuoEngine.formatMinutes(bestBunk.windowStartMin, use24Hour: use24)} – ${DuoEngine.formatMinutes(bestBunk.windowEndMin, use24Hour: use24)} (${DuoEngine.formatDuration(bestBunk.resultingGapMinutes)})',
                   style: TextStyle(
                     fontSize: 12.5,
                     color: CuPalette.secondaryLabel(context),
@@ -994,19 +887,20 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                   runSpacing: 6,
                   children: [
                     StatusPill(
-                      label: '+${DuoEngine.formatDuration(bestBunk.extraMinutesGained)} gained',
-                      color: CuPalette.blue(context),
+                      label:
+                          '+${DuoEngine.formatDuration(bestBunk.extraMinutesGained)} gap',
+                      color: primary,
                     ),
                     StatusPill(
                       label: bestBunk.hasAttendanceData
                           ? (bestBunk.isAttendanceSafe
-                              ? 'Safe · ${bestBunk.projectedPercent!.toStringAsFixed(1)}%'
-                              : 'Below ${bestBunk.goalPercent.round()}% · ${bestBunk.projectedPercent!.toStringAsFixed(1)}%')
+                              ? '${bestBunk.projectedPercent!.toStringAsFixed(1)}% · Safe ≥ ${bestBunk.goalPercent.round()}%'
+                              : '${bestBunk.projectedPercent!.toStringAsFixed(1)}% · Below ${bestBunk.goalPercent.round()}%')
                           : 'No attendance record',
                       color: !bestBunk.hasAttendanceData
                           ? CuPalette.secondaryLabel(context)
                           : (bestBunk.isAttendanceSafe
-                              ? CuPalette.green(context)
+                              ? green
                               : CuPalette.orange(context)),
                     ),
                   ],
@@ -1020,37 +914,601 @@ class _DuoPageState extends ConsumerState<DuoPage> {
   }
 }
 
-class _ChoicePill extends StatelessWidget {
-  const _ChoicePill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
+class _UnpairedOrbConnector extends StatelessWidget {
+  const _UnpairedOrbConnector({
+    required this.myInitial,
+    required this.activeLabel,
+    required this.activeColor,
   });
 
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final String myInitial;
+  final String activeLabel;
+  final Color activeColor;
 
   @override
   Widget build(BuildContext context) {
-    final blue = CuPalette.blue(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? blue : CuPalette.secondaryFill(context),
-          borderRadius: BorderRadius.circular(11),
+    final isDark = CuPalette.isDark(context);
+    final primary = Theme.of(context).colorScheme.primary;
+    final cardSurface = Theme.of(context).cardTheme.color ??
+        (isDark ? CuPalette.darkCard : CuPalette.lightCard);
+    final dashedColor = CuPalette.tertiaryLabel(context);
+
+    return Column(
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Left filled ring — You
+            Column(
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: primary.withValues(alpha: isDark ? 0.22 : 0.12),
+                    border: Border.all(
+                      color: primary.withValues(alpha: isDark ? 0.65 : 0.45),
+                      width: 1.6,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    myInitial,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'You',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: CuPalette.label(context),
+                  ),
+                ),
+              ],
+            ),
+
+            // Connector wave + glowing centered link icon
+            SizedBox(
+              width: 108,
+              height: 64,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Container(
+                    height: 1.5,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          primary.withValues(alpha: 0.45),
+                          activeColor.withValues(alpha: 0.85),
+                          dashedColor.withValues(alpha: 0.35),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: activeColor.withValues(alpha: isDark ? 0.18 : 0.12),
+                    ),
+                  ),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: cardSurface,
+                      border: Border.all(
+                        color: activeColor.withValues(alpha: 0.65),
+                        width: 1.3,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: activeColor.withValues(alpha: isDark ? 0.32 : 0.20),
+                          blurRadius: 12,
+                        ),
+                      ],
+                    ),
+                    child: Icon(
+                      Icons.link_rounded,
+                      size: 18,
+                      color: activeColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Right dashed ring — Partner ?
+            Column(
+              children: [
+                CustomPaint(
+                  painter: _DashedCirclePainter(color: dashedColor),
+                  child: SizedBox(
+                    width: 64,
+                    height: 64,
+                    child: Center(
+                      child: Text(
+                        '?',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                          color: CuPalette.tertiaryLabel(context),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Partner',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: CuPalette.secondaryLabel(context),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
+        const SizedBox(height: 8),
+        Text(
+          activeLabel,
           style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: selected ? Colors.white : CuPalette.label(context),
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: activeColor,
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _DashedCirclePainter extends CustomPainter {
+  const _DashedCirclePainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.6
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (size.width / 2) - 1;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+    const dashCount = 16;
+    const step = (2 * math.pi) / dashCount;
+    const sweep = step * 0.52;
+    for (var i = 0; i < dashCount; i++) {
+      canvas.drawArc(rect, i * step, sweep, false, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedCirclePainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
+class _SegmentedPairSwitcher extends StatelessWidget {
+  const _SegmentedPairSwitcher({
+    required this.selectedIndex,
+    required this.onSelect,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+
+  static const _labels = ['Generate Code', "Enter Partner's Code"];
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
+    final reduced = isReducedMotion(context);
+    final thumbColor = isDark ? CuPalette.darkActiveThumb : CuPalette.lightCard;
+
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: CuPalette.secondaryFill(context),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Stack(
+        children: [
+          AnimatedAlign(
+            alignment:
+                selectedIndex == 0 ? Alignment.centerLeft : Alignment.centerRight,
+            duration: reduced
+                ? Duration.zero
+                : const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: FractionallySizedBox(
+              widthFactor: 0.5,
+              child: Container(
+                height: double.infinity,
+                decoration: BoxDecoration(
+                  color: thumbColor,
+                  borderRadius: BorderRadius.circular(9.5),
+                  boxShadow: isDark
+                      ? null
+                      : const [
+                          BoxShadow(
+                            color: Color(0x14000000),
+                            blurRadius: 4,
+                            offset: Offset(0, 1),
+                          ),
+                        ],
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              for (var i = 0; i < _labels.length; i++)
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelect(i),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Text(
+                            _labels[i],
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: selectedIndex == i
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: selectedIndex == i
+                                  ? CuPalette.label(context)
+                                  : CuPalette.secondaryLabel(context),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OtpDigitRow extends StatelessWidget {
+  const _OtpDigitRow({
+    required this.digits,
+    required this.accent,
+    this.activeIndex,
+  });
+
+  final List<String> digits;
+  final Color accent;
+  final int? activeIndex;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
+    final boxFill = CuPalette.secondaryFill(context)
+        .withValues(alpha: isDark ? 0.65 : 0.52);
+
+    return Row(
+      children: [
+        for (var i = 0; i < 6; i++) ...[
+          Expanded(
+            child: Container(
+              height: 50,
+              decoration: BoxDecoration(
+                color: boxFill,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: activeIndex == i
+                      ? accent
+                      : (i < digits.length
+                          ? accent.withValues(alpha: isDark ? 0.5 : 0.35)
+                          : Theme.of(context).dividerColor),
+                  width: activeIndex == i ? 1.6 : 0.8,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                i < digits.length ? digits[i] : '',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: CuPalette.label(context),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+          if (i < 5) const SizedBox(width: 7),
+        ],
+      ],
+    );
+  }
+}
+
+class _OtpCodeInput extends StatelessWidget {
+  const _OtpCodeInput({
+    required this.controller,
+    required this.focusNode,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final text = controller.text;
+    final digits = text.split('');
+    final activeIdx =
+        focusNode.hasFocus ? (digits.length < 6 ? digits.length : 5) : null;
+
+    return GestureDetector(
+      onTap: () => focusNode.requestFocus(),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          _OtpDigitRow(
+            digits: digits,
+            accent: primary,
+            activeIndex: activeIdx,
+          ),
+          Positioned.fill(
+            child: Opacity(
+              opacity: 0.0,
+              child: TextField(
+                key: const ValueKey('duo-otp-input'),
+                controller: controller,
+                focusNode: focusNode,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  counterText: '',
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusAvatarColumn extends StatelessWidget {
+  const _StatusAvatarColumn({
+    required this.initial,
+    required this.name,
+    required this.statusText,
+    required this.accent,
+    required this.isFree,
+  });
+
+  final String initial;
+  final String name;
+  final String statusText;
+  final Color accent;
+  final bool isFree;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
+    return Column(
+      children: [
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 58,
+              height: 58,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: accent.withValues(alpha: isDark ? 0.20 : 0.12),
+                border: Border.all(
+                  color: accent.withValues(alpha: isDark ? 0.65 : 0.45),
+                  width: 1.8,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                initial,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: accent,
+                ),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Theme.of(context).cardTheme.color ??
+                        (isDark ? CuPalette.darkCard : CuPalette.lightCard),
+                    width: 2,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w700,
+            color: CuPalette.label(context),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          statusText,
+          maxLines: 2,
+          textAlign: TextAlign.center,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: isFree ? FontWeight.w600 : FontWeight.w500,
+            color: isFree ? accent : CuPalette.secondaryLabel(context),
+            height: 1.25,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PairedBridgeIcon extends StatelessWidget {
+  const _PairedBridgeIcon({required this.accent});
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
+    return Container(
+      width: 30,
+      height: 30,
+      margin: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: accent.withValues(alpha: isDark ? 0.18 : 0.12),
+      ),
+      child: Icon(Icons.link_rounded, size: 17, color: accent),
+    );
+  }
+}
+
+class _BreakTimelineRow extends StatelessWidget {
+  const _BreakTimelineRow({
+    required this.window,
+    required this.isNext,
+    required this.isLast,
+    required this.use24Hour,
+  });
+
+  final CommonBreakWindow window;
+  final bool isNext;
+  final bool isLast;
+  final bool use24Hour;
+
+  @override
+  Widget build(BuildContext context) {
+    final green = CuPalette.green(context);
+    final dotColor = window.isActiveNow || isNext
+        ? green
+        : CuPalette.tertiaryLabel(context);
+    final range =
+        '${DuoEngine.formatMinutes(window.startMin, use24Hour: use24Hour)} – ${DuoEngine.formatMinutes(window.endMin, use24Hour: use24Hour)}';
+    final statusTag = window.isActiveNow
+        ? 'Now'
+        : (isNext ? 'Up next' : null);
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 18,
+            child: Column(
+              children: [
+                const SizedBox(height: 6),
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                if (!isLast)
+                  Expanded(
+                    child: Container(
+                      width: 1.4,
+                      margin: const EdgeInsets.symmetric(vertical: 3),
+                      color: Theme.of(context).dividerColor,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          range,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: window.isActiveNow || isNext
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: CuPalette.label(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        if (statusTag != null)
+                          Text(
+                            statusTag,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: green,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  StatusPill(
+                    label: DuoEngine.formatDuration(window.durationMinutes),
+                    color: window.isActiveNow || isNext
+                        ? green
+                        : CuPalette.secondaryLabel(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1084,25 +1542,27 @@ class _CodeExpiryCountdownState extends State<_CodeExpiryCountdown> {
   @override
   Widget build(BuildContext context) {
     final diff = widget.expiresAt.difference(DateTime.now());
-    if (diff.isNegative || diff.inSeconds <= 0) {
-      return Text(
-        'Expired',
+    final expired = diff.isNegative || diff.inSeconds <= 0;
+    final color = expired ? CuPalette.red(context) : CuPalette.green(context);
+    final isDark = CuPalette.isDark(context);
+    final label = expired
+        ? 'Expired'
+        : 'Expires in ${diff.inMinutes}:${(diff.inSeconds % 60).toString().padLeft(2, '0')}';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: isDark ? 0.16 : 0.10),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
         style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: CuPalette.red(context),
+          color: color,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
-      );
-    }
-    final m = diff.inMinutes;
-    final s = (diff.inSeconds % 60).toString().padLeft(2, '0');
-    return Text(
-      'Expires in $m:$s',
-      style: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        color: CuPalette.green(context),
-        fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
   }

@@ -2721,32 +2721,25 @@ class AppController extends StateNotifier<AppState> {
   DuoMemberProfile _buildMyDuoProfile({
     required String userKey,
     String? nicknameOverride,
-    String? stayModeOverride,
-    int? cutoffMinOverride,
-    bool clearCutoff = false,
     bool? shareRoomsOverride,
     List<TimetableSlot>? timetableOverride,
   }) {
     final prev = state.duoState.myProfile;
     final nickname = nicknameOverride ?? defaultDuoNickname;
-    final stayMode = stayModeOverride ??
-        prev?.stayMode ??
-        (state.preferences.isDayScholar ? 'D' : 'H');
     final shareRooms = shareRoomsOverride ?? prev?.shareRooms ?? false;
-    final cutoffMin = clearCutoff
-        ? null
-        : (cutoffMinOverride ?? prev?.cutoffMin);
     final slots = DuoMemberProfile.slotsFromTimetable(
       timetableOverride ?? state.snapshot?.timetable ?? const [],
       shareRooms: shareRooms,
     );
+    // Keep silent schema defaults (`stayMode: 'H'`, `cutoffMin: null`) so
+    // `firestore.rules` and existing `duos/{duoId}` docs remain 100% valid.
     return DuoMemberProfile.build(
       userKey: userKey,
       nickname: nickname,
-      stayMode: stayMode,
+      stayMode: 'H',
       shareRooms: shareRooms,
       rawSlots: slots,
-      cutoffMin: cutoffMin,
+      cutoffMin: null,
     );
   }
 
@@ -2783,8 +2776,6 @@ class AppController extends StateNotifier<AppState> {
 
   Future<DuoPairingCode?> generateDuoCode({
     required String nickname,
-    required String stayMode,
-    int? cutoffMin,
     required bool shareRooms,
   }) async {
     final uid = _activeDuoUid;
@@ -2796,9 +2787,6 @@ class AppController extends StateNotifier<AppState> {
     final profile = _buildMyDuoProfile(
       userKey: userKey,
       nicknameOverride: nickname,
-      stayModeOverride: stayMode,
-      cutoffMinOverride: cutoffMin,
-      clearCutoff: cutoffMin == null,
       shareRoomsOverride: shareRooms,
     );
     state = state.copyWith(duoBusy: true, clearDuoError: true);
@@ -2817,8 +2805,6 @@ class AppController extends StateNotifier<AppState> {
   Future<bool> redeemDuoCode({
     required String code,
     required String nickname,
-    required String stayMode,
-    int? cutoffMin,
     required bool shareRooms,
   }) async {
     final uid = _activeDuoUid;
@@ -2830,9 +2816,6 @@ class AppController extends StateNotifier<AppState> {
     final profile = _buildMyDuoProfile(
       userKey: userKey,
       nicknameOverride: nickname,
-      stayModeOverride: stayMode,
-      cutoffMinOverride: cutoffMin,
-      clearCutoff: cutoffMin == null,
       shareRoomsOverride: shareRooms,
     );
     state = state.copyWith(duoBusy: true, clearDuoError: true);
@@ -2850,9 +2833,6 @@ class AppController extends StateNotifier<AppState> {
 
   Future<void> updateDuoProfile({
     required String nickname,
-    required String stayMode,
-    int? cutoffMin,
-    bool clearCutoff = false,
     required bool shareRooms,
   }) async {
     final uid = _activeDuoUid;
@@ -2861,9 +2841,6 @@ class AppController extends StateNotifier<AppState> {
     final profile = _buildMyDuoProfile(
       userKey: userKey,
       nicknameOverride: nickname,
-      stayModeOverride: stayMode,
-      cutoffMinOverride: cutoffMin,
-      clearCutoff: clearCutoff,
       shareRoomsOverride: shareRooms,
     );
     state = state.copyWith(duoBusy: true, clearDuoError: true);

@@ -370,19 +370,6 @@ class CommonBreaksResult {
   final String? workingSaturdayNote;
 }
 
-class TimeLeftTodayResult {
-  const TimeLeftTodayResult({
-    required this.effectiveCutoffMin,
-    required this.remainingMinutes,
-    required this.source,
-  });
-
-  final int effectiveCutoffMin;
-  final int remainingMinutes;
-  /// One of `'mine'`, `'partner'`, or `'both'`.
-  final String source;
-}
-
 class BunkTogetherSuggestion {
   const BunkTogetherSuggestion({
     required this.slot,
@@ -630,43 +617,6 @@ class DuoEngine {
       windows: windows,
       nextMeetup: nextMeetup,
       workingSaturdayNote: wsNote,
-    );
-  }
-
-  /// Computes remaining time today before `min(myCutoffMin, partnerCutoffMin)`.
-  static TimeLeftTodayResult? computeTimeLeftToday(
-    DateTime now,
-    int? myCutoffMin,
-    int? partnerCutoffMin,
-  ) {
-    if (myCutoffMin == null && partnerCutoffMin == null) return null;
-    final int eff;
-    final String source;
-    if (myCutoffMin != null && partnerCutoffMin != null) {
-      if (myCutoffMin < partnerCutoffMin) {
-        eff = myCutoffMin;
-        source = 'mine';
-      } else if (partnerCutoffMin < myCutoffMin) {
-        eff = partnerCutoffMin;
-        source = 'partner';
-      } else {
-        eff = myCutoffMin;
-        source = 'both';
-      }
-    } else if (myCutoffMin != null) {
-      eff = myCutoffMin;
-      source = 'mine';
-    } else {
-      eff = partnerCutoffMin!;
-      source = 'partner';
-    }
-    final nowMin = now.hour * 60 + now.minute;
-    final remaining = eff - nowMin;
-    if (remaining <= 0) return null;
-    return TimeLeftTodayResult(
-      effectiveCutoffMin: eff,
-      remainingMinutes: remaining,
-      source: source,
     );
   }
 

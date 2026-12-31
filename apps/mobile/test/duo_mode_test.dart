@@ -327,28 +327,20 @@ void main() {
       expect(holBreaks.holidayTitle, 'Republic Day');
     });
 
-    test('computes effective cutoff time left today', () {
-      // Mine 8:30 PM (1230), partner 4:40 PM (1000) => min = 1000
-      final res = DuoEngine.computeTimeLeftToday(
-        DateTime(2027, 1, 4, 14, 40),
-        1230,
-        1000,
+    test('keeps backward-compatible silent defaults stayMode=H and cutoffMin=null', () {
+      final profile = DuoMemberProfile.build(
+        userKey: computeUserKey('U_COMPAT'),
+        nickname: 'Alex',
+        stayMode: 'H',
+        shareRooms: false,
+        rawSlots: const [],
+        cutoffMin: null,
       );
-      expect(res, isNotNull);
-      expect(res!.effectiveCutoffMin, 1000);
-      expect(res.remainingMinutes, 120);
-      expect(res.source, 'partner');
-
-      // Past cutoff -> null
-      expect(
-        DuoEngine.computeTimeLeftToday(DateTime(2027, 1, 4, 17, 0), 1230, 1000),
-        isNull,
-      );
-      // Neither set -> null
-      expect(
-        DuoEngine.computeTimeLeftToday(DateTime(2027, 1, 4, 12, 0), null, null),
-        isNull,
-      );
+      final map = profile.toFirestoreMap(updatedAtValue: 'ts');
+      expect(map['stayMode'], 'H');
+      expect(map['cutoffMin'], isNull);
+      expect(map['shareRooms'], isFalse);
+      expect(map['slots'], isEmpty);
     });
 
     test('findBestBunkTogether excludes labs by default and flags 75% safety', () {
@@ -478,7 +470,7 @@ void main() {
   });
 
   group('DuoPage & DashboardPage widget tests', () {
-    testWidgets('/duo renders unpaired setup and hides Home Duo card', (tester) async {
+    testWidgets('/duo unpaired renders connected-orb hero, segmented tabs & no curfew/stay UI', (tester) async {
       final snap = _makeSnapshot();
       final ctrl = _TestDuoAppController(
         AppState(
@@ -503,8 +495,47 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Duo Mode'), findsOneWidget);
-      expect(find.text('Generate 6-Digit Code'), findsWidgets);
-      expect(find.text("Enter Partner's Code"), findsOneWidget);
+      expect(find.text('PRIVATE 1-TO-1 SCHEDULE SYNC'), findsOneWidget);
+      expect(find.text('Ready to pair'), findsOneWidget);
+      expect(find.text('Share Classroom Codes'), findsOneWidget);
+      expect(find.text('Hostel'), findsNothing);
+      expect(find.text('Day Scholar'), findsNothing);
+      expect(find.textContaining('Curfew'), findsNothing);
+
+      // Starts on Generate Code tab.
+      expect(find.text('Generate Code'), findsOneWidget);
+      expect(find.text('Generate 6-Digit Code'), findsOneWidget);
+      expect(find.text('Pair Duo'), findsNothing);
+
+      // Switch to Enter Partner's Code tab.
+      await tester.tap(find.text("Enter Partner's Code"));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('duo-otp-input')), findsOneWidget);
+      expect(find.text('Pair Duo'), findsOneWidget);
+
+      // Also verify Light Mode renders cleanly without errors.
+      final lightCtrl = _TestDuoAppController(
+        AppState(
+          isInitialized: true,
+          snapshot: snap,
+          academicCalendar: even2027,
+        ),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('duo-unpaired-light'),
+          overrides: [appControllerProvider.overrideWith((_) => lightCtrl)],
+          child: MaterialApp(
+            theme: CuTheme.light(),
+            home: const MediaQuery(
+              data: MediaQueryData(size: Size(360, 800), disableAnimations: true),
+              child: DuoPage(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Ready to pair'), findsOneWidget);
 
       final homeCtrl = _TestDuoAppController(
         AppState(
@@ -530,7 +561,7 @@ void main() {
       expect(find.byKey(const ValueKey('home-duo-live-card')), findsNothing);
     });
 
-    testWidgets('/duo renders paired view and Home shows Duo Live Card', (tester) async {
+    testWidgets('/duo renders paired dual-ring hero without curfew and Home shows Duo Live Card', (tester) async {
       final snap = _makeSnapshot();
       final kMe = computeUserKey('22BCS99999');
       final kPartner = computeUserKey('PARTNER_1');
@@ -538,7 +569,7 @@ void main() {
         userKey: kMe,
         nickname: 'Alex',
         stayMode: 'H',
-        cutoffMin: 1230,
+        cutoffMin: null,
         shareRooms: false,
         rawSlots: const [
           DuoSlot(weekday: 1, startMin: 570, endMin: 630, label: 'Algorithms', isLab: false),
@@ -548,7 +579,7 @@ void main() {
         userKey: kPartner,
         nickname: 'Sam',
         stayMode: 'H',
-        cutoffMin: 1000,
+        cutoffMin: null,
         shareRooms: true,
         rawSlots: const [
           DuoSlot(weekday: 1, startMin: 570, endMin: 630, room: 'C3-204', label: 'DBMS', isLab: false),
@@ -585,10 +616,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('You'), findsOneWidget);
       expect(find.text('Sam'), findsOneWidget);
       expect(find.text('In C3-204 · Free in 44m'), findsOneWidget);
-      expect(find.textContaining('Time left together today'), findsOneWidget);
+      expect(find.textContaining('Next Meetup'), findsOneWidget);
+      expect(find.text('COMMON BREAKS TODAY'), findsOneWidget);
       expect(find.text('BUNK TOGETHER FINDER'), findsOneWidget);
+      expect(find.textContaining('Time left together today'), findsNothing);
 
       final homeCtrl = _TestDuoAppController(
         AppState(
@@ -610,7 +644,7 @@ void main() {
           key: const ValueKey('home-paired'),
           overrides: [appControllerProvider.overrideWith((_) => homeCtrl)],
           child: MaterialApp(
-            theme: CuTheme.amoled(),
+            theme: CuTheme.light(),
             home: MediaQuery(
               data: const MediaQueryData(size: Size(390, 844), disableAnimations: true),
               child: DashboardPage(nowOverride: DateTime(2027, 1, 4, 9, 46)),
@@ -620,7 +654,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('home-duo-live-card')), findsOneWidget);
-      expect(find.textContaining('Sam · In C3-204'), findsOneWidget);
+      expect(find.text('Sam'), findsOneWidget);
+      expect(find.text('In C3-204 · Free in 44m'), findsOneWidget);
     });
   });
 }

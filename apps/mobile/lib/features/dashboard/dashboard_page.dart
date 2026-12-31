@@ -1221,67 +1221,121 @@ class _HomeDuoLiveCard extends StatelessWidget {
       partner.slots,
       academicCalendar: academicCalendar,
     );
-    final accent = status.isFree
-        ? CuPalette.green(context)
-        : CuPalette.blue(context);
-    final breakLabel = breaks.isHoliday
-        ? 'Free all day'
+    final primary = Theme.of(context).colorScheme.primary;
+    final green = CuPalette.green(context);
+    final isDark = CuPalette.isDark(context);
+    final accent = status.isFree ? green : primary;
+    final breakPill = breaks.isHoliday
+        ? 'Holiday'
         : (breaks.nextMeetup == null
-            ? 'No common break left today'
+            ? 'No break'
             : (breaks.nextMeetup!.isActiveNow
-                ? 'Free together · ${DuoEngine.formatDuration(breaks.nextMeetup!.minutesRemaining)} left'
-                : 'Next break ${DuoEngine.formatMinutes(breaks.nextMeetup!.startMin, use24Hour: use24Hour)}'));
+                ? 'Now · ${DuoEngine.formatDuration(breaks.nextMeetup!.minutesRemaining)}'
+                : DuoEngine.formatMinutes(
+                    breaks.nextMeetup!.startMin,
+                    use24Hour: use24Hour,
+                  )));
+    final cardSurface = Theme.of(context).cardTheme.color ??
+        (isDark ? CuPalette.darkCard : CuPalette.lightCard);
+    final hasBreak = breaks.isHoliday || breaks.nextMeetup != null;
 
     return CuGroupedCard(
       key: const ValueKey('home-duo-live-card'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      borderColor: accent.withValues(
-        alpha: CuPalette.isDark(context) ? 0.35 : 0.22,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      borderColor: accent.withValues(alpha: isDark ? 0.34 : 0.22),
       onTap: onTap,
       child: Row(
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: accent.withValues(
-                alpha: CuPalette.isDark(context) ? 0.20 : 0.12,
-              ),
-              borderRadius: BorderRadius.circular(10),
+          // Connected dual mini-orbs matching /duo hero aesthetic
+          SizedBox(
+            width: 44,
+            height: 28,
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: primary.withValues(alpha: isDark ? 0.22 : 0.14),
+                    border: Border.all(
+                      color: primary.withValues(alpha: 0.55),
+                      width: 1.2,
+                    ),
+                  ),
+                  child: Icon(Icons.person_rounded, size: 14, color: primary),
+                ),
+                Positioned(
+                  left: 16,
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: cardSurface,
+                      border: Border.all(color: cardSurface, width: 1.6),
+                    ),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: accent.withValues(alpha: isDark ? 0.24 : 0.14),
+                        border: Border.all(color: accent, width: 1.3),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-            child: Icon(Icons.group_rounded, color: accent, size: 20),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${partner.nickname} · ${status.headline}',
+                  partner.nickname,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
                     color: CuPalette.label(context),
-                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 1.5),
                 Text(
-                  breakLabel,
+                  status.headline,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
-                    color: CuPalette.secondaryLabel(context),
+                    fontWeight: status.isFree ? FontWeight.w600 : FontWeight.w500,
+                    color: status.isFree
+                        ? green
+                        : CuPalette.secondaryLabel(context),
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          StatusPill(
+            label: breakPill,
+            color: hasBreak ? green : CuPalette.secondaryLabel(context),
+          ),
+          const SizedBox(width: 4),
           Icon(
             Icons.chevron_right_rounded,
             size: 18,
