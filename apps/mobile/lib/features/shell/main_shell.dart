@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -45,25 +46,21 @@ class _MainShellState extends ConsumerState<MainShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       _pausedAt = DateTime.now();
-    } else if (state == AppLifecycleState.resumed && _pausedAt != null) {
-      final elapsed = DateTime.now().difference(_pausedAt!);
-      _pausedAt = null;
-      final appState = ref.read(appControllerProvider);
-      if (elapsed >= _lockGraceWindow &&
-          appState.preferences.biometricLockEnabled &&
-          appState.hasSession) {
-        ref.read(appControllerProvider.notifier).setUnlocked(false);
+    } else if (state == AppLifecycleState.resumed) {
+      final ctrl = ref.read(appControllerProvider.notifier);
+      // Lightweight Remote Config refresh (throttled >= 60s, zero CUIMS sync).
+      unawaited(ctrl.refreshRemoteConfigOnly());
+      if (_pausedAt != null) {
+        final elapsed = DateTime.now().difference(_pausedAt!);
+        _pausedAt = null;
+        final appState = ref.read(appControllerProvider);
+        if (elapsed >= _lockGraceWindow &&
+            appState.preferences.biometricLockEnabled &&
+            appState.hasSession) {
+          ctrl.setUnlocked(false);
+        }
       }
     }
-  }
-
-  static bool _isSilentCooldownMessage(String? msg) {
-    if (msg == null || msg.isEmpty) return false;
-    final low = msg.toLowerCase();
-    return low.contains('recently synced') ||
-        low.contains('please wait') ||
-        low.contains('rate limit') ||
-        low.contains('cooldown');
   }
 
   @override
@@ -73,7 +70,6 @@ class _MainShellState extends ConsumerState<MainShell>
       return const BiometricLockOverlay();
     }
     final badges = state.unreadAlertsCount + state.unreadNoticesCount;
-    final ctrl = ref.read(appControllerProvider.notifier);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final currentIndex = widget.navigationShell.currentIndex;
     if (_lastIndex != currentIndex) {
@@ -81,111 +77,11 @@ class _MainShellState extends ConsumerState<MainShell>
       _tabFadeKey += 1;
     }
     final reduced = isReducedMotion(context);
-    final visibleError =
-        _isSilentCooldownMessage(state.errorMessage) ? null : state.errorMessage;
 
+    // Zero top error/warning banners: pages always stay flush at top offset.
     return Scaffold(
-      body: Column(
+      body: Stack(
         children: [
-          if (!state.isSyncing && visibleError != null)
-            SafeArea(
-              bottom: false,
-              child: Container(
-                width: double.infinity,
-                color: CuPalette.red(context).withValues(alpha: 0.12),
-                padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.error_outline_rounded,
-                      size: 16,
-                      color: CuPalette.red(context),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        visibleError,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CuPalette.red(context),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    if (visibleError.toLowerCase().contains('session expired'))
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          foregroundColor: CuPalette.red(context),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: () {
-                          ctrl.dismissError();
-                          context.push('/login');
-                        },
-                        child: const Text('Sign in'),
-                      ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: ctrl.dismissError,
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 16,
-                        color: CuPalette.red(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          if (!state.isSyncing &&
-              visibleError == null &&
-              state.syncWarnings.isNotEmpty)
-            SafeArea(
-              bottom: false,
-              child: Container(
-                width: double.infinity,
-                color: CuPalette.orange(context).withValues(alpha: 0.12),
-                padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.warning_amber_rounded,
-                      size: 16,
-                      color: CuPalette.orange(context),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        state.syncWarnings.length == 1
-                            ? state.syncWarnings.first
-                            : '${state.syncWarnings.length} sections kept cached: ${state.syncWarnings.first}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CuPalette.orange(context),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: ctrl.dismissSyncWarnings,
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 16,
-                        color: CuPalette.orange(context),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          Expanded(
-            child: Stack(
-              children: [
                 reduced
                     ? widget.navigationShell
                     : TweenAnimationBuilder<double>(
@@ -252,9 +148,6 @@ class _MainShellState extends ConsumerState<MainShell>
                           ],
                         ),
                 ),
-              ],
-            ),
-          ),
         ],
       ),
     );

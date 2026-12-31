@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_remote_config/firebase_remote_config.dart';
@@ -274,7 +275,10 @@ class RemoteConfigDataResolver {
   }
 }
 
-/// Manages Firebase Remote Config fetching, defaults, and dismissed banner IDs.
+typedef RemoteConfigUpdateListener = void Function(RemoteConfigSnapshot snapshot);
+
+/// Manages Firebase Remote Config fetching, real-time `onConfigUpdated` updates,
+/// defaults, and dismissed banner IDs.
 class RemoteConfigService {
   RemoteConfigService._();
   static final RemoteConfigService instance = RemoteConfigService._();
@@ -293,9 +297,75 @@ class RemoteConfigService {
   Set<String> _dismissedBannerIds = {};
   File? _dismissedFile;
   bool _dismissedLoaded = false;
+  StreamSubscription<RemoteConfigUpdate>? _updateSub;
+  RemoteConfigUpdateListener? _updateListener;
 
   RemoteConfigSnapshot get current => _current;
   Set<String> get dismissedBannerIds => Set.unmodifiable(_dismissedBannerIds);
+
+  /// Registers the active listener notified immediately on every Remote Config
+  /// fetch or real-time `onConfigUpdated` push.
+  void setUpdateListener(RemoteConfigUpdateListener? listener) {
+    _updateListener = listener;
+  }
+
+  RemoteConfigSnapshot _readSnapshot(FirebaseRemoteConfig rc) =>
+      RemoteConfigSnapshot(
+        messMenuJson: rc.getString(keyMessMenu),
+        campusContactsJson: rc.getString(keyCampusContacts),
+        banner: HomeBannerConfig.tryParse(rc.getString(keyHomeBanner)),
+        update: AppUpdateConfig.tryParse(rc.getString(keyAppUpdate)),
+        flags: FeatureFlagsConfig.tryParse(rc.getString(keyFeatureFlags)),
+      );
+
+  /// Starts listening to Firebase Remote Config real-time updates (Spark Free Plan).
+  /// Safely no-ops when Firebase is unavailable and guards flaky networks.
+  void startRealtimeListener() {
+    if (_updateSub != null || !FirebaseBootstrap.isAvailable) return;
+    try {
+      final rc = FirebaseRemoteConfig.instance;
+      _updateSub = rc.onConfigUpdated.listen(
+        (RemoteConfigUpdate event) async {
+          try {
+            await rc.activate();
+            _current = _readSnapshot(rc);
+            _updateListener?.call(_current);
+          } catch (e) {
+            if (kDebugMode) {
+              debugPrint(
+                '[RemoteConfigService] real-time activate skipped: $e',
+              );
+            }
+          }
+        },
+        onError: (Object error) {
+          if (kDebugMode) {
+            debugPrint(
+              '[RemoteConfigService] onConfigUpdated stream error: $error',
+            );
+          }
+        },
+      );
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint(
+          '[RemoteConfigService] onConfigUpdated subscribe skipped: $e',
+        );
+      }
+    }
+  }
+
+  void disposeRealtimeListener() {
+    _updateSub?.cancel();
+    _updateSub = null;
+  }
+
+  /// Injects a simulated real-time config push strictly for unit/widget tests.
+  @visibleForTesting
+  void emitRealtimeSnapshotForTest(RemoteConfigSnapshot snapshot) {
+    _current = snapshot;
+    _updateListener?.call(snapshot);
+  }
 
   Future<void> _ensureDismissedFile() async {
     if (_dismissedLoaded) return;
@@ -371,13 +441,9 @@ class RemoteConfigService {
           ),
         );
       }
-      _current = RemoteConfigSnapshot(
-        messMenuJson: rc.getString(keyMessMenu),
-        campusContactsJson: rc.getString(keyCampusContacts),
-        banner: HomeBannerConfig.tryParse(rc.getString(keyHomeBanner)),
-        update: AppUpdateConfig.tryParse(rc.getString(keyAppUpdate)),
-        flags: FeatureFlagsConfig.tryParse(rc.getString(keyFeatureFlags)),
-      );
+      _current = _readSnapshot(rc);
+      _updateListener?.call(_current);
+      startRealtimeListener();
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[RemoteConfigService] fetch skipped (fallback kept): $e');

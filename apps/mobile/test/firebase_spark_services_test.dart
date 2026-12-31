@@ -4,6 +4,7 @@ import 'package:cu_pulse/core/services/firebase_bootstrap.dart';
 import 'package:cu_pulse/core/services/remote_config_service.dart';
 import 'package:cu_pulse/core/state/app_controller.dart';
 import 'package:cu_pulse/features/dashboard/dashboard_page.dart';
+import 'package:cu_pulse/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -286,4 +287,119 @@ void main() {
     expect(find.text('Campus Advisory'), findsNothing);
     expect(find.text('Update Available'), findsOneWidget);
   });
+
+  testWidgets('MainShell renders zero top error/warning banners and keeps Home header offset fixed', (tester) async {
+    final baseSnap = AcademicSnapshot(
+      portalId: 'cuims_mohali',
+      fetchedAt: DateTime(2026, 12, 31, 10, 0),
+      profile: const StudentProfile(uid: '23BCS00001', name: 'Sample User'),
+    );
+
+    final cleanCtrl = _TestBannerController(
+      AppState(isInitialized: true, snapshot: baseSnap),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('shell-clean'),
+        overrides: [appControllerProvider.overrideWith((_) => cleanCtrl)],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final baselineTopY = tester.getTopLeft(find.text('Home').first).dy;
+
+    final warnCtrl = _TestBannerController(
+      AppState(
+        isInitialized: true,
+        snapshot: baseSnap,
+        errorMessage: 'CUIMS returned an error page',
+        syncWarnings: const [
+          'Timetable kept cached (CUIMS returned an error page)',
+          'Marks kept cached (timeout)',
+        ],
+      ),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('shell-warn'),
+        overrides: [appControllerProvider.overrideWith((_) => warnCtrl)],
+        child: const CuPulseApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.error_outline_rounded), findsNothing);
+    expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+    expect(find.textContaining('kept cached'), findsNothing);
+    expect(find.textContaining('error page'), findsNothing);
+    final warnedTopY = tester.getTopLeft(find.text('Home').first).dy;
+    expect(warnedTopY, equals(baselineTopY));
+  });
+
+  test('onConfigUpdated snapshot updates Home Banner and Mess Menu live without CUIMS sync', () {
+    var refreshSnapshotCalls = 0;
+    final ctrl = _RealtimeTrackingController(
+      AppState(
+        isInitialized: true,
+        snapshot: AcademicSnapshot(
+          portalId: 'cuims_mohali',
+          fetchedAt: DateTime(2026, 12, 31, 10, 0),
+          profile: const StudentProfile(uid: '23BCS00001', name: 'Sample User'),
+        ),
+      ),
+      onRefreshSnapshot: () => refreshSnapshotCalls++,
+    );
+    ctrl.attachRemoteConfigListenerForTest();
+
+    RemoteConfigService.instance.emitRealtimeSnapshotForTest(
+      const RemoteConfigSnapshot(
+        messMenuJson:
+            '{"version":1,"days":{"thursday":{"lunch":"Chole Kulche, Lassi"}}}',
+        banner: HomeBannerConfig(
+          id: 'live-b-1',
+          title: 'Live Advisory',
+          body: 'Updated instantly via Remote Config.',
+          route: '/notices',
+          tone: 'warning',
+          dismissible: true,
+        ),
+      ),
+    );
+
+    expect(ctrl.state.homeBanner?.id, 'live-b-1');
+    expect(ctrl.state.homeBanner?.title, 'Live Advisory');
+    expect(
+      ctrl.state.messMenu?.dayForKey('thursday')?.lunch.singleLineSummary,
+      'Chole Kulche, Lassi',
+    );
+    expect(refreshSnapshotCalls, 0);
+    expect(ctrl.state.isSyncing, isFalse);
+
+    RemoteConfigService.instance.setUpdateListener(null);
+    ctrl.dispose();
+  });
+}
+
+class _RealtimeTrackingController extends AppController {
+  _RealtimeTrackingController(AppState initial, {required this.onRefreshSnapshot}) {
+    state = initial;
+  }
+
+  final VoidCallback onRefreshSnapshot;
+
+  @override
+  Future<void> bootstrap({bool deferPostBootTasks = false}) async {}
+
+  @override
+  void runPostBootTasks() {}
+
+  @override
+  Future<void> refreshSnapshot({
+    bool bypassCooldown = false,
+    bool silent = false,
+    double progressBase = 0.0,
+    double progressSpan = 1.0,
+  }) async {
+    onRefreshSnapshot();
+  }
 }

@@ -330,6 +330,8 @@ class AppController extends StateNotifier<AppState> {
   }
 
   static const Duration kManualRefreshCooldown = Duration(seconds: 60);
+  static const Duration kRemoteConfigResumeThrottle = Duration(seconds: 60);
+  DateTime? _lastRcResumeFetchAt;
   static const Duration kBackgroundQueueSpacing = Duration(milliseconds: 4500);
   static const Duration kDailySectionTtl = Duration(hours: 24);
   /// Tier 1: High-change sections silently refreshed on every app start.
@@ -625,6 +627,10 @@ class AppController extends StateNotifier<AppState> {
       await NotificationService.instance.initialize();
       await BackgroundSyncService.initialize();
       await FirebaseBootstrap.initialize();
+      RemoteConfigService.instance.setUpdateListener(
+        _applyRemoteConfigSnapshot,
+      );
+      RemoteConfigService.instance.startRealtimeListener();
       final dismissedBanners =
           await RemoteConfigService.instance.loadDismissedBannerIds();
 
@@ -672,6 +678,8 @@ class AppController extends StateNotifier<AppState> {
   void runPostBootTasks() {
     final savedSnap = state.snapshot;
     final prefs = state.preferences;
+    RemoteConfigService.instance.setUpdateListener(_applyRemoteConfigSnapshot);
+    RemoteConfigService.instance.startRealtimeListener();
     unawaited(refreshRemoteConfig());
     unawaited(refreshMessMenu());
     unawaited(refreshCampusContacts());
@@ -2397,26 +2405,98 @@ class AppController extends StateNotifier<AppState> {
     return bytes;
   }
 
-  /// Fetches Firebase Remote Config (`mess_menu_json`, `campus_contacts_json`,
-  /// `home_banner_json`, `app_update_json`, `feature_flags_json`) safely.
-  Future<void> refreshRemoteConfig({bool force = false}) async {
-    final rcSnap = await RemoteConfigService.instance.fetchAndActivate(
-      force: force,
-    );
+  /// Attaches the real-time Remote Config callback (exposed for tests).
+  @visibleForTesting
+  void attachRemoteConfigListenerForTest() {
+    RemoteConfigService.instance.setUpdateListener(_applyRemoteConfigSnapshot);
+  }
+
+  /// Applies a freshly fetched or real-time `onConfigUpdated` snapshot
+  /// immediately to in-memory state + local cache without any CUIMS sync.
+  void _applyRemoteConfigSnapshot(RemoteConfigSnapshot rcSnap) {
     if (!mounted) return;
     final dismissed = RemoteConfigService.instance.dismissedBannerIds;
+    var nextPrefs = state.preferences;
+    WeeklyMessMenu? nextMess = state.messMenu;
+    CampusContactsDirectory? nextContacts = state.campusContacts;
+    var prefsDirty = false;
+
+    final rcMenu = RemoteConfigDataResolver.resolveMessMenu(
+      remoteConfigRaw: rcSnap.messMenuJson,
+    );
+    if (rcMenu != null && rcMenu.source == 'remote_config') {
+      nextMess = rcMenu.menu;
+      nextPrefs = nextPrefs.copyWith(
+        cachedMessMenuJson: rcMenu.rawJson,
+        messMenuFetchedAtIso: DateTime.now().toIso8601String(),
+      );
+      prefsDirty = true;
+    }
+
+    final rcContacts = RemoteConfigDataResolver.resolveCampusContacts(
+      remoteConfigRaw: rcSnap.campusContactsJson,
+    );
+    if (rcContacts != null && rcContacts.source == 'remote_config') {
+      nextContacts = rcContacts.directory;
+      nextPrefs = nextPrefs.copyWith(
+        cachedCampusContactsJson: rcContacts.rawJson,
+        campusContactsFetchedAtIso: DateTime.now().toIso8601String(),
+      );
+      prefsDirty = true;
+    }
+
+    if (prefsDirty) {
+      _db?.savePreferences(nextPrefs);
+    }
+
     state = state.copyWith(
+      preferences: nextPrefs,
+      messMenu: nextMess,
+      campusContacts: nextContacts,
       homeBanner: rcSnap.banner,
       appUpdate: rcSnap.update,
       featureFlags: rcSnap.flags,
       dismissedBannerIds: dismissed,
     );
-    if (rcSnap.messMenuJson.trim().isNotEmpty) {
-      await refreshMessMenu();
+
+    if (rcMenu != null &&
+        rcMenu.source == 'remote_config' &&
+        state.snapshot != null) {
+      unawaited(
+        WidgetSyncService.syncSnapshot(
+          snapshot: state.snapshot,
+          prefs: nextPrefs,
+          messMenu: nextMess,
+          importantMessages: state.resolvedImportantMessages,
+        ),
+      );
     }
-    if (rcSnap.campusContactsJson.trim().isNotEmpty) {
-      await refreshCampusContacts();
+  }
+
+  /// Lightweight Remote Config fetch on foreground resume (throttled >= 60s,
+  /// strictly zero CUIMS portal sync).
+  Future<void> refreshRemoteConfigOnly({bool respectThrottle = true}) async {
+    final now = DateTime.now();
+    if (respectThrottle &&
+        _lastRcResumeFetchAt != null &&
+        now.difference(_lastRcResumeFetchAt!) < kRemoteConfigResumeThrottle) {
+      return;
     }
+    _lastRcResumeFetchAt = now;
+    final rcSnap = await RemoteConfigService.instance.fetchAndActivate(
+      force: true,
+    );
+    _applyRemoteConfigSnapshot(rcSnap);
+  }
+
+  /// Fetches Firebase Remote Config (`mess_menu_json`, `campus_contacts_json`,
+  /// `home_banner_json`, `app_update_json`, `feature_flags_json`) safely.
+  Future<void> refreshRemoteConfig({bool force = false}) async {
+    _lastRcResumeFetchAt = DateTime.now();
+    final rcSnap = await RemoteConfigService.instance.fetchAndActivate(
+      force: force,
+    );
+    _applyRemoteConfigSnapshot(rcSnap);
   }
 
   Future<void> dismissHomeBanner(String bannerId) async {
@@ -2584,6 +2664,8 @@ class AppController extends StateNotifier<AppState> {
 
   @override
   void dispose() {
+    RemoteConfigService.instance.setUpdateListener(null);
+    RemoteConfigService.instance.disposeRealtimeListener();
     _cancelBackgroundQueue();
     _db?.close();
     super.dispose();
