@@ -488,7 +488,32 @@ class SessionResultEntry {
     return c.contains('reappear') ||
         c.contains('re-appear') ||
         c.contains('improv') ||
-        c.contains('special');
+        c.contains('special') ||
+        c.contains('backlog') ||
+        c.contains('golden') ||
+        c.contains('yearback');
+  }
+
+  /// Deterministic content fingerprint based on normalized semester and sorted
+  /// subject rows (`code|internalMarks|externalMarks|credits|grade`).
+  String get contentFingerprint {
+    final semKey = RegExp(r'\d+').firstMatch(semester)?.group(0) ??
+        semester.trim().toLowerCase();
+    final rows = subjects.map((s) {
+      final code = s.subjectCode
+          .trim()
+          .toUpperCase()
+          .replaceAll(RegExp(r'[\s\-]+'), '');
+      final intM =
+          s.internalMarks == null ? '' : s.internalMarks!.toStringAsFixed(2);
+      final extM =
+          s.externalMarks == null ? '' : s.externalMarks!.toStringAsFixed(2);
+      final cr = s.credits.toStringAsFixed(2);
+      final gr = s.grade.trim().toUpperCase();
+      return '$code|$intM|$extM|$cr|$gr';
+    }).toList()
+      ..sort();
+    return '$semKey::${rows.join(';')}';
   }
 
   SessionResultEntry copyWith({

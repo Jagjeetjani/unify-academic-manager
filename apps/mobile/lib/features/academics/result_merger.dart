@@ -103,13 +103,60 @@ class ResultMerger {
   static String _normalizeTitleKey(String raw) =>
       raw.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
 
+  /// Deduplicates session entries that share an identical [SessionResultEntry.contentFingerprint]
+  /// (e.g., stale ASP.NET WebForms echoes under `ReappearGoldenChance`, `Summer`,
+  /// or `RegularBacklog`). Keeps exactly one authoritative entry per fingerprint:
+  /// preferring `isRegular == true`, then the most recent session, then plain
+  /// session labels (without parenthetical suffixes), then latest `fetchedAt`.
+  static List<SessionResultEntry> deduplicateEntries(
+    List<SessionResultEntry> entries,
+  ) {
+    if (entries.length <= 1) return entries;
+    final bestByFingerprint = <String, SessionResultEntry>{};
+
+    bool isBetter(SessionResultEntry candidate, SessionResultEntry current) {
+      if (candidate.isRegular != current.isRegular) {
+        return candidate.isRegular;
+      }
+      final kc = ResultGradeCalculator.sessionSortKey(candidate.session);
+      final kcur = ResultGradeCalculator.sessionSortKey(current.session);
+      if (kc != kcur) return kc > kcur;
+      final candParen = candidate.session.contains('(');
+      final curParen = current.session.contains('(');
+      if (candParen != curParen) return !candParen;
+      return candidate.fetchedAt.isAfter(current.fetchedAt);
+    }
+
+    for (final entry in entries) {
+      final fp = entry.contentFingerprint;
+      final prev = bestByFingerprint[fp];
+      if (prev == null || isBetter(entry, prev)) {
+        bestByFingerprint[fp] = entry;
+      }
+    }
+
+    final out = bestByFingerprint.values.toList()
+      ..sort((a, b) {
+        final ka = ResultGradeCalculator.sessionSortKey(a.session);
+        final kb = ResultGradeCalculator.sessionSortKey(b.session);
+        if (ka != kb) return kb.compareTo(ka);
+        if (a.isRegular != b.isRegular) return a.isRegular ? -1 : 1;
+        final na = parseSemesterNumber(a.semester) ?? 0;
+        final nb = parseSemesterNumber(b.semester) ?? 0;
+        return nb.compareTo(na);
+      });
+    return out;
+  }
+
   static MergedResultsSummary merge({
     required List<SemesterResult> finalResults,
     required List<SessionResultEntry> sessionResults,
   }) {
+    final dedupedSessions = deduplicateEntries(sessionResults);
+
     // 1. Index Regular session entries by normalized semester key (newest wins).
     final regularBySem = <String, SessionResultEntry>{};
-    for (final entry in sessionResults) {
+    for (final entry in dedupedSessions) {
       if (!entry.isRegular) continue;
       final semKey = normalizeSemKey(entry.semester);
       if (semKey.isEmpty) continue;
@@ -240,7 +287,7 @@ class ResultMerger {
     }
 
     // 6. Sort all sessions & filter Reappear / Improvement distinctly.
-    final allSessions = [...sessionResults]..sort((a, b) {
+    final allSessions = [...dedupedSessions]..sort((a, b) {
         final ka = ResultGradeCalculator.sessionSortKey(a.session);
         final kb = ResultGradeCalculator.sessionSortKey(b.session);
         if (ka != kb) return kb.compareTo(ka);

@@ -340,9 +340,91 @@ void main() {
       );
       expect(entries, isEmpty);
     });
+
+    test('rejects stale Regular - Dec-2026 banner when Aug-2026 / ReappearGoldenChance requested', () {
+      final parsers = CuimsParsers(PortalBundle.cuimsDefault());
+      final staleHtml = _SessionFakeTransport.dec2026RegularHtml.replaceFirst(
+        '<table id="ContentPlaceHolder1_wucResult1_dlResult">',
+        '<span id="ContentPlaceHolder1_wucResult1_lblResult">Regular - Dec-2026</span>'
+        '<table id="ContentPlaceHolder1_wucResult1_dlResult">',
+      );
+      final rejected = parsers.parseSessionResults(
+        staleHtml,
+        session: 'Aug-2026',
+        category: 'ReappearGoldenChance',
+      );
+      expect(rejected, isEmpty);
+
+      final accepted = parsers.parseSessionResults(
+        staleHtml,
+        session: 'Dec-2026',
+        category: 'Regular',
+      );
+      expect(accepted, hasLength(1));
+
+      final finalBannerHtml = _SessionFakeTransport.dec2026RegularHtml.replaceFirst(
+        '<table id="ContentPlaceHolder1_wucResult1_dlResult">',
+        '<span id="ContentPlaceHolder1_wucResult1_lblResult">Student\'s Final Result</span>'
+        '<table id="ContentPlaceHolder1_wucResult1_dlResult">',
+      );
+      expect(
+        parsers.parseSessionResults(
+          finalBannerHtml,
+          session: 'Dec-2026',
+          category: 'Regular',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('rejects JS alert("No Record Found") even when stale table remains in DOM', () {
+      final parsers = CuimsParsers(PortalBundle.cuimsDefault());
+      final alertHtml = _SessionFakeTransport.dec2026RegularHtml.replaceFirst(
+        '</body>',
+        "<script>alert('No Record Found');</script></body>",
+      );
+      expect(
+        parsers.parseSessionResults(
+          alertHtml,
+          session: 'Dec-2026',
+          category: 'Regular',
+        ),
+        isEmpty,
+      );
+    });
   });
 
   group('CuimsMohaliAdapter.fetchSessionResults', () {
+    test('skips stale duplicate table fingerprint echoed across categories', () async {
+      final transport = _EchoingFakeTransport();
+      final fastBundle = PortalBundle.fromJson({
+        'portalId': 'cuims_mohali',
+        'baseUrl': 'https://students.cuchd.in',
+        'pacing': {
+          'minDelayMs': 0,
+          'jitterMs': 0,
+          'pageMinDelayMs': 0,
+          'pageJitterMs': 0,
+          'timeoutSeconds': 10,
+          'maxRetries': 0,
+        },
+      });
+      final adapter = CuimsMohaliAdapter(
+        bundle: fastBundle,
+        browserTransport: transport,
+      );
+      final res = await adapter.fetchSessionResults(
+        uid: '25BCS99999',
+        fullScan: true,
+        initialResultsHtml: _SessionFakeTransport.seedFinalHtml,
+      );
+      expect(res.isOk, isTrue);
+      final entries = res.dataOrNull!;
+      expect(entries, hasLength(1));
+      expect(entries.first.category, equals('Regular'));
+      expect(entries.first.session, equals('Dec-2026'));
+    });
+
     test('switches Result Type, filters older years, discovers categories, skips empty', () async {
       final transport = _SessionFakeTransport();
       final fastBundle = PortalBundle.fromJson({
@@ -385,4 +467,38 @@ void main() {
       );
     });
   });
+}
+
+class _EchoingFakeTransport extends _SessionFakeTransport {
+  @override
+  Future<BrowserWebMethodResult> postForm(String path, String formBody) async {
+    final params = Uri.splitQueryString(formBody);
+    final eventTarget = params['__EVENTTARGET'] ?? '';
+    final sess = params[r'ctl00$ContentPlaceHolder1$wucResult1$ddlSession'] ?? '';
+    final isShow =
+        params.containsKey(r'ctl00$ContentPlaceHolder1$wucResult1$btnShowResult');
+
+    String html;
+    if (eventTarget.contains('ddlResultType')) {
+      html = _SessionFakeTransport.afterTypeSessionHtml;
+    } else if (eventTarget.contains('ddlSession')) {
+      html = sess == 'DEC2026'
+          ? _SessionFakeTransport.afterSessionHtml(
+              'DEC2026',
+              ['Regular', 'ReappearGoldenChance'],
+            )
+          : _SessionFakeTransport.afterSessionHtml('MAY2026', ['Summer']);
+    } else if (isShow) {
+      // Echo the exact same table with NO banner to verify previous-table fingerprint guard.
+      html = _SessionFakeTransport.dec2026RegularHtml;
+    } else {
+      html = _SessionFakeTransport.afterSessionHtml('DEC2026', ['Regular']);
+    }
+    return BrowserWebMethodResult(
+      ok: true,
+      statusCode: 200,
+      body: html,
+      finalUrl: 'https://students.cuchd.in/result.aspx',
+    );
+  }
 }

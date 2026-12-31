@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:portal_engine/portal_engine.dart';
+import '../../features/academics/result_merger.dart';
 
 /// Persists `List<SessionResultEntry>` on-device outside SQLite inside
 /// `.unify_session_results.json` (zero schema migration, zero cloud writes).
@@ -42,21 +43,8 @@ class SessionResultsCache {
     for (final e in incoming) {
       byKey[entryKey(e)] = e;
     }
-    final out = byKey.values.toList();
-    out.sort((a, b) {
-      final ka = ResultGradeCalculator.sessionSortKey(a.session);
-      final kb = ResultGradeCalculator.sessionSortKey(b.session);
-      if (ka != kb) return kb.compareTo(ka);
-      if (a.isRegular != b.isRegular) return a.isRegular ? -1 : 1;
-      final na =
-          int.tryParse(RegExp(r'\d+').firstMatch(a.semester)?.group(0) ?? '') ??
-              0;
-      final nb =
-          int.tryParse(RegExp(r'\d+').firstMatch(b.semester)?.group(0) ?? '') ??
-              0;
-      return nb.compareTo(na);
-    });
-    return out;
+    final merged = byKey.values.toList();
+    return ResultMerger.deduplicateEntries(merged);
   }
 
   Future<List<SessionResultEntry>> load() async {
@@ -69,10 +57,15 @@ class SessionResultsCache {
       final list = decoded is Map<String, dynamic>
           ? (decoded['entries'] as List<dynamic>? ?? const [])
           : (decoded is List<dynamic> ? decoded : const []);
-      return list
+      final parsed = list
           .whereType<Map<String, dynamic>>()
           .map(SessionResultEntry.fromJson)
           .toList();
+      final deduped = ResultMerger.deduplicateEntries(parsed);
+      if (deduped.length < parsed.length) {
+        await save(deduped);
+      }
+      return deduped;
     } catch (_) {
       return const [];
     }

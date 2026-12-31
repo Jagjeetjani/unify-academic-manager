@@ -1912,6 +1912,7 @@ class CuimsMohaliAdapter implements PortalAdapter {
     if (targets.isEmpty) return const PortalOk([]);
 
     final collected = <SessionResultEntry>[];
+    final seenFingerprints = <String>{};
     for (var sIdx = 0; sIdx < targets.length; sIdx++) {
       final sessionEntry = targets[sIdx];
       final sessionVal = sessionEntry.key;
@@ -1988,8 +1989,11 @@ class CuimsMohaliAdapter implements PortalAdapter {
           session: sessionLabel,
           category: cat.value,
         );
-        if (parsedEntries.isNotEmpty) {
-          collected.addAll(parsedEntries);
+        final freshEntries = parsedEntries
+            .where((e) => seenFingerprints.add(e.contentFingerprint))
+            .toList();
+        if (freshEntries.isNotEmpty) {
+          collected.addAll(freshEntries);
         }
       }
     }

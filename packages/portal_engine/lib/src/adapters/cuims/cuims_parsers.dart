@@ -984,35 +984,141 @@ class CuimsParsers {
     return parsed;
   }
 
+  static String _normalizeBannerToken(String raw) =>
+      raw.toLowerCase().replaceAll(RegExp(r'[\s\-–—_]+'), '');
+
+  static final List<String> _emptyResultPhrases = const [
+    'no record found',
+    'no result found',
+    'result not declared',
+    'not available',
+    'record not found',
+    'data not found',
+  ];
+
+  static bool _containsEmptyResultPhrase(String text) {
+    final low = text.toLowerCase();
+    return _emptyResultPhrases.any(low.contains);
+  }
+
+  /// Detects empty/unavailable result alerts embedded in `<script>` blocks
+  /// (e.g., `alert('No Record Found')`) as well as visible validation spans and
+  /// the result container itself — even when ASP.NET leaves a stale table in DOM.
+  bool _hasEmptyResultSignal(Document doc, Element? container) {
+    for (final script in doc.querySelectorAll('script')) {
+      final src = script.text;
+      if (src.isEmpty) continue;
+      for (final match in RegExp(
+        r'''(?:alert|swal|showMessage|toastr\.\w+)\s*\(\s*(['"`])([\s\S]*?)\1''',
+        caseSensitive: false,
+      ).allMatches(src)) {
+        final msg = match.group(2) ?? '';
+        if (_containsEmptyResultPhrase(msg)) return true;
+      }
+    }
+
+    for (final el in doc.querySelectorAll(
+      '[id*="lblMsg"], [id*="lblMessage"], [id*="lblError"], [id*="lblNoRecord"], .alert, .text-danger',
+    )) {
+      if (_containsEmptyResultPhrase(WebFormsHelper.cleanText(el.text))) {
+        return true;
+      }
+    }
+
+    final scopedText = WebFormsHelper.cleanText(container?.text ?? '');
+    if (_containsEmptyResultPhrase(scopedText)) return true;
+    return false;
+  }
+
+  String _extractResultBanner(Document doc) {
+    final primary = WebFormsHelper.textBySelector(
+      doc,
+      bundle.selector(
+        'resultBannerLabel',
+        '#ContentPlaceHolder1_wucResult1_lblResult',
+      ),
+    );
+    if (primary.isNotEmpty) return primary;
+    for (final sel in const [
+      '[id*="wucResult1_lblResult"]',
+      '[id*="lblResultHeading"]',
+      '[id*="lblResultTitle"]',
+    ]) {
+      final txt = WebFormsHelper.textBySelector(doc, sel);
+      if (txt.isNotEmpty) return txt;
+    }
+    return '';
+  }
+
+  /// Verifies that the rendered `result.aspx` banner matches the requested
+  /// `(session, category)` rather than echoing `"Student's Final Result"` or a
+  /// stale `<Category> - <Session>` heading from a previous ViewState.
+  bool _bannerMatchesRequest({
+    required String bannerText,
+    required String requestedSession,
+    required String requestedCategory,
+  }) {
+    final clean = WebFormsHelper.cleanText(bannerText).replaceAll('’', "'");
+    if (clean.isEmpty) return true;
+    final low = clean.toLowerCase();
+    if (low.contains("student's final result") || low.contains('final result')) {
+      return false;
+    }
+
+    final normReqSess = _normalizeBannerToken(requestedSession);
+    final normReqCat = _normalizeBannerToken(requestedCategory);
+    if (normReqSess.isEmpty && normReqCat.isEmpty) return true;
+
+    // Split on spaced separator (` - `, ` – `, ` — `, ` : `) so hyphens inside
+    // session names like `Dec-2026` stay intact.
+    final spacedParts = clean.split(RegExp(r'\s+[-–—:]\s+'));
+    if (spacedParts.length >= 2) {
+      final left = _normalizeBannerToken(spacedParts.first);
+      final right = _normalizeBannerToken(spacedParts.sublist(1).join(' '));
+      final matchesDirect = left == normReqCat && right == normReqSess;
+      final matchesFlipped = left == normReqSess && right == normReqCat;
+      return matchesDirect || matchesFlipped;
+    }
+
+    // Also validate compact headings such as `Regular-Dec-2026`.
+    if (RegExp(r'20\d{2}').hasMatch(clean)) {
+      final normBanner = _normalizeBannerToken(clean);
+      return normBanner == '$normReqCat$normReqSess' ||
+          normBanner == '$normReqSess$normReqCat';
+    }
+    return true;
+  }
+
   /// Parses Session-mode results (`Result Type = Session`) from `result.aspx`,
-  /// handling `Internal Marks`, `External Marks`, blank `SGPA :`, and computing
-  /// `estimatedSgpa` via [ResultGradeCalculator] whenever `SGPA :` is blank.
+  /// handling `Internal Marks`, `External Marks`, blank `SGPA :`, computing
+  /// `estimatedSgpa` via [ResultGradeCalculator] whenever `SGPA :` is blank,
+  /// and rejecting stale ASP.NET WebForms ViewState echoes via banner and
+  /// alert/validation checks.
   List<SessionResultEntry> parseSessionResults(
     String rawHtml, {
     required String session,
     required String category,
     DateTime? fetchedAt,
   }) {
-    final lowerAll = rawHtml.toLowerCase();
-    final containerDoc = WebFormsHelper.parseHtml(rawHtml);
-    final container = containerDoc.querySelector(
+    final doc = WebFormsHelper.parseHtml(rawHtml);
+    final container = doc.querySelector(
       bundle.selector(
         'resultContainer',
         '#ContentPlaceHolder1_wucResult1_dlResult',
       ),
     );
-    final scopedText = WebFormsHelper.cleanText(container?.text ?? '').toLowerCase();
-    if (container == null) {
-      if (lowerAll.contains('no record found') ||
-          lowerAll.contains('no result found') ||
-          lowerAll.contains('result not declared')) {
-        return const [];
-      }
+    if (_hasEmptyResultSignal(doc, container)) {
       return const [];
     }
-    if (scopedText.contains('no record found') ||
-        scopedText.contains('no result found') ||
-        scopedText.contains('result not declared')) {
+    final banner = _extractResultBanner(doc);
+    if (!_bannerMatchesRequest(
+      bannerText: banner,
+      requestedSession: session,
+      requestedCategory: category,
+    )) {
+      return const [];
+    }
+    if (container == null) {
       return const [];
     }
 
@@ -1072,7 +1178,7 @@ class CuimsParsers {
       if (subjects.isNotEmpty) {
         final fullText = WebFormsHelper.cleanText(container.text);
         final semLabel = WebFormsHelper.textBySelector(
-          containerDoc,
+          doc,
           '#ContentPlaceHolder1_wucResult1_dlResult_lblSem_0',
         );
         final semFallback = semLabel.isNotEmpty

@@ -200,6 +200,61 @@ void main() {
       expect(await cache.file!.exists(), isFalse);
       expect(controller.state.sessionResults, isEmpty);
     });
+
+    test('deduplicates phantom Reappear/Summer/Backlog echoes by contentFingerprint on load and merge', () async {
+      final tmpDir = await Directory.systemTemp.createTemp('unify_sess_dedup_');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+
+      final phantomReappear = sem3SessionRegular.copyWith(
+        session: 'Aug-2026',
+        category: 'ReappearGoldenChance',
+      );
+      final phantomSummer = sem3SessionRegular.copyWith(
+        session: 'July-2026',
+        category: 'Summer',
+      );
+      final phantomBacklog = sem3SessionRegular.copyWith(
+        session: 'May-2026',
+        category: 'RegularBacklog',
+      );
+
+      expect(phantomReappear.contentFingerprint, equals(sem3SessionRegular.contentFingerprint));
+      expect(phantomSummer.contentFingerprint, equals(sem3SessionRegular.contentFingerprint));
+      expect(phantomBacklog.contentFingerprint, equals(sem3SessionRegular.contentFingerprint));
+
+      final cache = SessionResultsCache()..attachDocumentsDirectory(tmpDir.path);
+      // Write raw un-deduplicated entries simulating an older cached file.
+      await cache.save([
+        phantomReappear,
+        phantomSummer,
+        phantomBacklog,
+        sem3SessionRegular,
+        sem2SessionRegular,
+      ]);
+
+      final loaded = await cache.load();
+      expect(loaded, hasLength(2));
+      expect(loaded.every((e) => e.isRegular), isTrue);
+      expect(loaded.any((e) => e.category == 'ReappearGoldenChance'), isFalse);
+      expect(loaded.any((e) => e.category == 'Summer'), isFalse);
+      expect(loaded.any((e) => e.category == 'RegularBacklog'), isFalse);
+
+      final merged = ResultMerger.merge(
+        finalResults: [sem1Final, sem2Final],
+        sessionResults: [
+          phantomReappear,
+          phantomSummer,
+          phantomBacklog,
+          sem3SessionRegular,
+          sem2SessionRegular,
+        ],
+      );
+      expect(merged.allSessions, hasLength(2));
+      expect(merged.hasReappear, isFalse);
+      expect(merged.reappearSessions, isEmpty);
+    });
   });
 
   group('AcademicsPage Results UI', () {
@@ -279,6 +334,27 @@ void main() {
       await tester.tap(find.text('Reappear'));
       await tester.pumpAndSettle();
       expect(find.text('DEC-2026 · REAPPEAR'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('hides Reappear tab when cached entries are phantom clones of Regular',
+        (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final phantomClone = sem3SessionRegular.copyWith(
+        session: 'Aug-2026',
+        category: 'ReappearGoldenChance',
+      );
+      await tester.pumpWidget(
+        buildHarness([sem2SessionRegular, sem3SessionRegular, phantomClone]),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Overview'), findsOneWidget);
+      expect(find.text('Sessions'), findsOneWidget);
+      expect(find.text('Reappear'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });
