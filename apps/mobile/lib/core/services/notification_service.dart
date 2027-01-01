@@ -76,6 +76,7 @@ class NotificationService {
     if (p == 'route:timetable' || p.startsWith('class:')) return '/timetable';
     if (p == 'route:planner' || p.startsWith('task:')) return '/planner';
     if (p == 'route:contacts') return '/contacts';
+    if (p == 'route:duo' || p == 'duo') return '/duo';
     if (p.startsWith('route:/')) return p.substring('route:'.length);
     return null;
   }
@@ -294,6 +295,37 @@ class NotificationService {
       await _plugin.show(id, title, body, details, payload: payload);
     } catch (e) {
       _log('showRemoteBroadcast failed', e);
+    }
+  }
+
+  /// Displays a subtle notification for a fresh incoming Duo Campus Ping.
+  Future<void> showDuoPing({
+    required String partnerName,
+    required String emoji,
+    required String label,
+  }) async {
+    if (!_initialized) return;
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        SmartAlertChannel.campusUpdates,
+        'Campus Updates',
+        channelDescription: 'New campus notices and Duo ping alerts',
+        importance: Importance.high,
+        priority: Priority.high,
+      ),
+      iOS: DarwinNotificationDetails(),
+    );
+    try {
+      final id = 9600 + (DateTime.now().millisecondsSinceEpoch % 200);
+      await _plugin.show(
+        id,
+        'Ping from $partnerName',
+        '$emoji $label',
+        details,
+        payload: 'route:duo',
+      );
+    } catch (e) {
+      _log('showDuoPing failed', e);
     }
   }
 

@@ -14,6 +14,7 @@ struct UnifyWidgetSnapshot: Codable {
     let schedule: WidgetScheduleData?
     let exams: [WidgetExamItem]?
     let mess: WidgetMessData?
+    let duo: WidgetDuoData?
 
     static let appGroupId = "group.com.cupulse.cuPulse"
     static let snapshotKey = "unify_widget_snapshot_v1"
@@ -94,6 +95,30 @@ struct WidgetMessData: Codable {
     let isDayScholar: Bool?
     let stayMode: String?
     let days: [String: [WidgetMealItem]]?
+}
+
+struct WidgetDuoData: Codable {
+    let isPaired: Bool?
+    let partnerName: String?
+    let statusLine: String?
+    let nextFreeLine: String?
+    let isFreeNow: Bool?
+    let pingText: String?
+    let pingAt: String?
+    let focusEndAt: String?
+    let focusLabel: String?
+    let updatedAt: String?
+}
+
+struct DuoDisplayState {
+    let isPaired: Bool
+    let partnerName: String
+    let statusLine: String
+    let nextFreeLine: String
+    let isFreeNow: Bool
+    let freshPingText: String?
+    let activeFocusEnd: Date?
+    let focusLabel: String?
 }
 
 struct WidgetMealItem: Codable {
@@ -537,6 +562,63 @@ enum WidgetTimelineResolver {
         )
     }
 
+    static func parseISODate(_ raw: String?) -> Date? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = withFrac.date(from: raw) { return d }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: raw)
+    }
+
+    static func resolveDuo(_ snap: UnifyWidgetSnapshot?, at date: Date) -> DuoDisplayState {
+        guard let duo = snap?.duo, duo.isPaired == true else {
+            return DuoDisplayState(
+                isPaired: false,
+                partnerName: "",
+                statusLine: "Pair with a friend in Unify",
+                nextFreeLine: "",
+                isFreeNow: false,
+                freshPingText: nil,
+                activeFocusEnd: nil,
+                focusLabel: nil
+            )
+        }
+        let name = (duo.partnerName ?? "Partner").trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = (duo.statusLine ?? "Paired").trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextFree = (duo.nextFreeLine ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var freshPing: String?
+        if let rawPing = duo.pingText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawPing.isEmpty,
+           let pingDate = parseISODate(duo.pingAt) {
+            let age = date.timeIntervalSince(pingDate)
+            if age >= -120 && age < 900 {
+                freshPing = rawPing
+            }
+        }
+
+        var focusEnd: Date?
+        if let end = parseISODate(duo.focusEndAt), end > date {
+            focusEnd = end
+        }
+
+        return DuoDisplayState(
+            isPaired: true,
+            partnerName: name.isEmpty ? "Partner" : name,
+            statusLine: status.isEmpty ? "Paired" : status,
+            nextFreeLine: nextFree,
+            isFreeNow: duo.isFreeNow == true,
+            freshPingText: freshPing,
+            activeFocusEnd: focusEnd,
+            focusLabel: focusEnd != nil ? duo.focusLabel : nil
+        )
+    }
+
     static func transitionDates(for snap: UnifyWidgetSnapshot?, from now: Date) -> [Date] {
         var dates: Set<Int64> = [epochMs(now)]
         let horizon = now.addingTimeInterval(24 * 3600)
@@ -575,6 +657,16 @@ enum WidgetTimelineResolver {
                 }
                 if let em = e.endEpochMs, em > nowMs && em <= horizonMs {
                     dates.insert(em)
+                }
+            }
+            if let duo = snap.duo, duo.isPaired == true {
+                if let focusEnd = parseISODate(duo.focusEndAt) {
+                    let ms = epochMs(focusEnd)
+                    if ms > nowMs && ms <= horizonMs { dates.insert(ms) }
+                }
+                if let pingAt = parseISODate(duo.pingAt) {
+                    let expiryMs = epochMs(pingAt.addingTimeInterval(900))
+                    if expiryMs > nowMs && expiryMs <= horizonMs { dates.insert(expiryMs) }
                 }
             }
         }

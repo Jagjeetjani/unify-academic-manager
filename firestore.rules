@@ -14,6 +14,82 @@ service cloud.firestore {
       return id.matches('^[0-9a-zA-Z_-]{8,80}$');
     }
 
+    function isValidSharing(s) {
+      return s is map
+        && s.keys().hasAll(['schedule', 'attendance', 'marks', 'datesheet'])
+        && s.keys().hasOnly(['schedule', 'attendance', 'marks', 'datesheet'])
+        && s.schedule is bool
+        && s.attendance is bool
+        && s.marks is bool
+        && s.datesheet is bool;
+    }
+
+    function isValidAttendanceSummary(a) {
+      return a is map
+        && a.keys().hasAll(['overallPct', 'atRiskCount', 'subjects'])
+        && a.keys().hasOnly(['overallPct', 'atRiskCount', 'subjects'])
+        && a.overallPct is number
+        && a.atRiskCount is int
+        && a.subjects is list
+        && a.subjects.size() <= 20;
+    }
+
+    function isValidMarksSummary(ms) {
+      return ms is map
+        && ms.keys().hasAll(['cgpa', 'latestSgpa', 'latestSem', 'subjects'])
+        && ms.keys().hasOnly(['cgpa', 'latestSgpa', 'latestSem', 'subjects'])
+        && ms.cgpa is number
+        && ms.latestSgpa is number
+        && ms.latestSem is string
+        && ms.latestSem.size() <= 24
+        && ms.subjects is list
+        && ms.subjects.size() <= 20;
+    }
+
+    function isValidDatesheetSummary(ds) {
+      return ds is map
+        && ds.keys().hasAll(['upcoming'])
+        && ds.keys().hasOnly(['upcoming'])
+        && ds.upcoming is list
+        && ds.upcoming.size() <= 8;
+    }
+
+    function isValidPing(p) {
+      return p is map
+        && p.keys().hasAll(['id', 'type', 'fromKey', 'sentAt', 'ackBy'])
+        && p.keys().hasOnly(['id', 'type', 'fromKey', 'sentAt', 'ackBy'])
+        && p.id is string
+        && p.id.size() >= 1
+        && p.id.size() <= 64
+        && p.type is string
+        && p.type in ['chai', 'bunk', 'seat', 'library', 'safe']
+        && p.fromKey is string
+        && isHash64(p.fromKey)
+        && p.sentAt is string
+        && p.sentAt.size() <= 40
+        && (p.ackBy == null || (p.ackBy is string && isHash64(p.ackBy)));
+    }
+
+    function isValidFocusSession(f) {
+      return f is map
+        && f.keys().hasAll(['state', 'durationSec', 'remainingSec', 'startedAt', 'updatedBy', 'label'])
+        && f.keys().hasOnly(['state', 'durationSec', 'remainingSec', 'startedAt', 'updatedBy', 'label'])
+        && f.state is string
+        && f.state in ['idle', 'running', 'paused']
+        && f.durationSec is int
+        && f.durationSec >= 60
+        && f.durationSec <= 7200
+        && f.remainingSec is int
+        && f.remainingSec >= 0
+        && f.remainingSec <= 7200
+        && (f.startedAt == null || (f.startedAt is string && f.startedAt.size() <= 40))
+        && f.updatedBy is string
+        && isHash64(f.updatedBy)
+        && f.label is string
+        && f.label.size() >= 1
+        && f.label.size() <= 40;
+    }
+
     function isValidMember(m) {
       return m is map
         && m.keys().hasAll([
@@ -32,7 +108,11 @@ service cloud.firestore {
           'shareRooms',
           'slotsHash',
           'slots',
-          'updatedAt'
+          'updatedAt',
+          'sharing',
+          'attendanceSummary',
+          'marksSummary',
+          'datesheetSummary'
         ])
         && m.nickname is string
         && m.nickname.size() >= 1
@@ -45,7 +125,11 @@ service cloud.firestore {
         && isHash64(m.slotsHash)
         && m.slots is list
         && m.slots.size() <= 60
-        && m.updatedAt is timestamp;
+        && m.updatedAt is timestamp
+        && (!('sharing' in m) || isValidSharing(m.sharing))
+        && (!('attendanceSummary' in m) || isValidAttendanceSummary(m.attendanceSummary))
+        && (!('marksSummary' in m) || isValidMarksSummary(m.marksSummary))
+        && (!('datesheetSummary' in m) || isValidDatesheetSummary(m.datesheetSummary));
     }
 
     function isValidCodeDoc(data) {
@@ -100,7 +184,7 @@ service cloud.firestore {
       allow get: if isValidDuoId(duoId);
       allow create: if isValidDuoId(duoId)
         && request.resource.data.keys().hasAll(['memberKeys', 'members'])
-        && request.resource.data.keys().hasOnly(['memberKeys', 'members'])
+        && request.resource.data.keys().hasOnly(['memberKeys', 'members', 'latestPing', 'focusSession'])
         && request.resource.data.memberKeys is list
         && request.resource.data.memberKeys.size() == 2
         && request.resource.data.memberKeys[0] is string
@@ -112,16 +196,20 @@ service cloud.firestore {
         && request.resource.data.members.keys().hasAll(request.resource.data.memberKeys)
         && request.resource.data.members.keys().hasOnly(request.resource.data.memberKeys)
         && isValidMember(request.resource.data.members[request.resource.data.memberKeys[0]])
-        && isValidMember(request.resource.data.members[request.resource.data.memberKeys[1]]);
+        && isValidMember(request.resource.data.members[request.resource.data.memberKeys[1]])
+        && (!('latestPing' in request.resource.data) || request.resource.data.latestPing == null || isValidPing(request.resource.data.latestPing))
+        && (!('focusSession' in request.resource.data) || request.resource.data.focusSession == null || isValidFocusSession(request.resource.data.focusSession));
       allow update: if isValidDuoId(duoId)
         && request.resource.data.keys().hasAll(['memberKeys', 'members'])
-        && request.resource.data.keys().hasOnly(['memberKeys', 'members'])
+        && request.resource.data.keys().hasOnly(['memberKeys', 'members', 'latestPing', 'focusSession'])
         && request.resource.data.memberKeys == resource.data.memberKeys
         && request.resource.data.members is map
         && request.resource.data.members.keys().hasAll(resource.data.memberKeys)
         && request.resource.data.members.keys().hasOnly(resource.data.memberKeys)
         && isValidMember(request.resource.data.members[resource.data.memberKeys[0]])
-        && isValidMember(request.resource.data.members[resource.data.memberKeys[1]]);
+        && isValidMember(request.resource.data.members[resource.data.memberKeys[1]])
+        && (!('latestPing' in request.resource.data) || request.resource.data.latestPing == null || isValidPing(request.resource.data.latestPing))
+        && (!('focusSession' in request.resource.data) || request.resource.data.focusSession == null || isValidFocusSession(request.resource.data.focusSession));
       allow delete: if isValidDuoId(duoId);
     }
 

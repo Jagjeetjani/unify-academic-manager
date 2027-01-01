@@ -461,6 +461,276 @@ struct AttendanceHealthWidgetView: View {
     }
 }
 
+// MARK: - 4. Duo Mode Widget (systemSmall + systemMedium + iOS 16+ accessoryRectangular)
+
+struct UnifyDuoWidget: Widget {
+    let kind: String = "UnifyDuoWidget"
+
+    private var families: [WidgetFamily] {
+        if #available(iOSApplicationExtension 16.0, *) {
+            return [.systemSmall, .systemMedium, .accessoryRectangular]
+        }
+        return [.systemSmall, .systemMedium]
+    }
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: UnifyTimelineProvider()) { entry in
+            UnifyDuoWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Duo Mode")
+        .description("Live partner status, campus pings, and synced study timer.")
+        .supportedFamilies(families)
+        .unifyDisableContentMargins()
+    }
+}
+
+struct UnifyDuoWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.colorScheme) private var colorScheme
+    let entry: UnifyWidgetEntry
+
+    var body: some View {
+        let state = WidgetTimelineResolver.resolveDuo(entry.snapshot, at: entry.date)
+        if #available(iOSApplicationExtension 16.0, *), family == .accessoryRectangular {
+            lockView(state: state)
+        } else if family == .systemSmall {
+            smallView(state: state)
+        } else {
+            mediumView(state: state)
+        }
+    }
+
+    @ViewBuilder
+    private func lockView(state: DuoDisplayState) -> some View {
+        if !state.isPaired {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("DUO MODE")
+                    .font(.caption2.weight(.bold))
+                    .foregroundColor(.secondary)
+                Text("Pair with a friend in Unify")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .widgetURL(URL(string: "unify://duo"))
+            .unifyWidgetBackground(.clear)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(state.partnerName.uppercased())
+                        .font(.caption2.weight(.bold))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    if let focusEnd = state.activeFocusEnd {
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Text(focusEnd, style: .timer)
+                            .font(.caption2.weight(.bold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                }
+                Text(state.statusLine)
+                    .font(.headline.weight(.semibold))
+                    .lineLimit(1)
+                if let ping = state.freshPingText {
+                    Text(ping)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                } else if !state.nextFreeLine.isEmpty {
+                    Text(state.nextFreeLine)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .widgetURL(URL(string: "unify://duo"))
+            .unifyWidgetBackground(.clear)
+        }
+    }
+
+    @ViewBuilder
+    private func smallView(state: DuoDisplayState) -> some View {
+        let pal = WidgetPalette(scheme: colorScheme)
+        let pink = Color(red: 1.0, green: 0.176, blue: 0.333)
+        let dotColor = state.isFreeNow ? pal.green : pal.blue
+
+        VStack(alignment: .leading, spacing: 0) {
+            if !state.isPaired {
+                HStack(spacing: 5) {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(pink)
+                    Text("Duo Mode")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(pal.textSecondary)
+                }
+                Spacer(minLength: 6)
+                Text("Pair with a friend in Unify")
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundColor(pal.textPrimary)
+                    .lineLimit(3)
+                Spacer(minLength: 4)
+                Text("Open Duo ›")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(pink)
+            } else {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                    Text(state.partnerName)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(pal.textSecondary)
+                        .lineLimit(1)
+                }
+                Text(state.statusLine)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(pal.textPrimary)
+                    .lineLimit(2)
+                    .padding(.top, 8)
+                if !state.nextFreeLine.isEmpty {
+                    Text(state.nextFreeLine)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(pal.textSecondary)
+                        .lineLimit(1)
+                        .padding(.top, 3)
+                }
+                Spacer(minLength: 4)
+                if let focusEnd = state.activeFocusEnd {
+                    HStack(spacing: 4) {
+                        Image(systemName: "timer")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(focusEnd, style: .timer)
+                            .font(.system(size: 11, weight: .bold))
+                            .monospacedDigit()
+                    }
+                    .foregroundColor(pal.blue)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(pal.blueBg))
+                } else if let ping = state.freshPingText {
+                    Text(ping)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(pink)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(13)
+        .widgetURL(URL(string: "unify://duo"))
+        .unifyWidgetBackground(pal.surface)
+    }
+
+    @ViewBuilder
+    private func mediumView(state: DuoDisplayState) -> some View {
+        let pal = WidgetPalette(scheme: colorScheme)
+        let pink = Color(red: 1.0, green: 0.176, blue: 0.333)
+        let dotColor = state.isFreeNow ? pal.green : pal.blue
+
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 2.5)
+                .fill(state.isPaired ? dotColor : pink)
+                .frame(width: 4)
+                .padding(.vertical, 2)
+
+            if !state.isPaired {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("DUO MODE")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(pink)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(pink.opacity(pal.isDark ? 0.20 : 0.12)))
+                    Text("Pair with a friend in Unify")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(pal.textPrimary)
+                    Text("Live timetable status, pings & synced study timer.")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(pal.textSecondary)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(dotColor)
+                                .frame(width: 6.5, height: 6.5)
+                            Text(state.partnerName.uppercased())
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(dotColor)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(state.isFreeNow ? pal.greenBg : pal.blueBg))
+
+                        Spacer(minLength: 4)
+
+                        if let focusEnd = state.activeFocusEnd {
+                            HStack(spacing: 4) {
+                                Image(systemName: "timer")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text(focusEnd, style: .timer)
+                                    .font(.system(size: 11, weight: .bold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundColor(pal.blue)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(Capsule().fill(pal.blueBg))
+                        }
+                    }
+
+                    Text(state.statusLine)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(pal.textPrimary)
+                        .lineLimit(1)
+                        .padding(.top, 8)
+
+                    if !state.nextFreeLine.isEmpty {
+                        Text(state.nextFreeLine)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(pal.textSecondary)
+                            .lineLimit(1)
+                            .padding(.top, 3)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    if let ping = state.freshPingText {
+                        Divider()
+                            .background(pal.divider)
+                            .padding(.bottom, 6)
+                        Text(ping)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(pink)
+                            .lineLimit(1)
+                    } else if let label = state.focusLabel {
+                        Divider()
+                            .background(pal.divider)
+                            .padding(.bottom, 6)
+                        Text("\(label) · Active together")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(pal.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(14)
+        .widgetURL(URL(string: "unify://duo"))
+        .unifyWidgetBackground(pal.surface)
+    }
+}
+
 // MARK: - Bundle Registration
 
 @main
@@ -469,5 +739,6 @@ struct UnifyWidgetsBundle: WidgetBundle {
         SmartScheduleWidget()
         MessMenuWidget()
         AttendanceHealthWidget()
+        UnifyDuoWidget()
     }
 }

@@ -265,6 +265,9 @@ class AppController extends StateNotifier<AppState> {
   final AcademicCalendarService _academicCalendarService =
       const AcademicCalendarService();
   bool _permissionAskedThisRun = false;
+  StreamSubscription<DuoRemoteDoc?>? _duoWatchSub;
+  String? _duoWatchedId;
+  String? _lastNotifiedPingId;
   bool _reloginInProgress = false;
   bool _reloginInvalidCredentialsLatched = false;
   int _consecutiveReloginFailures = 0;
@@ -325,6 +328,7 @@ class AppController extends StateNotifier<AppState> {
           messMenu: state.messMenu,
           academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
+          duoState: state.duoState,
         ),
       );
     }
@@ -1325,6 +1329,7 @@ class AppController extends StateNotifier<AppState> {
           messMenu: state.messMenu,
           academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
+          duoState: state.duoState,
         ),
       );
       unawaited(refreshMessMenu());
@@ -1681,6 +1686,7 @@ class AppController extends StateNotifier<AppState> {
             messMenu: state.messMenu,
             academicCalendar: state.academicCalendar,
             importantMessages: state.resolvedImportantMessages,
+            duoState: state.duoState,
           ),
         );
       }
@@ -1913,6 +1919,7 @@ class AppController extends StateNotifier<AppState> {
               messMenu: state.messMenu,
               academicCalendar: state.academicCalendar,
               importantMessages: state.resolvedImportantMessages,
+              duoState: state.duoState,
             ),
           );
           unawaited(
@@ -2242,6 +2249,7 @@ class AppController extends StateNotifier<AppState> {
           messMenu: state.messMenu,
           academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
+          duoState: state.duoState,
         ),
       );
     }
@@ -2766,6 +2774,7 @@ class AppController extends StateNotifier<AppState> {
           messMenu: nextMess,
           academicCalendar: nextCalendar,
           importantMessages: state.resolvedImportantMessages,
+          duoState: state.duoState,
         ),
       );
     }
@@ -2829,6 +2838,7 @@ class AppController extends StateNotifier<AppState> {
             messMenu: rcMenu.menu,
             academicCalendar: state.academicCalendar,
             importantMessages: state.resolvedImportantMessages,
+            duoState: state.duoState,
           ),
         );
       }
@@ -2859,6 +2869,7 @@ class AppController extends StateNotifier<AppState> {
           messMenu: res.menu,
           academicCalendar: state.academicCalendar,
           importantMessages: state.resolvedImportantMessages,
+          duoState: state.duoState,
         ),
       );
     }
@@ -2931,15 +2942,39 @@ class AppController extends StateNotifier<AppState> {
     required String userKey,
     String? nicknameOverride,
     bool? shareRoomsOverride,
+    DuoSharingPrefs? sharingOverride,
     List<TimetableSlot>? timetableOverride,
   }) {
     final prev = state.duoState.myProfile;
     final nickname = nicknameOverride ?? defaultDuoNickname;
-    final shareRooms = shareRoomsOverride ?? prev?.shareRooms ?? false;
-    final slots = DuoMemberProfile.slotsFromTimetable(
-      timetableOverride ?? state.snapshot?.timetable ?? const [],
-      shareRooms: shareRooms,
-    );
+    final sharing = sharingOverride ?? prev?.sharing ?? const DuoSharingPrefs();
+    final shareRooms =
+        sharing.schedule && (shareRoomsOverride ?? prev?.shareRooms ?? false);
+    final slots = sharing.schedule
+        ? DuoMemberProfile.slotsFromTimetable(
+            timetableOverride ?? state.snapshot?.timetable ?? const [],
+            shareRooms: shareRooms,
+          )
+        : const <DuoSlot>[];
+    final snap = state.snapshot;
+    final attSummary = (sharing.attendance && snap != null)
+        ? DuoAttendanceSummary.fromAttendance(
+            snap.attendance,
+            riskThreshold: state.preferences.targetAttendance,
+          )
+        : null;
+    final marksSummary = (sharing.marks && snap != null)
+        ? DuoMarksSummary.fromAcademicData(
+            results: snap.results,
+            marks: snap.marks,
+          )
+        : null;
+    final dsSummary = (sharing.datesheet && snap != null)
+        ? DuoDatesheetSummary.fromDateSheet(
+            snap.dateSheet,
+            now: DateTime.now(),
+          )
+        : null;
     // Keep silent schema defaults (`stayMode: 'H'`, `cutoffMin: null`) so
     // `firestore.rules` and existing `duos/{duoId}` docs remain 100% valid.
     return DuoMemberProfile.build(
@@ -2949,10 +2984,77 @@ class AppController extends StateNotifier<AppState> {
       shareRooms: shareRooms,
       rawSlots: slots,
       cutoffMin: null,
+      sharing: sharing,
+      attendanceSummary: attSummary,
+      marksSummary: marksSummary,
+      datesheetSummary: dsSummary,
     );
   }
 
-  /// Syncs Duo Mode v1 state (throttled to 15m reads, hash-gated writes).
+  void _pushWidgetSnapshotForDuo(DuoLinkState duo) {
+    final snap = state.snapshot;
+    if (snap == null) return;
+    unawaited(
+      WidgetSyncService.syncSnapshot(
+        snapshot: snap,
+        prefs: state.preferences,
+        messMenu: state.messMenu,
+        academicCalendar: state.academicCalendar,
+        importantMessages: state.resolvedImportantMessages,
+        duoState: duo,
+      ),
+    );
+  }
+
+  void _handleIncomingPingIfNew(DuoLinkState next) {
+    final ping = next.activeIncomingPingAt(DateTime.now());
+    if (ping == null) return;
+    if (_lastNotifiedPingId == ping.id) return;
+    _lastNotifiedPingId = ping.id;
+    HapticFeedback.mediumImpact();
+    unawaited(
+      NotificationService.instance.showDuoPing(
+        partnerName: next.partnerProfile?.nickname ?? 'Partner',
+        emoji: ping.type.emoji,
+        label: ping.type.label,
+      ),
+    );
+  }
+
+  /// Attaches a real-time Firestore listener on the active 1-to-1 Duo doc
+  /// strictly while `DuoPage` is mounted (0 background idle reads on Spark Free).
+  void startDuoRealtimeWatch() {
+    final duoId = state.duoState.duoId;
+    final uid = _activeDuoUid;
+    if (duoId == null || duoId.isEmpty || uid.isEmpty) {
+      stopDuoRealtimeWatch();
+      return;
+    }
+    if (_duoWatchedId == duoId && _duoWatchSub != null) return;
+    stopDuoRealtimeWatch();
+    final stream = _duoService.watchDuo(duoId);
+    if (stream == null) return;
+    _duoWatchedId = duoId;
+    final userKey = computeUserKey(uid);
+    _duoWatchSub = stream.listen(
+      (doc) async {
+        final next = await _duoService.applyRemoteDocSnapshot(userKey, doc);
+        if (!mounted) return;
+        state = state.copyWith(duoState: next, clearDuoError: true);
+        _handleIncomingPingIfNew(next);
+        _pushWidgetSnapshotForDuo(next);
+      },
+      onError: (_) {},
+    );
+  }
+
+  void stopDuoRealtimeWatch() {
+    _duoWatchSub?.cancel();
+    _duoWatchSub = null;
+    _duoWatchedId = null;
+  }
+
+  /// Syncs Duo Mode v2 state (throttled to 15m reads, hash-gated writes).
   Future<void> syncDuo({
     bool force = false,
     List<TimetableSlot>? timetableOverride,
@@ -2972,6 +3074,11 @@ class AppController extends StateNotifier<AppState> {
       );
       if (!mounted) return;
       state = state.copyWith(duoState: next, clearDuoError: true);
+      _handleIncomingPingIfNew(next);
+      _pushWidgetSnapshotForDuo(next);
+      if (next.isPaired && _duoWatchedId != next.duoId && _duoWatchSub != null) {
+        startDuoRealtimeWatch();
+      }
     } catch (e) {
       if (kDebugMode) {
         debugPrint('[AppController] syncDuo skipped: $e');
@@ -3043,6 +3150,7 @@ class AppController extends StateNotifier<AppState> {
   Future<void> updateDuoProfile({
     required String nickname,
     required bool shareRooms,
+    DuoSharingPrefs? sharing,
   }) async {
     final uid = _activeDuoUid;
     if (uid.isEmpty) return;
@@ -3051,15 +3159,115 @@ class AppController extends StateNotifier<AppState> {
       userKey: userKey,
       nicknameOverride: nickname,
       shareRoomsOverride: shareRooms,
+      sharingOverride: sharing,
     );
     state = state.copyWith(duoBusy: true, clearDuoError: true);
     try {
       final next = await _duoService.updateMyProfile(userKey, profile);
       if (!mounted) return;
       state = state.copyWith(duoState: next, duoBusy: false);
+      _pushWidgetSnapshotForDuo(next);
     } catch (e) {
       if (!mounted) return;
       state = state.copyWith(duoBusy: false, duoError: e.toString());
+    }
+  }
+
+  Future<bool> sendDuoPing(DuoPingType type) async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) return false;
+    final userKey = computeUserKey(uid);
+    try {
+      final next = await _duoService.sendPing(userKey, type);
+      if (!mounted) return false;
+      state = state.copyWith(duoState: next, clearDuoError: true);
+      HapticFeedback.lightImpact();
+      _pushWidgetSnapshotForDuo(next);
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      state = state.copyWith(duoError: e.toString());
+      return false;
+    }
+  }
+
+  Future<void> acknowledgeDuoPing(String pingId) async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) return;
+    final userKey = computeUserKey(uid);
+    final next = await _duoService.acknowledgePing(userKey, pingId);
+    if (!mounted) return;
+    state = state.copyWith(duoState: next);
+    _pushWidgetSnapshotForDuo(next);
+  }
+
+  Future<void> startDuoFocus(int durationSec) async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) return;
+    final userKey = computeUserKey(uid);
+    final session = DuoFocusSession.start(
+      durationSec: durationSec,
+      updatedBy: userKey,
+      now: DateTime.now(),
+    );
+    try {
+      final next = await _duoService.updateFocusSession(userKey, session);
+      if (!mounted) return;
+      state = state.copyWith(duoState: next, clearDuoError: true);
+      _pushWidgetSnapshotForDuo(next);
+    } catch (e) {
+      if (!mounted) return;
+      state = state.copyWith(duoError: e.toString());
+    }
+  }
+
+  Future<void> pauseDuoFocus() async {
+    final cur = state.duoState.focusSession;
+    final uid = _activeDuoUid;
+    if (cur == null || uid.isEmpty) return;
+    final userKey = computeUserKey(uid);
+    final paused = cur.pause(DateTime.now(), userKey);
+    try {
+      final next = await _duoService.updateFocusSession(userKey, paused);
+      if (!mounted) return;
+      state = state.copyWith(duoState: next, clearDuoError: true);
+      _pushWidgetSnapshotForDuo(next);
+    } catch (e) {
+      if (!mounted) return;
+      state = state.copyWith(duoError: e.toString());
+    }
+  }
+
+  Future<void> resumeDuoFocus() async {
+    final cur = state.duoState.focusSession;
+    final uid = _activeDuoUid;
+    if (cur == null || uid.isEmpty) return;
+    final userKey = computeUserKey(uid);
+    final resumed = cur.resume(DateTime.now(), userKey);
+    try {
+      final next = await _duoService.updateFocusSession(userKey, resumed);
+      if (!mounted) return;
+      state = state.copyWith(duoState: next, clearDuoError: true);
+      _pushWidgetSnapshotForDuo(next);
+    } catch (e) {
+      if (!mounted) return;
+      state = state.copyWith(duoError: e.toString());
+    }
+  }
+
+  Future<void> endDuoFocus() async {
+    final uid = _activeDuoUid;
+    if (uid.isEmpty) return;
+    final userKey = computeUserKey(uid);
+    final idle = DuoFocusSession.idle(updatedBy: userKey);
+    try {
+      final next = await _duoService.updateFocusSession(userKey, idle);
+      if (!mounted) return;
+      state = state.copyWith(duoState: next, clearDuoError: true);
+      _pushWidgetSnapshotForDuo(next);
+    } catch (e) {
+      if (!mounted) return;
+      state = state.copyWith(duoError: e.toString());
     }
   }
 
@@ -3069,9 +3277,11 @@ class AppController extends StateNotifier<AppState> {
     final userKey = computeUserKey(uid);
     state = state.copyWith(duoBusy: true, clearDuoError: true);
     try {
+      stopDuoRealtimeWatch();
       final next = await _duoService.unlinkDuo(userKey);
       if (!mounted) return false;
       state = state.copyWith(duoState: next, duoBusy: false);
+      _pushWidgetSnapshotForDuo(next);
       return true;
     } catch (e) {
       if (!mounted) return false;
@@ -3081,6 +3291,8 @@ class AppController extends StateNotifier<AppState> {
   }
 
   Future<void> signOut({bool wipeLocalData = false}) async {
+    stopDuoRealtimeWatch();
+    _lastNotifiedPingId = null;
     _cancelBackgroundQueue();
     completeFirstLoginSetup();
     _resetReloginLatch();
@@ -3148,6 +3360,7 @@ class AppController extends StateNotifier<AppState> {
 
   @override
   void dispose() {
+    stopDuoRealtimeWatch();
     RemoteConfigService.instance.setUpdateListener(null);
     RemoteConfigService.instance.disposeRealtimeListener();
     _cancelBackgroundQueue();

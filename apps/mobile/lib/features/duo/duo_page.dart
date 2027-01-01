@@ -11,9 +11,13 @@ import '../../core/state/app_controller.dart';
 import '../../core/widgets/shared_widgets.dart';
 import '../../core/widgets/unify_motion.dart';
 import '../shell/main_shell.dart';
+import 'campus_ping_sheet.dart';
+import 'duo_focus_sheet.dart';
 
-/// Dedicated OLED Dark / Light Duo Mode v1 screen (`/duo`) for anonymous
-/// 1-to-1 schedule sync. Zero curfew/bus cutoff or stay-mode clutter.
+enum _DuoTab { schedule, attendance, academics }
+
+/// Dedicated OLED Dark / Light Duo Mode v2 screen (`/duo`) for anonymous
+/// 1-to-1 schedule sync, opt-in academic sharing, pings, and focus timer.
 class DuoPage extends ConsumerStatefulWidget {
   const DuoPage({super.key, this.nowOverride});
 
@@ -33,10 +37,13 @@ class _DuoPageState extends ConsumerState<DuoPage> {
   bool _shareRooms = false;
   bool _initializedForm = false;
   int _pairTab = 0; // 0 = Generate Code, 1 = Enter Partner's Code
+  _DuoTab _activeTab = _DuoTab.schedule;
 
   late int _bunkWeekday;
   bool _includeLabs = false;
   Timer? _tickTimer;
+  int _tickCount = 0;
+  AppController? _ctrlRef;
 
   @override
   void initState() {
@@ -48,8 +55,20 @@ class _DuoPageState extends ConsumerState<DuoPage> {
     _codeFocus.addListener(_onCodeChanged);
     final wd = (widget.nowOverride ?? DateTime.now()).weekday;
     _bunkWeekday = wd >= 1 && wd <= 6 ? wd : 1;
-    _tickTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _ctrlRef = ref.read(appControllerProvider.notifier);
+      _ctrlRef?.startDuoRealtimeWatch();
+    });
+    _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _tickCount++;
+      final fs = ref.read(appControllerProvider).duoState.focusSession;
+      final active =
+          fs?.isActiveAt(widget.nowOverride ?? DateTime.now()) == true;
+      if (active || _tickCount % 30 == 0) {
+        setState(() {});
+      }
     });
   }
 
@@ -59,6 +78,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
 
   @override
   void dispose() {
+    _ctrlRef?.stopDuoRealtimeWatch();
     _tickTimer?.cancel();
     _codeCtrl.removeListener(_onCodeChanged);
     _codeFocus.removeListener(_onCodeChanged);
@@ -92,6 +112,7 @@ class _DuoPageState extends ConsumerState<DuoPage> {
       text: my?.nickname ?? ctrl.defaultDuoNickname,
     );
     var share = my?.shareRooms ?? false;
+    var sharing = my?.sharing ?? const DuoSharingPrefs();
 
     showModalBottomSheet<void>(
       context: context,
@@ -103,132 +124,216 @@ class _DuoPageState extends ConsumerState<DuoPage> {
           final theme = Theme.of(ctx);
           final bg = theme.cardTheme.color ??
               (CuPalette.isDark(ctx) ? CuPalette.darkCard : CuPalette.lightCard);
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
-            ),
-            child: Container(
-              decoration: BoxDecoration(
-                color: bg,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(24),
-                ),
-                border: Border(
-                  top: BorderSide(color: theme.dividerColor, width: 0.6),
-                ),
+          final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom > 0
+              ? MediaQuery.viewInsetsOf(ctx).bottom + 12.0
+              : MediaQuery.viewPaddingOf(ctx).bottom;
+
+          Future<void> pushSharing(DuoSharingPrefs nextSharing) async {
+            setSheetState(() {
+              sharing = nextSharing;
+              if (!nextSharing.schedule) share = false;
+            });
+            await ctrl.updateDuoProfile(
+              nickname: nickController.text,
+              shareRooms: nextSharing.schedule && share,
+              sharing: nextSharing,
+            );
+          }
+
+          return Container(
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(24),
               ),
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: CuPalette.tertiaryLabel(ctx),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
+              border: Border(
+                top: BorderSide(color: theme.dividerColor, width: 0.6),
+              ),
+            ),
+            padding: EdgeInsets.fromLTRB(20, 14, 20, 24 + bottomInset),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: CuPalette.tertiaryLabel(ctx),
+                        borderRadius: BorderRadius.circular(999),
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Duo Settings',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Duo Settings',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: CuPalette.label(ctx),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: nickController,
+                    maxLength: 32,
+                    decoration: const InputDecoration(
+                      labelText: 'Nickname',
+                      counterText: '',
+                      suffixIcon: Icon(Icons.edit_outlined, size: 18),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'SHARE WITH PARTNER',
+                    style: CuType.kicker.copyWith(
+                      color: CuPalette.secondaryLabel(ctx),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('duo-share-schedule'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    title: Text(
+                      'Live Status & Timetable',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                         color: CuPalette.label(ctx),
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: nickController,
-                      maxLength: 32,
-                      decoration: const InputDecoration(
-                        labelText: 'Nickname',
-                        counterText: '',
-                        suffixIcon: Icon(Icons.edit_outlined, size: 18),
+                    value: sharing.schedule,
+                    onChanged: (v) =>
+                        pushSharing(sharing.copyWith(schedule: v)),
+                  ),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('duo-share-attendance'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    title: Text(
+                      'Attendance % & Risk Alerts',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: CuPalette.label(ctx),
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    SwitchListTile.adaptive(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 2),
-                      title: Text(
-                        'Share Classroom Codes',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: CuPalette.label(ctx),
-                        ),
+                    value: sharing.attendance,
+                    onChanged: (v) =>
+                        pushSharing(sharing.copyWith(attendance: v)),
+                  ),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('duo-share-marks'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    title: Text(
+                      'Marks & GPA',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: CuPalette.label(ctx),
                       ),
-                      subtitle: Text(
-                        share
-                            ? 'Shows exact room (e.g. C3-204) when busy'
-                            : 'Hidden — shows only "In class"',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CuPalette.secondaryLabel(ctx),
-                        ),
+                    ),
+                    value: sharing.marks,
+                    onChanged: (v) => pushSharing(sharing.copyWith(marks: v)),
+                  ),
+                  SwitchListTile.adaptive(
+                    key: const ValueKey('duo-share-datesheet'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    title: Text(
+                      'Exam Datesheet',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: CuPalette.label(ctx),
                       ),
-                      value: share,
-                      onChanged: (v) => setSheetState(() => share = v),
                     ),
-                    const SizedBox(height: 14),
-                    FilledButton(
-                      onPressed: () async {
-                        await ctrl.updateDuoProfile(
-                          nickname: nickController.text,
-                          shareRooms: share,
-                        );
-                        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
-                      },
-                      child: const Text('Save Changes'),
+                    value: sharing.datesheet,
+                    onChanged: (v) =>
+                        pushSharing(sharing.copyWith(datesheet: v)),
+                  ),
+                  SwitchListTile.adaptive(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                    title: Text(
+                      'Share Classroom Codes',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: CuPalette.label(ctx),
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    TextButton(
-                      onPressed: () async {
-                        final confirm = await showDialog<bool>(
-                          context: ctx,
-                          builder: (dCtx) => AlertDialog(
-                            title: const Text('Unlink Duo?'),
-                            content: const Text(
-                              'This removes the shared schedule link for both you and your partner.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(dCtx, false),
-                                child: const Text('Cancel'),
-                              ),
-                              FilledButton(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: CuPalette.red(dCtx),
-                                ),
-                                onPressed: () => Navigator.pop(dCtx, true),
-                                child: const Text('Unlink'),
-                              ),
-                            ],
+                    subtitle: Text(
+                      sharing.schedule && share
+                          ? 'Shows exact room when busy'
+                          : 'Hidden — shows only "In class"',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: CuPalette.secondaryLabel(ctx),
+                      ),
+                    ),
+                    value: sharing.schedule && share,
+                    onChanged: sharing.schedule
+                        ? (v) => setSheetState(() => share = v)
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: () async {
+                      await ctrl.updateDuoProfile(
+                        nickname: nickController.text,
+                        shareRooms: sharing.schedule && share,
+                        sharing: sharing,
+                      );
+                      if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                    },
+                    child: const Text('Save Changes'),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: () async {
+                      final confirm = await showDialog<bool>(
+                        context: ctx,
+                        builder: (dCtx) => AlertDialog(
+                          title: const Text('Unlink Duo?'),
+                          content: const Text(
+                            'This removes the shared schedule link for both you and your partner.',
                           ),
-                        );
-                        if (confirm == true) {
-                          final ok = await ctrl.unlinkDuo();
-                          if (ok && sheetCtx.mounted) {
-                            Navigator.of(sheetCtx).pop();
-                          }
-                        }
-                      },
-                      child: Text(
-                        'Unlink Duo',
-                        style: TextStyle(
-                          color: CuPalette.red(ctx),
-                          fontWeight: FontWeight.w600,
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dCtx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: CuPalette.red(dCtx),
+                              ),
+                              onPressed: () => Navigator.pop(dCtx, true),
+                              child: const Text('Unlink'),
+                            ),
+                          ],
                         ),
+                      );
+                      if (confirm == true) {
+                        final ok = await ctrl.unlinkDuo();
+                        if (ok && sheetCtx.mounted) {
+                          Navigator.of(sheetCtx).pop();
+                        }
+                      }
+                    },
+                    child: Text(
+                      'Unlink Duo',
+                      style: TextStyle(
+                        color: CuPalette.red(ctx),
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           );
@@ -642,10 +747,15 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                 ? 'Free Now · ${DuoEngine.formatDuration(breaks.nextMeetup!.minutesRemaining)}'
                 : 'Next Meetup · ${DuoEngine.formatMinutes(breaks.nextMeetup!.startMin, use24Hour: use24)} · ${DuoEngine.formatDuration(breaks.nextMeetup!.durationMinutes)}'));
 
+    final incomingPing = duo.activeIncomingPingAt(now);
+    final focusSession = duo.focusSession;
+    final hasFocusBanner = focusSession?.isActiveAt(now) == true;
+    final mySharing = duo.myProfile?.sharing ?? const DuoSharingPrefs();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Connected Dual-Ring Status Hero
+        // 1. Connected Dual-Ring Status Hero
         CuGroupedCard(
           padding: const EdgeInsets.fromLTRB(14, 18, 14, 14),
           borderColor: (breaks.nextMeetup?.isActiveNow == true || breaks.isHoliday)
@@ -678,9 +788,11 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                     child: _StatusAvatarColumn(
                       initial: _initialFor(partner.nickname, fallback: 'P'),
                       name: partner.nickname,
-                      statusText: partnerStatus.headline,
+                      statusText: partner.sharing.schedule
+                          ? partnerStatus.headline
+                          : 'Schedule hidden',
                       accent: partnerAccent,
-                      isFree: partnerStatus.isFree,
+                      isFree: partner.sharing.schedule && partnerStatus.isFree,
                     ),
                   ),
                 ],
@@ -699,20 +811,24 @@ class _DuoPageState extends ConsumerState<DuoPage> {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  meetupPillText,
+                  partner.sharing.schedule
+                      ? meetupPillText
+                      : 'Partner timetable private',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: breaks.nextMeetup != null || breaks.isHoliday
+                    color: partner.sharing.schedule &&
+                            (breaks.nextMeetup != null || breaks.isHoliday)
                         ? green
                         : CuPalette.secondaryLabel(context),
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
-              if (partnerStatus.workingSaturdayNote != null) ...[
+              if (partner.sharing.schedule &&
+                  partnerStatus.workingSaturdayNote != null) ...[
                 const SizedBox(height: 8),
                 StatusPill(
                   label: partnerStatus.workingSaturdayNote!,
@@ -730,189 +846,873 @@ class _DuoPageState extends ConsumerState<DuoPage> {
             ],
           ),
         ),
-        const SizedBox(height: 14),
 
-        // Common Breaks Today Card (Timeline-style list)
-        CuGroupedCard(
-          padding: const EdgeInsets.all(15),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'COMMON BREAKS TODAY',
-                style: CuType.kicker.copyWith(
-                  color: CuPalette.secondaryLabel(context),
+        // 2. Conditional Active Banner Slot (0px when idle)
+        if (hasFocusBanner) ...[
+          const SizedBox(height: 10),
+          _ActiveFocusBanner(
+            session: focusSession!,
+            now: now,
+            onTap: () => showDuoFocusSheet(
+              context,
+              partnerName: partner.nickname,
+              nowOverride: widget.nowOverride,
+            ),
+          ),
+        ],
+        if (incomingPing != null) ...[
+          const SizedBox(height: 10),
+          _IncomingPingBanner(
+            ping: incomingPing,
+            now: now,
+            onAcknowledge: () => ref
+                .read(appControllerProvider.notifier)
+                .acknowledgeDuoPing(incomingPing.id),
+          ),
+        ],
+
+        // 3. Compact Action Strip (Single Row, 2 Clean Pills)
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _DuoActionPill(
+                key: const ValueKey('duo-ping-btn'),
+                icon: Icons.bolt_rounded,
+                label: 'Ping',
+                accent: CuPalette.pink(context),
+                onTap: () => showCampusPingSheet(
+                  context,
+                  partnerName: partner.nickname,
+                  nowOverride: widget.nowOverride,
                 ),
               ),
-              const SizedBox(height: 10),
-              if (breaks.isHoliday)
-                Row(
-                  children: [
-                    Icon(Icons.celebration_rounded, size: 18, color: green),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Campus Holiday · ${breaks.holidayTitle ?? 'Free all day'}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: green,
-                        ),
-                      ),
-                    ),
-                  ],
-                )
-              else if (breaks.windows.isEmpty)
-                Text(
-                  'No overlapping 20m+ free windows remain today.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: CuPalette.secondaryLabel(context),
-                  ),
-                )
-              else
-                Column(
-                  children: [
-                    for (var i = 0; i < breaks.windows.length; i++)
-                      _BreakTimelineRow(
-                        window: breaks.windows[i],
-                        isNext: identical(breaks.windows[i], breaks.nextMeetup),
-                        isLast: i == breaks.windows.length - 1,
-                        use24Hour: use24,
-                      ),
-                  ],
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _DuoActionPill(
+                key: const ValueKey('duo-focus-btn'),
+                icon: Icons.timer_outlined,
+                label: 'Study Timer',
+                accent: primary,
+                onTap: () => showDuoFocusSheet(
+                  context,
+                  partnerName: partner.nickname,
+                  nowOverride: widget.nowOverride,
                 ),
-            ],
-          ),
+              ),
+            ),
+          ],
+        ),
+
+        // 4. Main Body — Clean 3-Tab Segmented Control
+        const SizedBox(height: 14),
+        CuSegmentedControl<_DuoTab>(
+          segments: const [
+            (_DuoTab.schedule, 'Schedule'),
+            (_DuoTab.attendance, 'Attendance'),
+            (_DuoTab.academics, 'Academics'),
+          ],
+          selected: _activeTab,
+          onChanged: (v) {
+            HapticFeedback.selectionClick();
+            setState(() => _activeTab = v);
+          },
         ),
         const SizedBox(height: 14),
 
-        // Bunk Together Card
+        if (_activeTab == _DuoTab.schedule) ...[
+          if (!partner.sharing.schedule)
+            _DuoLockedCard(
+              title: "Timetable isn't shared by ${partner.nickname}",
+              subtitle: !mySharing.schedule
+                  ? 'Your own timetable sharing is also turned off in Duo Settings.'
+                  : 'Ask ${partner.nickname} to enable Live Status & Timetable in Duo Settings.',
+            )
+          else ...[
+            // Common Breaks Today Card (Timeline-style list)
+            CuGroupedCard(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'COMMON BREAKS TODAY',
+                    style: CuType.kicker.copyWith(
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (breaks.isHoliday)
+                    Row(
+                      children: [
+                        Icon(Icons.celebration_rounded, size: 18, color: green),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Campus Holiday · ${breaks.holidayTitle ?? 'Free all day'}',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: green,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  else if (breaks.windows.isEmpty)
+                    Text(
+                      'No overlapping 20m+ free windows remain today.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: CuPalette.secondaryLabel(context),
+                      ),
+                    )
+                  else
+                    Column(
+                      children: [
+                        for (var i = 0; i < breaks.windows.length; i++)
+                          _BreakTimelineRow(
+                            window: breaks.windows[i],
+                            isNext:
+                                identical(breaks.windows[i], breaks.nextMeetup),
+                            isLast: i == breaks.windows.length - 1,
+                            use24Hour: use24,
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Bunk Together Card
+            CuGroupedCard(
+              padding: const EdgeInsets.all(15),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'BUNK TOGETHER FINDER',
+                          style: CuType.kicker.copyWith(
+                            color: CuPalette.secondaryLabel(context),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Include Labs',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: CuPalette.secondaryLabel(context),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Switch.adaptive(
+                            value: _includeLabs,
+                            onChanged: (v) => setState(() => _includeLabs = v),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      for (var i = 0; i < _weekdays.length; i++) ...[
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: () => setState(() => _bunkWeekday = i + 1),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 7),
+                              decoration: BoxDecoration(
+                                color: _bunkWeekday == i + 1
+                                    ? primary
+                                    : CuPalette.secondaryFill(context),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                _weekdays[i],
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _bunkWeekday == i + 1
+                                      ? Theme.of(context).colorScheme.onPrimary
+                                      : CuPalette.label(context),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (i < _weekdays.length - 1) const SizedBox(width: 5),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  if (bestBunk == null)
+                    Text(
+                      'No 1-lecture skip aligns with a free window on ${_weekdays[_bunkWeekday - 1]}.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: CuPalette.secondaryLabel(context),
+                      ),
+                    )
+                  else ...[
+                    Text(
+                      'Skip ${bestBunk.slot.label}',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: CuPalette.label(context),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Unlocks ${DuoEngine.formatMinutes(bestBunk.windowStartMin, use24Hour: use24)} – ${DuoEngine.formatMinutes(bestBunk.windowEndMin, use24Hour: use24)} (${DuoEngine.formatDuration(bestBunk.resultingGapMinutes)})',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: CuPalette.secondaryLabel(context),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        StatusPill(
+                          label:
+                              '+${DuoEngine.formatDuration(bestBunk.extraMinutesGained)} gap',
+                          color: primary,
+                        ),
+                        StatusPill(
+                          label: bestBunk.hasAttendanceData
+                              ? (bestBunk.isAttendanceSafe
+                                  ? '${bestBunk.projectedPercent!.toStringAsFixed(1)}% · Safe ≥ ${bestBunk.goalPercent.round()}%'
+                                  : '${bestBunk.projectedPercent!.toStringAsFixed(1)}% · Below ${bestBunk.goalPercent.round()}%')
+                              : 'No attendance record',
+                          color: !bestBunk.hasAttendanceData
+                              ? CuPalette.secondaryLabel(context)
+                              : (bestBunk.isAttendanceSafe
+                                  ? green
+                                  : CuPalette.orange(context)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ] else if (_activeTab == _DuoTab.attendance) ...[
+          _buildPartnerAttendanceTab(
+            partner: partner,
+            mySharing: mySharing,
+          ),
+        ] else ...[
+          _buildPartnerAcademicsTab(
+            partner: partner,
+            mySharing: mySharing,
+            now: now,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildPartnerAttendanceTab({
+    required DuoMemberProfile partner,
+    required DuoSharingPrefs mySharing,
+  }) {
+    final summary = partner.attendanceSummary;
+    if (!partner.sharing.attendance || summary == null) {
+      return _DuoLockedCard(
+        title: "Attendance isn't shared by ${partner.nickname}",
+        subtitle: !mySharing.attendance
+            ? 'Your Attendance sharing is also OFF in Duo Settings.'
+            : '${partner.nickname} can opt in anytime under Duo Settings.',
+      );
+    }
+
+    final green = CuPalette.green(context);
+    final red = CuPalette.red(context);
+    final orange = CuPalette.orange(context);
+    final overallColor = summary.overallPct >= 75.0
+        ? green
+        : (summary.overallPct >= 70.0 ? orange : red);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         CuGroupedCard(
-          padding: const EdgeInsets.all(15),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      'BUNK TOGETHER FINDER',
-                      style: CuType.kicker.copyWith(
-                        color: CuPalette.secondaryLabel(context),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'Include Labs',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: CuPalette.secondaryLabel(context),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Switch.adaptive(
-                        value: _includeLabs,
-                        onChanged: (v) => setState(() => _includeLabs = v),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  for (var i = 0; i < _weekdays.length; i++) ...[
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _bunkWeekday = i + 1),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 7),
-                          decoration: BoxDecoration(
-                            color: _bunkWeekday == i + 1
-                                ? primary
-                                : CuPalette.secondaryFill(context),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            _weekdays[i],
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: _bunkWeekday == i + 1
-                                  ? Theme.of(context).colorScheme.onPrimary
-                                  : CuPalette.label(context),
-                            ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "${partner.nickname.toUpperCase()}'S ATTENDANCE",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: CuType.kicker.copyWith(
+                            color: CuPalette.secondaryLabel(context),
                           ),
                         ),
-                      ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${summary.overallPct.toStringAsFixed(1)}%',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.6,
+                            color: CuPalette.label(context),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
                     ),
-                    if (i < _weekdays.length - 1) const SizedBox(width: 5),
-                  ],
+                  ),
+                  StatusPill(
+                    label: summary.atRiskCount == 0
+                        ? 'All Safe'
+                        : '${summary.atRiskCount} < 75%',
+                    color: summary.atRiskCount == 0 ? green : red,
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
-              if (bestBunk == null)
-                Text(
-                  'No 1-lecture skip aligns with a free window on ${_weekdays[_bunkWeekday - 1]}.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: CuPalette.secondaryLabel(context),
-                  ),
-                )
-              else ...[
-                Text(
-                  'Skip ${bestBunk.slot.label}',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: CuPalette.label(context),
-                  ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: (summary.overallPct / 100.0).clamp(0.0, 1.0),
+                  minHeight: 8,
+                  backgroundColor: CuPalette.secondaryFill(context),
+                  color: overallColor,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'Unlocks ${DuoEngine.formatMinutes(bestBunk.windowStartMin, use24Hour: use24)} – ${DuoEngine.formatMinutes(bestBunk.windowEndMin, use24Hour: use24)} (${DuoEngine.formatDuration(bestBunk.resultingGapMinutes)})',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: CuPalette.secondaryLabel(context),
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    StatusPill(
-                      label:
-                          '+${DuoEngine.formatDuration(bestBunk.extraMinutesGained)} gap',
-                      color: primary,
-                    ),
-                    StatusPill(
-                      label: bestBunk.hasAttendanceData
-                          ? (bestBunk.isAttendanceSafe
-                              ? '${bestBunk.projectedPercent!.toStringAsFixed(1)}% · Safe ≥ ${bestBunk.goalPercent.round()}%'
-                              : '${bestBunk.projectedPercent!.toStringAsFixed(1)}% · Below ${bestBunk.goalPercent.round()}%')
-                          : 'No attendance record',
-                      color: !bestBunk.hasAttendanceData
-                          ? CuPalette.secondaryLabel(context)
-                          : (bestBunk.isAttendanceSafe
-                              ? green
-                              : CuPalette.orange(context)),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ],
           ),
         ),
+        if (summary.subjects.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          CuInsetGroupedList(
+            dividerIndent: 16,
+            children: [
+              for (final s in summary.subjects)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: CuType.rowTitle.copyWith(
+                                color: CuPalette.label(context),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${s.attended}/${s.delivered} classes',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: CuPalette.secondaryLabel(context),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      StatusPill(
+                        label: '${s.pct.toStringAsFixed(1)}%',
+                        color: s.isAtRisk ? red : green,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
+
+  Widget _buildPartnerAcademicsTab({
+    required DuoMemberProfile partner,
+    required DuoSharingPrefs mySharing,
+    required DateTime now,
+  }) {
+    final marks = partner.sharing.marks ? partner.marksSummary : null;
+    final ds = partner.sharing.datesheet ? partner.datesheetSummary : null;
+
+    if (marks == null && ds == null) {
+      return _DuoLockedCard(
+        title: "Academics aren't shared by ${partner.nickname}",
+        subtitle: (!mySharing.marks && !mySharing.datesheet)
+            ? 'Your Marks & Datesheet sharing are also OFF in Duo Settings.'
+            : '${partner.nickname} can enable Marks & GPA or Exam Datesheet anytime.',
+      );
+    }
+
+    final primary = Theme.of(context).colorScheme.primary;
+    final amber = CuPalette.orange(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (marks != null) ...[
+          CuGroupedCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'MARKS & GPA',
+                  style: CuType.kicker.copyWith(
+                    color: CuPalette.secondaryLabel(context),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            marks.cgpa > 0
+                                ? marks.cgpa.toStringAsFixed(2)
+                                : '—',
+                            style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.6,
+                              color: CuPalette.label(context),
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            'CGPA',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: CuPalette.secondaryLabel(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (marks.latestSgpa > 0)
+                      StatusPill(
+                        label:
+                            '${marks.latestSem.isNotEmpty ? '${marks.latestSem} · ' : ''}SGPA ${marks.latestSgpa.toStringAsFixed(2)}',
+                        color: primary,
+                      ),
+                  ],
+                ),
+                if (marks.subjects.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Divider(
+                    height: 0.6,
+                    thickness: 0.6,
+                    color: CuPalette.separator(context),
+                  ),
+                  for (final sub in marks.subjects)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 9),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  sub.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: CuPalette.label(context),
+                                  ),
+                                ),
+                                if (sub.internal.isNotEmpty)
+                                  Text(
+                                    'Int: ${sub.internal}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: CuPalette.secondaryLabel(context),
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (sub.grade.isNotEmpty)
+                            StatusPill(label: sub.grade, color: primary),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ] else ...[
+          _DuoLockedCard(
+            title: "Marks & GPA aren't shared by ${partner.nickname}",
+            subtitle: !mySharing.marks
+                ? 'Your own Marks sharing is also OFF.'
+                : 'Enable under Duo Settings to share yours.',
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        if (ds != null) ...[
+          CuGroupedCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'UPCOMING EXAMS',
+                  style: CuType.kicker.copyWith(
+                    color: CuPalette.secondaryLabel(context),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (ds.upcoming.isEmpty)
+                  Text(
+                    'No upcoming exams scheduled.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: CuPalette.secondaryLabel(context),
+                    ),
+                  )
+                else
+                  for (var i = 0; i < ds.upcoming.length; i++) ...[
+                    Builder(
+                      builder: (_) {
+                        final exam = ds.upcoming[i];
+                        final dt = exam.parsedDate;
+                        final daysLeft = dt == null
+                            ? null
+                            : DateTime(dt.year, dt.month, dt.day)
+                                .difference(DateTime(now.year, now.month, now.day))
+                                .inDays;
+                        final cdLabel = daysLeft == null
+                            ? exam.date
+                            : (daysLeft <= 0
+                                ? 'Today'
+                                : (daysLeft == 1
+                                    ? 'Tomorrow'
+                                    : 'In ${daysLeft}d'));
+                        return Padding(
+                          padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      exam.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: CuPalette.label(context),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${exam.date} · ${exam.slot}',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: CuPalette.secondaryLabel(context),
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              StatusPill(label: cdLabel, color: amber),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+              ],
+            ),
+          ),
+        ] else ...[
+          _DuoLockedCard(
+            title: "Exam Datesheet isn't shared by ${partner.nickname}",
+            subtitle: !mySharing.datesheet
+                ? 'Your own Datesheet sharing is also OFF.'
+                : 'Enable under Duo Settings to share yours.',
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ActiveFocusBanner extends StatelessWidget {
+  const _ActiveFocusBanner({
+    required this.session,
+    required this.now,
+    required this.onTap,
+  });
+
+  final DuoFocusSession session;
+  final DateTime now;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final isPaused = session.state == DuoFocusState.paused;
+    final accent = isPaused ? CuPalette.orange(context) : primary;
+    final rem = DuoFocusSession.formatCountdown(session.liveRemainingSec(now));
+
+    return Material(
+      color: accent.withValues(alpha: CuPalette.isDark(context) ? 0.18 : 0.11),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              Icon(
+                isPaused ? Icons.pause_circle_rounded : Icons.timer_rounded,
+                size: 18,
+                color: accent,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isPaused
+                      ? 'Focus Paused · $rem left · Tap to open'
+                      : 'Focus · $rem left · Tap to open',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, size: 18, color: accent),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IncomingPingBanner extends StatelessWidget {
+  const _IncomingPingBanner({
+    required this.ping,
+    required this.now,
+    required this.onAcknowledge,
+  });
+
+  final DuoPing ping;
+  final DateTime now;
+  final VoidCallback onAcknowledge;
+
+  @override
+  Widget build(BuildContext context) {
+    final pink = CuPalette.pink(context);
+    final minsAgo = math.max(0, now.difference(ping.sentAt).inMinutes);
+    final ageLabel = minsAgo == 0 ? 'just now' : '${minsAgo}m ago';
+
+    return Container(
+      decoration: BoxDecoration(
+        color: pink.withValues(alpha: CuPalette.isDark(context) ? 0.18 : 0.10),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: pink.withValues(alpha: CuPalette.isDark(context) ? 0.35 : 0.22),
+          width: 0.7,
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${ping.displayText} · $ageLabel',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: CuPalette.label(context),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Material(
+            color: pink,
+            borderRadius: BorderRadius.circular(999),
+            child: InkWell(
+              key: const ValueKey('duo-ping-ack-btn'),
+              borderRadius: BorderRadius.circular(999),
+              onTap: onAcknowledge,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                child: Icon(Icons.check_rounded, size: 16, color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DuoActionPill extends StatelessWidget {
+  const _DuoActionPill({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = CuPalette.isDark(context);
+    return Material(
+      color: CuPalette.cardBg(context),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: CuPalette.cardBorder(context),
+              width: 0.7,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: isDark ? 0.22 : 0.14),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 14, color: accent),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: CuPalette.label(context),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DuoLockedCard extends StatelessWidget {
+  const _DuoLockedCard({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) => CuGroupedCard(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+        child: Column(
+          children: [
+            Icon(
+              Icons.lock_outline_rounded,
+              size: 24,
+              color: CuPalette.secondaryLabel(context),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: CuPalette.label(context),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                color: CuPalette.secondaryLabel(context),
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
 class _UnpairedOrbConnector extends StatelessWidget {

@@ -99,6 +99,7 @@ object UnifyWidgetData {
             UnifyMessWidget::class.java,
             UnifyMessSmallWidget::class.java,
             UnifyAttendanceWidget::class.java,
+            UnifyDuoWidget::class.java,
         )
         for (cls in providers) {
             val ids = manager.getAppWidgetIds(ComponentName(context, cls))

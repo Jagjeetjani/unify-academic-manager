@@ -53,6 +53,15 @@ class _FakeDuoBackend implements DuoRemoteBackend {
   }
 
   @override
+  Future<void> updateLatestPing(String duoId, DuoPing ping) async {}
+
+  @override
+  Future<void> updateFocusSession(String duoId, DuoFocusSession session) async {}
+
+  @override
+  Stream<DuoRemoteDoc?>? watchDuo(String duoId) => null;
+
+  @override
   Future<DuoPairingCode> createPairCode(
     String userKey,
     DuoMemberProfile profile,

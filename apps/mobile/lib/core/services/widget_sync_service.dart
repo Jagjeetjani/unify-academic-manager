@@ -5,6 +5,7 @@ import 'package:local_db/local_db.dart';
 import 'package:portal_engine/portal_engine.dart';
 import '../../features/mess/mess_menu_models.dart';
 import 'academic_calendar_engine.dart';
+import 'duo_service.dart';
 import 'widget_deep_link.dart';
 import 'widget_snapshot_builder.dart';
 
@@ -21,6 +22,7 @@ class WidgetSyncService {
     'widget.UnifyMessWidget',
     'widget.UnifyMessSmallWidget',
     'widget.UnifyAttendanceWidget',
+    'widget.UnifyDuoWidget',
   ];
   static const String iosAppGroupId = 'group.com.cupulse.cuPulse';
   static const String snapshotKey = 'unify_widget_snapshot_v1';
@@ -89,6 +91,7 @@ class WidgetSyncService {
     WeeklyMessMenu? messMenu,
     AcademicCalendar? academicCalendar,
     List<String> importantMessages = const [],
+    DuoLinkState? duoState,
   }) async {
     if (kIsWeb || (!Platform.isAndroid && !Platform.isIOS)) return;
     _ensureChannelBound();
@@ -99,6 +102,7 @@ class WidgetSyncService {
         messMenu: messMenu,
         academicCalendar: academicCalendar,
         importantMessages: importantMessages,
+        duoState: duoState,
       );
       await _channel.invokeMethod<void>('saveSnapshot', {'json': payload});
     } catch (e) {

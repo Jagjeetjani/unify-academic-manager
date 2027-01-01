@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:portal_engine/portal_engine.dart';
+import '../../features/campus/datesheet_helpers.dart';
 import 'academic_calendar_engine.dart';
 
 /// Anonymous, zero-PII one-way SHA-256 user identifier for Duo Mode v1.
@@ -118,6 +120,623 @@ class DuoSlot {
   }
 }
 
+/// Opt-in per-member Duo v2 sharing permissions (client-side gated).
+class DuoSharingPrefs {
+  const DuoSharingPrefs({
+    this.schedule = true,
+    this.attendance = false,
+    this.marks = false,
+    this.datesheet = false,
+  });
+
+  final bool schedule;
+  final bool attendance;
+  final bool marks;
+  final bool datesheet;
+
+  DuoSharingPrefs copyWith({
+    bool? schedule,
+    bool? attendance,
+    bool? marks,
+    bool? datesheet,
+  }) =>
+      DuoSharingPrefs(
+        schedule: schedule ?? this.schedule,
+        attendance: attendance ?? this.attendance,
+        marks: marks ?? this.marks,
+        datesheet: datesheet ?? this.datesheet,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'schedule': schedule,
+        'attendance': attendance,
+        'marks': marks,
+        'datesheet': datesheet,
+      };
+
+  factory DuoSharingPrefs.fromMap(Map<String, dynamic>? m) {
+    if (m == null) return const DuoSharingPrefs();
+    return DuoSharingPrefs(
+      schedule: m['schedule'] is bool ? m['schedule'] as bool : true,
+      attendance: m['attendance'] == true,
+      marks: m['marks'] == true,
+      datesheet: m['datesheet'] == true,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DuoSharingPrefs &&
+          schedule == other.schedule &&
+          attendance == other.attendance &&
+          marks == other.marks &&
+          datesheet == other.datesheet;
+
+  @override
+  int get hashCode => Object.hash(schedule, attendance, marks, datesheet);
+}
+
+class DuoSharedSubjectAttendance {
+  const DuoSharedSubjectAttendance({
+    required this.code,
+    required this.name,
+    required this.pct,
+    required this.attended,
+    required this.delivered,
+  });
+
+  final String code;
+  final String name;
+  final double pct;
+  final int attended;
+  final int delivered;
+
+  bool get isAtRisk => pct < 75.0;
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'name': name,
+        'pct': double.parse(pct.toStringAsFixed(1)),
+        'attended': attended,
+        'delivered': delivered,
+      };
+
+  factory DuoSharedSubjectAttendance.fromMap(Map<String, dynamic> m) =>
+      DuoSharedSubjectAttendance(
+        code: (m['code'] ?? '').toString().trim(),
+        name: DuoSlot.cleanLabel((m['name'] ?? '').toString()),
+        pct: (m['pct'] as num?)?.toDouble() ?? 0.0,
+        attended: (m['attended'] as num?)?.toInt() ?? 0,
+        delivered: (m['delivered'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class DuoAttendanceSummary {
+  const DuoAttendanceSummary({
+    required this.overallPct,
+    required this.atRiskCount,
+    required this.subjects,
+  });
+
+  final double overallPct;
+  final int atRiskCount;
+  final List<DuoSharedSubjectAttendance> subjects;
+
+  factory DuoAttendanceSummary.fromAttendance(
+    List<SubjectAttendance> list, {
+    double riskThreshold = 75.0,
+  }) {
+    var totalAtt = 0;
+    var totalDel = 0;
+    var risk = 0;
+    final shared = <DuoSharedSubjectAttendance>[];
+    for (final s in list) {
+      if (s.delivered <= 0) continue;
+      totalAtt += s.effectiveAttended;
+      totalDel += s.delivered;
+      if (s.percentage < riskThreshold) risk++;
+      shared.add(DuoSharedSubjectAttendance(
+        code: s.subjectCode.trim(),
+        name: DuoSlot.cleanLabel(s.subjectName.isNotEmpty ? s.subjectName : s.subjectCode),
+        pct: double.parse(s.percentage.toStringAsFixed(1)),
+        attended: s.effectiveAttended,
+        delivered: s.delivered,
+      ));
+    }
+    shared.sort((a, b) => a.pct.compareTo(b.pct));
+    final overall = totalDel > 0
+        ? double.parse(((totalAtt / totalDel) * 100.0).toStringAsFixed(1))
+        : 0.0;
+    return DuoAttendanceSummary(
+      overallPct: overall,
+      atRiskCount: risk,
+      subjects: shared.take(20).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'overallPct': double.parse(overallPct.toStringAsFixed(1)),
+        'atRiskCount': atRiskCount,
+        'subjects': [for (final s in subjects.take(20)) s.toJson()],
+      };
+
+  factory DuoAttendanceSummary.fromMap(Map<String, dynamic> m) =>
+      DuoAttendanceSummary(
+        overallPct: (m['overallPct'] as num?)?.toDouble() ?? 0.0,
+        atRiskCount: (m['atRiskCount'] as num?)?.toInt() ?? 0,
+        subjects: (m['subjects'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => DuoSharedSubjectAttendance.fromMap(
+                  Map<String, dynamic>.from(
+                    e.map((k, v) => MapEntry(k.toString(), v)),
+                  ),
+                ))
+            .take(20)
+            .toList(),
+      );
+}
+
+class DuoSharedSubjectMark {
+  const DuoSharedSubjectMark({
+    required this.code,
+    required this.name,
+    required this.internal,
+    required this.grade,
+  });
+
+  final String code;
+  final String name;
+  final String internal;
+  final String grade;
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'name': name,
+        'internal': internal,
+        'grade': grade,
+      };
+
+  factory DuoSharedSubjectMark.fromMap(Map<String, dynamic> m) =>
+      DuoSharedSubjectMark(
+        code: (m['code'] ?? '').toString().trim(),
+        name: DuoSlot.cleanLabel((m['name'] ?? '').toString()),
+        internal: (m['internal'] ?? '').toString().trim(),
+        grade: (m['grade'] ?? '').toString().trim(),
+      );
+}
+
+class DuoMarksSummary {
+  const DuoMarksSummary({
+    required this.cgpa,
+    required this.latestSgpa,
+    required this.latestSem,
+    required this.subjects,
+  });
+
+  final double cgpa;
+  final double latestSgpa;
+  final String latestSem;
+  final List<DuoSharedSubjectMark> subjects;
+
+  factory DuoMarksSummary.fromAcademicData({
+    required List<SemesterResult> results,
+    required List<SubjectMarks> marks,
+  }) {
+    final sorted = [...results]..sort((a, b) {
+        final na = int.tryParse(RegExp(r'\d+').firstMatch(a.semester)?.group(0) ?? '') ?? 0;
+        final nb = int.tryParse(RegExp(r'\d+').firstMatch(b.semester)?.group(0) ?? '') ?? 0;
+        return na.compareTo(nb);
+      });
+    final latest = sorted.isNotEmpty ? sorted.last : null;
+    final cgpa = latest?.cgpa ?? 0.0;
+    final latestSgpa = latest?.sgpa ?? 0.0;
+    final rawSem = latest?.semester.trim() ?? '';
+    final latestSem = rawSem.length > 24 ? rawSem.substring(0, 24) : rawSem;
+
+    String fmtNum(double v) =>
+        (v - v.roundToDouble()).abs() < 0.05 ? '${v.round()}' : v.toStringAsFixed(1);
+
+    final internalByCode = <String, String>{};
+    for (final m in marks) {
+      if (m.totalMax <= 0) continue;
+      final key = normalizeCourseCode(m.subjectCode);
+      internalByCode[key] = '${fmtNum(m.totalObtained)}/${fmtNum(m.totalMax)}';
+    }
+
+    final shared = <DuoSharedSubjectMark>[];
+    if (latest != null) {
+      for (final sg in latest.subjects.take(20)) {
+        final key = normalizeCourseCode(sg.subjectCode);
+        final intStr = sg.internalMarks != null
+            ? fmtNum(sg.internalMarks!)
+            : (internalByCode[key] ?? '');
+        shared.add(DuoSharedSubjectMark(
+          code: sg.subjectCode.trim(),
+          name: DuoSlot.cleanLabel(
+            sg.subjectName.isNotEmpty ? sg.subjectName : sg.subjectCode,
+          ),
+          internal: intStr,
+          grade: sg.grade.trim(),
+        ));
+      }
+    } else {
+      for (final m in marks.take(20)) {
+        shared.add(DuoSharedSubjectMark(
+          code: m.subjectCode.trim(),
+          name: DuoSlot.cleanLabel(
+            m.subjectName.isNotEmpty ? m.subjectName : m.subjectCode,
+          ),
+          internal: m.totalMax > 0
+              ? '${fmtNum(m.totalObtained)}/${fmtNum(m.totalMax)}'
+              : '',
+          grade: '',
+        ));
+      }
+    }
+
+    return DuoMarksSummary(
+      cgpa: double.parse(cgpa.toStringAsFixed(2)),
+      latestSgpa: double.parse(latestSgpa.toStringAsFixed(2)),
+      latestSem: latestSem,
+      subjects: shared.take(20).toList(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'cgpa': double.parse(cgpa.toStringAsFixed(2)),
+        'latestSgpa': double.parse(latestSgpa.toStringAsFixed(2)),
+        'latestSem': latestSem,
+        'subjects': [for (final s in subjects.take(20)) s.toJson()],
+      };
+
+  factory DuoMarksSummary.fromMap(Map<String, dynamic> m) => DuoMarksSummary(
+        cgpa: (m['cgpa'] as num?)?.toDouble() ?? 0.0,
+        latestSgpa: (m['latestSgpa'] as num?)?.toDouble() ?? 0.0,
+        latestSem: (m['latestSem'] ?? '').toString().trim(),
+        subjects: (m['subjects'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => DuoSharedSubjectMark.fromMap(
+                  Map<String, dynamic>.from(
+                    e.map((k, v) => MapEntry(k.toString(), v)),
+                  ),
+                ))
+            .take(20)
+            .toList(),
+      );
+}
+
+class DuoSharedExam {
+  const DuoSharedExam({
+    required this.code,
+    required this.name,
+    required this.date,
+    required this.slot,
+  });
+
+  final String code;
+  final String name;
+  /// ISO date `yyyy-MM-dd` or raw CUIMS label when unparseable.
+  final String date;
+  final String slot;
+
+  DateTime? get parsedDate => DateTime.tryParse(date);
+
+  Map<String, dynamic> toJson() => {
+        'code': code,
+        'name': name,
+        'date': date,
+        'slot': slot,
+      };
+
+  factory DuoSharedExam.fromMap(Map<String, dynamic> m) => DuoSharedExam(
+        code: (m['code'] ?? '').toString().trim(),
+        name: DuoSlot.cleanLabel((m['name'] ?? '').toString()),
+        date: (m['date'] ?? '').toString().trim(),
+        slot: (m['slot'] ?? '').toString().trim(),
+      );
+}
+
+class DuoDatesheetSummary {
+  const DuoDatesheetSummary({required this.upcoming});
+
+  final List<DuoSharedExam> upcoming;
+
+  factory DuoDatesheetSummary.fromDateSheet(
+    List<ExamScheduleEntry> entries, {
+    required DateTime now,
+  }) {
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final parsed = <(DateTime, ExamScheduleEntry)>[];
+    for (final e in entries) {
+      final dt = parseExamStartDateTime(e);
+      if (dt == null) continue;
+      if (dt.isBefore(todayStart)) continue;
+      parsed.add((dt, e));
+    }
+    parsed.sort((a, b) => a.$1.compareTo(b.$1));
+
+    final items = <DuoSharedExam>[];
+    for (final (dt, e) in parsed.take(8)) {
+      final isoDate =
+          '${dt.year.toString().padLeft(4, '0')}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+      final slot = dt.hour < 12
+          ? 'Morning'
+          : (dt.hour < 17 ? 'Afternoon' : 'Evening');
+      items.add(DuoSharedExam(
+        code: e.subjectCode.trim(),
+        name: DuoSlot.cleanLabel(
+          e.subjectName.isNotEmpty ? e.subjectName : e.subjectCode,
+        ),
+        date: isoDate,
+        slot: slot,
+      ));
+    }
+    return DuoDatesheetSummary(upcoming: items);
+  }
+
+  Map<String, dynamic> toJson() => {
+        'upcoming': [for (final u in upcoming.take(8)) u.toJson()],
+      };
+
+  factory DuoDatesheetSummary.fromMap(Map<String, dynamic> m) =>
+      DuoDatesheetSummary(
+        upcoming: (m['upcoming'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => DuoSharedExam.fromMap(
+                  Map<String, dynamic>.from(
+                    e.map((k, v) => MapEntry(k.toString(), v)),
+                  ),
+                ))
+            .take(8)
+            .toList(),
+      );
+}
+
+/// Zero-typing 1-tap Campus Ping presets stored inside `duos/{duoId}.latestPing`.
+enum DuoPingType {
+  chai('chai', '☕', 'Chai / Coffee?'),
+  bunk('bunk', '🏃', 'Bunking next?'),
+  seat('seat', '🪑', 'Save me a seat'),
+  library('library', '📚', 'Library?'),
+  safe('safe', '✅', 'Reached safe');
+
+  const DuoPingType(this.id, this.emoji, this.label);
+  final String id;
+  final String emoji;
+  final String label;
+
+  static DuoPingType fromId(String? raw) {
+    final key = (raw ?? '').trim().toLowerCase();
+    return DuoPingType.values.firstWhere(
+      (t) => t.id == key,
+      orElse: () => DuoPingType.chai,
+    );
+  }
+}
+
+class DuoPing {
+  const DuoPing({
+    required this.id,
+    required this.type,
+    required this.fromKey,
+    required this.sentAt,
+    this.ackBy,
+  });
+
+  static const int cooldownSeconds = 30;
+  static const Duration freshWindow = Duration(minutes: 15);
+
+  final String id;
+  final DuoPingType type;
+  final String fromKey;
+  final DateTime sentAt;
+  final String? ackBy;
+
+  bool isIncomingFor(String myUserKey) => fromKey != myUserKey;
+
+  bool isFreshAt(DateTime now) {
+    final age = now.difference(sentAt);
+    return age < freshWindow && age.inMinutes >= -2;
+  }
+
+  bool isAcknowledgedBy(String myUserKey) => ackBy == myUserKey;
+
+  String get displayText => '${type.emoji} ${type.label}';
+
+  static int remainingCooldownSeconds({
+    required DateTime? lastSentAt,
+    required DateTime now,
+    int cooldownSec = cooldownSeconds,
+  }) {
+    if (lastSentAt == null) return 0;
+    final elapsed = now.difference(lastSentAt).inSeconds;
+    if (elapsed < 0) return 0;
+    final rem = cooldownSec - elapsed;
+    return rem > 0 ? rem : 0;
+  }
+
+  DuoPing copyWith({String? ackBy}) => DuoPing(
+        id: id,
+        type: type,
+        fromKey: fromKey,
+        sentAt: sentAt,
+        ackBy: ackBy ?? this.ackBy,
+      );
+
+  Map<String, dynamic> toFirestoreMap() => {
+        'id': id,
+        'type': type.id,
+        'fromKey': fromKey,
+        'sentAt': sentAt.toUtc().toIso8601String(),
+        'ackBy': ackBy,
+      };
+
+  static DuoPing? fromMap(Map<String, dynamic>? m) {
+    if (m == null) return null;
+    final id = (m['id'] ?? '').toString().trim();
+    final fromKey = (m['fromKey'] ?? '').toString().trim();
+    final sentAt = DateTime.tryParse((m['sentAt'] ?? '').toString());
+    if (id.isEmpty || fromKey.isEmpty || sentAt == null) return null;
+    final rawAck = m['ackBy']?.toString().trim();
+    return DuoPing(
+      id: id,
+      type: DuoPingType.fromId(m['type']?.toString()),
+      fromKey: fromKey,
+      sentAt: sentAt,
+      ackBy: (rawAck == null || rawAck.isEmpty) ? null : rawAck,
+    );
+  }
+}
+
+enum DuoFocusState {
+  idle('idle'),
+  running('running'),
+  paused('paused');
+
+  const DuoFocusState(this.id);
+  final String id;
+
+  static DuoFocusState fromId(String? raw) => switch ((raw ?? '').trim().toLowerCase()) {
+        'running' => DuoFocusState.running,
+        'paused' => DuoFocusState.paused,
+        _ => DuoFocusState.idle,
+      };
+}
+
+/// Shared Pomodoro focus timer state stored inside `duos/{duoId}.focusSession`.
+/// Writes happen ONLY on Start, Pause, Resume, or End — zero per-second writes.
+class DuoFocusSession {
+  const DuoFocusSession({
+    required this.state,
+    required this.durationSec,
+    required this.remainingSec,
+    this.startedAt,
+    required this.updatedBy,
+    required this.label,
+  });
+
+  final DuoFocusState state;
+  final int durationSec;
+  final int remainingSec;
+  final DateTime? startedAt;
+  final String updatedBy;
+  final String label;
+
+  static String labelForDuration(int durationSec) =>
+      durationSec >= 3000 ? '50m Deep Work' : '25m Focus';
+
+  factory DuoFocusSession.start({
+    required int durationSec,
+    required String updatedBy,
+    required DateTime now,
+  }) {
+    final safeDur = durationSec.clamp(60, 7200);
+    return DuoFocusSession(
+      state: DuoFocusState.running,
+      durationSec: safeDur,
+      remainingSec: safeDur,
+      startedAt: now.toUtc(),
+      updatedBy: updatedBy,
+      label: labelForDuration(safeDur),
+    );
+  }
+
+  factory DuoFocusSession.idle({
+    required String updatedBy,
+    int durationSec = 1500,
+  }) =>
+      DuoFocusSession(
+        state: DuoFocusState.idle,
+        durationSec: durationSec.clamp(60, 7200),
+        remainingSec: durationSec.clamp(60, 7200),
+        startedAt: null,
+        updatedBy: updatedBy,
+        label: labelForDuration(durationSec),
+      );
+
+  /// Computes live remaining seconds locally with zero network calls.
+  int liveRemainingSec(DateTime now) {
+    if (state == DuoFocusState.running && startedAt != null) {
+      final elapsed = math.max(0, now.toUtc().difference(startedAt!.toUtc()).inSeconds);
+      return math.max(0, remainingSec - elapsed);
+    }
+    return remainingSec.clamp(0, durationSec);
+  }
+
+  double progressAt(DateTime now) {
+    if (durationSec <= 0) return 0.0;
+    return (1.0 - (liveRemainingSec(now) / durationSec)).clamp(0.0, 1.0);
+  }
+
+  DateTime? focusEndAt(DateTime now) {
+    if (state != DuoFocusState.running) return null;
+    final rem = liveRemainingSec(now);
+    if (rem <= 0) return null;
+    return now.toUtc().add(Duration(seconds: rem));
+  }
+
+  bool isActiveAt(DateTime now) {
+    if (state == DuoFocusState.paused) return remainingSec > 0;
+    if (state == DuoFocusState.running) return liveRemainingSec(now) > 0;
+    return false;
+  }
+
+  DuoFocusSession pause(DateTime now, String byKey) => DuoFocusSession(
+        state: DuoFocusState.paused,
+        durationSec: durationSec,
+        remainingSec: liveRemainingSec(now),
+        startedAt: null,
+        updatedBy: byKey,
+        label: label,
+      );
+
+  DuoFocusSession resume(DateTime now, String byKey) => DuoFocusSession(
+        state: DuoFocusState.running,
+        durationSec: durationSec,
+        remainingSec: remainingSec.clamp(1, durationSec),
+        startedAt: now.toUtc(),
+        updatedBy: byKey,
+        label: label,
+      );
+
+  static String formatCountdown(int totalSeconds) {
+    final safe = math.max(0, totalSeconds);
+    final mins = safe ~/ 60;
+    final secs = safe % 60;
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
+  Map<String, dynamic> toFirestoreMap() => {
+        'state': state.id,
+        'durationSec': durationSec,
+        'remainingSec': remainingSec,
+        'startedAt': startedAt?.toUtc().toIso8601String(),
+        'updatedBy': updatedBy,
+        'label': label,
+      };
+
+  static DuoFocusSession? fromMap(Map<String, dynamic>? m) {
+    if (m == null) return null;
+    final updatedBy = (m['updatedBy'] ?? '').toString().trim();
+    if (updatedBy.isEmpty) return null;
+    final dur = ((m['durationSec'] as num?)?.toInt() ?? 1500).clamp(60, 7200);
+    final rem = ((m['remainingSec'] as num?)?.toInt() ?? dur).clamp(0, dur);
+    final startedAtRaw = m['startedAt']?.toString();
+    final label = (m['label'] ?? '').toString().trim();
+    return DuoFocusSession(
+      state: DuoFocusState.fromId(m['state']?.toString()),
+      durationSec: dur,
+      remainingSec: rem,
+      startedAt: (startedAtRaw == null || startedAtRaw.isEmpty)
+          ? null
+          : DateTime.tryParse(startedAtRaw),
+      updatedBy: updatedBy,
+      label: label.isEmpty ? labelForDuration(dur) : label,
+    );
+  }
+}
+
 /// Anonymous member payload stored inside `duos/{duoId}` and `duo_codes/{code}`.
 class DuoMemberProfile {
   const DuoMemberProfile({
@@ -129,6 +748,10 @@ class DuoMemberProfile {
     required this.slots,
     this.cutoffMin,
     this.updatedAt,
+    this.sharing = const DuoSharingPrefs(),
+    this.attendanceSummary,
+    this.marksSummary,
+    this.datesheetSummary,
   });
 
   final String userKey;
@@ -141,6 +764,10 @@ class DuoMemberProfile {
   final String slotsHash;
   final List<DuoSlot> slots;
   final DateTime? updatedAt;
+  final DuoSharingPrefs sharing;
+  final DuoAttendanceSummary? attendanceSummary;
+  final DuoMarksSummary? marksSummary;
+  final DuoDatesheetSummary? datesheetSummary;
 
   /// Canonical room-stripped slot list obeying [shareRooms].
   List<DuoSlot> get sanitizedSlots =>
@@ -187,6 +814,8 @@ class DuoMemberProfile {
   }
 
   /// Builds a privacy-sanitized [DuoMemberProfile] with up-to-date [slotsHash].
+  /// Strictly strips any section whose corresponding [sharing] flag is `false`
+  /// so unshared data is never stored in memory payloads or Firestore.
   factory DuoMemberProfile.build({
     required String userKey,
     required String nickname,
@@ -195,23 +824,33 @@ class DuoMemberProfile {
     required List<DuoSlot> rawSlots,
     int? cutoffMin,
     DateTime? updatedAt,
+    DuoSharingPrefs sharing = const DuoSharingPrefs(),
+    DuoAttendanceSummary? attendanceSummary,
+    DuoMarksSummary? marksSummary,
+    DuoDatesheetSummary? datesheetSummary,
   }) {
-    final sanitized = [
-      for (final s in rawSlots)
-        if (s.weekday >= 1 && s.weekday <= 6 && s.endMin > s.startMin)
-          (shareRooms ? s : s.stripRoom()),
-    ].take(60).toList();
+    final sanitized = sharing.schedule
+        ? [
+            for (final s in rawSlots)
+              if (s.weekday >= 1 && s.weekday <= 6 && s.endMin > s.startMin)
+                (shareRooms ? s : s.stripRoom()),
+          ].take(60).toList()
+        : const <DuoSlot>[];
     final safeCutoff = cutoffMin?.clamp(0, 1439);
-    final hash = computeSlotsHash(sanitized, shareRooms);
+    final hash = computeSlotsHash(sanitized, shareRooms && sharing.schedule);
     return DuoMemberProfile(
       userKey: userKey,
       nickname: normalizeNickname(nickname),
       stayMode: normalizeStayMode(stayMode),
       cutoffMin: safeCutoff,
-      shareRooms: shareRooms,
+      shareRooms: shareRooms && sharing.schedule,
       slotsHash: hash,
       slots: sanitized,
       updatedAt: updatedAt,
+      sharing: sharing,
+      attendanceSummary: sharing.attendance ? attendanceSummary : null,
+      marksSummary: sharing.marks ? marksSummary : null,
+      datesheetSummary: sharing.datesheet ? datesheetSummary : null,
     );
   }
 
@@ -234,12 +873,22 @@ class DuoMemberProfile {
   }
 
   /// True if any synced field differs from [other] (gates Firestore writes).
-  bool hasMaterialDiff(DuoMemberProfile other) =>
-      slotsHash != other.slotsHash ||
-      nickname != other.nickname ||
-      stayMode != other.stayMode ||
-      cutoffMin != other.cutoffMin ||
-      shareRooms != other.shareRooms;
+  bool hasMaterialDiff(DuoMemberProfile other) {
+    if (slotsHash != other.slotsHash ||
+        nickname != other.nickname ||
+        stayMode != other.stayMode ||
+        cutoffMin != other.cutoffMin ||
+        shareRooms != other.shareRooms ||
+        sharing != other.sharing) {
+      return true;
+    }
+    return jsonEncode(attendanceSummary?.toJson()) !=
+            jsonEncode(other.attendanceSummary?.toJson()) ||
+        jsonEncode(marksSummary?.toJson()) !=
+            jsonEncode(other.marksSummary?.toJson()) ||
+        jsonEncode(datesheetSummary?.toJson()) !=
+            jsonEncode(other.datesheetSummary?.toJson());
+  }
 
   Map<String, dynamic> toCacheJson() => {
         'userKey': userKey,
@@ -251,10 +900,18 @@ class DuoMemberProfile {
         'slots': [
           for (final s in slots) s.toJson(stripRoomValue: !shareRooms),
         ],
+        'sharing': sharing.toJson(),
+        if (sharing.attendance && attendanceSummary != null)
+          'attendanceSummary': attendanceSummary!.toJson(),
+        if (sharing.marks && marksSummary != null)
+          'marksSummary': marksSummary!.toJson(),
+        if (sharing.datesheet && datesheetSummary != null)
+          'datesheetSummary': datesheetSummary!.toJson(),
         if (updatedAt != null) 'updatedAtIso': updatedAt!.toIso8601String(),
       };
 
   /// Firestore payload map matching `firestore.rules` `isValidMember` exactly.
+  /// Strictly omits disabled optional summaries so unshared data is never stored.
   Map<String, dynamic> toFirestoreMap({required Object updatedAtValue}) => {
         'nickname': nickname,
         'stayMode': stayMode,
@@ -265,6 +922,13 @@ class DuoMemberProfile {
           for (final s in slots) s.toJson(stripRoomValue: !shareRooms),
         ],
         'updatedAt': updatedAtValue,
+        'sharing': sharing.toJson(),
+        if (sharing.attendance && attendanceSummary != null)
+          'attendanceSummary': attendanceSummary!.toJson(),
+        if (sharing.marks && marksSummary != null)
+          'marksSummary': marksSummary!.toJson(),
+        if (sharing.datesheet && datesheetSummary != null)
+          'datesheetSummary': datesheetSummary!.toJson(),
       };
 
   factory DuoMemberProfile.fromMap(
@@ -272,9 +936,16 @@ class DuoMemberProfile {
     required String userKey,
     DateTime? updatedAtOverride,
   }) {
-    final shareRooms = m['shareRooms'] == true;
+    final sharing = m['sharing'] is Map
+        ? DuoSharingPrefs.fromMap(
+            Map<String, dynamic>.from(
+              (m['sharing'] as Map).map((k, v) => MapEntry(k.toString(), v)),
+            ),
+          )
+        : const DuoSharingPrefs();
+    final shareRooms = sharing.schedule && m['shareRooms'] == true;
     final rawSlots = <DuoSlot>[];
-    if (m['slots'] is List) {
+    if (sharing.schedule && m['slots'] is List) {
       for (final entry in m['slots'] as List) {
         if (entry is Map) {
           final parsed = DuoSlot.fromJson(
@@ -298,6 +969,12 @@ class DuoMemberProfile {
       updatedAt = DateTime.tryParse(m['updatedAtIso'] as String);
     }
     final hash = m['slotsHash']?.toString().trim() ?? '';
+    Map<String, dynamic>? asStringMap(Object? raw) => raw is Map
+        ? Map<String, dynamic>.from(raw.map((k, v) => MapEntry(k.toString(), v)))
+        : null;
+    final attMap = asStringMap(m['attendanceSummary']);
+    final marksMap = asStringMap(m['marksSummary']);
+    final dsMap = asStringMap(m['datesheetSummary']);
     return DuoMemberProfile(
       userKey: userKey,
       nickname: normalizeNickname(m['nickname']?.toString() ?? 'Partner'),
@@ -307,6 +984,16 @@ class DuoMemberProfile {
       slotsHash: hash.length == 64 ? hash : computeSlotsHash(rawSlots, shareRooms),
       slots: rawSlots,
       updatedAt: updatedAt,
+      sharing: sharing,
+      attendanceSummary: (sharing.attendance && attMap != null)
+          ? DuoAttendanceSummary.fromMap(attMap)
+          : null,
+      marksSummary: (sharing.marks && marksMap != null)
+          ? DuoMarksSummary.fromMap(marksMap)
+          : null,
+      datesheetSummary: (sharing.datesheet && dsMap != null)
+          ? DuoDatesheetSummary.fromMap(dsMap)
+          : null,
     );
   }
 }

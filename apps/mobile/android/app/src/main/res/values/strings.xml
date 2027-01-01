@@ -8,4 +8,6 @@
     <string name="widget_mess_small_desc">Compact current meal card that opens your Mess QR pass.</string>
     <string name="widget_attendance_label">Unify Attendance</string>
     <string name="widget_attendance_desc">Overall attendance ring gauge with safe/short status.</string>
+    <string name="widget_duo_label">Unify Duo</string>
+    <string name="widget_duo_desc">Live partner status, campus pings, and focus timer.</string>
 </resources>

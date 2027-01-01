@@ -7,6 +7,8 @@ import '../../features/mess/mess_menu_models.dart';
 import '../../features/mess/mess_pass_helpers.dart';
 import '../../features/timetable/timetable_helpers.dart';
 import 'academic_calendar_engine.dart';
+import 'duo_engine.dart';
+import 'duo_service.dart';
 
 /// Pure-Dart precomputed snapshot serializer for native iOS WidgetKit and
 /// Android AppWidgets. Emits a compact, self-contained JSON payload so widgets
@@ -109,6 +111,7 @@ class WidgetSnapshotBuilder {
     WeeklyMessMenu? messMenu,
     AcademicCalendar? academicCalendar,
     List<String> importantMessages = const [],
+    DuoLinkState? duoState,
     DateTime? now,
   }) =>
       jsonEncode(
@@ -118,6 +121,7 @@ class WidgetSnapshotBuilder {
           messMenu: messMenu,
           academicCalendar: academicCalendar,
           importantMessages: importantMessages,
+          duoState: duoState,
           now: now,
         ),
       );
@@ -128,6 +132,7 @@ class WidgetSnapshotBuilder {
     WeeklyMessMenu? messMenu,
     AcademicCalendar? academicCalendar,
     List<String> importantMessages = const [],
+    DuoLinkState? duoState,
     DateTime? now,
   }) {
     final ts = now ?? DateTime.now();
@@ -362,6 +367,55 @@ class WidgetSnapshotBuilder {
         'stayMode': stayMode,
         'days': messDays,
       },
+      'duo': _buildDuoWidgetMap(
+        duoState: duoState,
+        academicCalendar: academicCalendar,
+        use24Hour: use24,
+        now: ts,
+      ),
+    };
+  }
+
+  static Map<String, dynamic> _buildDuoWidgetMap({
+    required DuoLinkState? duoState,
+    required AcademicCalendar? academicCalendar,
+    required bool use24Hour,
+    required DateTime now,
+  }) {
+    if (duoState == null || !duoState.isPaired || duoState.partnerProfile == null) {
+      return {
+        'isPaired': false,
+        'partnerName': '',
+        'statusLine': 'Pair with a friend in Unify',
+        'nextFreeLine': '',
+        'isFreeNow': false,
+        'pingText': null,
+        'pingAt': null,
+        'focusEndAt': null,
+        'focusLabel': null,
+        'updatedAt': now.toUtc().toIso8601String(),
+      };
+    }
+    final partner = duoState.partnerProfile!;
+    final status = DuoEngine.resolvePartnerStatus(
+      now,
+      partner,
+      academicCalendar: academicCalendar,
+      use24Hour: use24Hour,
+    );
+    final freshPing = duoState.activeIncomingPingAt(now);
+    final focusEnd = duoState.focusSession?.focusEndAt(now);
+    return {
+      'isPaired': true,
+      'partnerName': partner.nickname,
+      'statusLine': partner.sharing.schedule ? status.headline : 'Schedule hidden',
+      'nextFreeLine': partner.sharing.schedule ? status.subline : '',
+      'isFreeNow': partner.sharing.schedule && status.isFree,
+      'pingText': freshPing?.displayText,
+      'pingAt': freshPing?.sentAt.toUtc().toIso8601String(),
+      'focusEndAt': focusEnd?.toUtc().toIso8601String(),
+      'focusLabel': focusEnd != null ? duoState.focusSession?.label : null,
+      'updatedAt': now.toUtc().toIso8601String(),
     };
   }
 

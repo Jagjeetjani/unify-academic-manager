@@ -7,6 +7,7 @@ enum WidgetDeepLinkTarget {
   datesheet,
   attendance,
   calendar,
+  duo,
 }
 
 class WidgetDeepLink {
@@ -36,6 +37,7 @@ class WidgetDeepLink {
       'datesheet' || 'exams' => WidgetDeepLinkTarget.datesheet,
       'attendance' => WidgetDeepLinkTarget.attendance,
       'calendar' => WidgetDeepLinkTarget.calendar,
+      'duo' => WidgetDeepLinkTarget.duo,
       _ => null,
     };
   }
@@ -50,6 +52,7 @@ class WidgetDeepLink {
         WidgetDeepLinkTarget.datesheet => '/datesheet',
         WidgetDeepLinkTarget.attendance => '/attendance',
         WidgetDeepLinkTarget.calendar => '/calendar',
+        WidgetDeepLinkTarget.duo => '/duo',
       };
 
   static bool opensTab(WidgetDeepLinkTarget target) => switch (target) {
@@ -60,7 +63,8 @@ class WidgetDeepLink {
           true,
         WidgetDeepLinkTarget.digitalId ||
         WidgetDeepLinkTarget.datesheet ||
-        WidgetDeepLinkTarget.calendar =>
+        WidgetDeepLinkTarget.calendar ||
+        WidgetDeepLinkTarget.duo =>
           false,
       };
 }
