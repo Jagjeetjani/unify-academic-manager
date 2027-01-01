@@ -2,8 +2,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 
-/// Current semantic app version matching `apps/mobile/pubspec.yaml` (`1.0.0+1`).
-const String kUnifyAppVersion = '1.0.0';
+/// Current semantic app version matching `apps/mobile/pubspec.yaml` (`1.0.1+2`).
+const String kUnifyAppVersion = '1.0.1';
 
 /// CI-safe, offline-safe Firebase Spark bootstrapper (`firebase_core` +
 /// `firebase_crashlytics` only — zero Analytics, zero Firestore, zero PII).

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:cu_pulse/app/theme.dart';
 import 'package:cu_pulse/core/services/app_ping_service.dart';
+import 'package:cu_pulse/core/services/firebase_bootstrap.dart';
 import 'package:cu_pulse/core/services/remote_config_service.dart';
 import 'package:cu_pulse/features/campus/feedback_sheet.dart';
 import 'package:flutter/material.dart';
@@ -123,7 +124,7 @@ void main() {
       expect(captured!['category'], 'mess');
       expect(captured!['message'], 'Dinner menu shows Rajma instead of Dal');
       expect(captured!['platform'], isIn(['android', 'ios']));
-      expect(captured!['appVersion'], '1.0.0');
+      expect(captured!['appVersion'], kUnifyAppVersion);
       expect(find.text('Thanks! Feedback sent anonymously.'), findsOneWidget);
     });
 
