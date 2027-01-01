@@ -14,6 +14,7 @@ import 'package:cu_pulse/features/attendance/widgets/subject_course_plan_tab.dar
 import 'package:cu_pulse/features/campus/datesheet_page.dart';
 import 'package:cu_pulse/features/campus/mess_barcode_page.dart';
 import 'package:cu_pulse/features/campus/profile_id_card_page.dart';
+import 'package:cu_pulse/features/duo/duo_page.dart';
 import 'package:cu_pulse/features/mess/blurred_shimmer_qr.dart';
 import 'package:cu_pulse/features/mess/mess_menu_models.dart';
 import 'package:cu_pulse/features/mess/mess_pass_sheet.dart';
@@ -242,7 +243,7 @@ void main() {
       'Marks',
       'Results',
       'Fees',
-      'Settings',
+      'Duo Mode',
     ]) {
       expect(find.text(label), findsOneWidget);
     }
@@ -661,10 +662,11 @@ void main() {
       'Marks',
       'Results',
       'Fees',
-      'Settings',
+      'Duo Mode',
     ]) {
       expect(find.text(label), findsOneWidget);
     }
+    expect(find.text('Settings'), findsNothing);
     expect(find.text('SUBJECT RISK WATCH'), findsOneWidget);
     expect(find.text('WHAT CHANGED'), findsOneWidget);
     expect(find.text('Mess QR'), findsNothing);
@@ -673,10 +675,11 @@ void main() {
     expect(find.text('CGPA'), findsNothing);
     expect(find.textContaining('SGPA'), findsNothing);
 
-    // Tapping Row-2 tile "Settings" navigates cleanly to SettingsPage
-    await tester.tap(find.text('Settings'));
+    // Tapping Row-2 tile "Duo Mode" navigates cleanly to DuoPage
+    await tester.tap(find.text('Duo Mode'));
     await tester.pumpAndSettle();
-    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(find.byType(DuoPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Academics Results & GPA renders cleanly at 360dp with zero overflow', (tester) async {

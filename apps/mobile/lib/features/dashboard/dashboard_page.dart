@@ -572,10 +572,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: _QuickTile(
-                      icon: Icons.settings_rounded,
-                      color: const Color(0xFF8E8E93),
-                      label: 'Settings',
-                      onTap: () => context.push('/settings'),
+                      icon: Icons.group_rounded,
+                      color: CuPalette.pink(context),
+                      label: 'Duo Mode',
+                      onTap: () => context.push('/duo'),
                     ),
                   ),
                 ],
