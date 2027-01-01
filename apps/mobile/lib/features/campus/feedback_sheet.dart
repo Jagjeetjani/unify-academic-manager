@@ -50,6 +50,7 @@ Future<void> showFeedbackSheet(
 }) =>
     showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => FeedbackSheet(submitter: submitter),
@@ -127,22 +128,24 @@ class _FeedbackSheetState extends State<FeedbackSheet> {
         (isDark ? CuPalette.darkCard : CuPalette.lightCard);
     final primary = theme.colorScheme.primary;
     final len = _msgCtrl.text.trim().length;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final viewPaddingBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final bottomInset = viewInsetsBottom > 0
+        ? viewInsetsBottom + 12.0
+        : viewPaddingBottom;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: Container(
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          border: Border(top: BorderSide(color: theme.dividerColor, width: 0.6)),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        border: Border(top: BorderSide(color: theme.dividerColor, width: 0.6)),
+      ),
+      padding: EdgeInsets.fromLTRB(20, 14, 20, 24 + bottomInset),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
               Center(
                 child: Container(
                   width: 36,
@@ -272,7 +275,6 @@ class _FeedbackSheetState extends State<FeedbackSheet> {
             ],
           ),
         ),
-      ),
-    );
+      );
   }
 }

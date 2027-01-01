@@ -154,6 +154,7 @@ class SettingsPage extends ConsumerWidget {
     HapticFeedback.selectionClick();
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => _GlobalGoalSheet(
         initialGoal: prefs.targetAttendance.round().clamp(60, 95),
@@ -167,6 +168,7 @@ class SettingsPage extends ConsumerWidget {
     HapticFeedback.selectionClick();
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         margin: const EdgeInsets.fromLTRB(12, 0, 12, 16),
@@ -247,6 +249,7 @@ class SettingsPage extends ConsumerWidget {
     HapticFeedback.selectionClick();
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Padding(
@@ -445,6 +448,7 @@ class SettingsPage extends ConsumerWidget {
     HapticFeedback.selectionClick();
     return showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
@@ -1696,6 +1700,7 @@ Future<void> _showReminderLeadPicker(
 
   await showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (ctx) {
@@ -1814,6 +1819,7 @@ Future<void> _showAutoSyncSheet(
 
   await showModalBottomSheet<void>(
     context: context,
+    useRootNavigator: true,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (ctx) {

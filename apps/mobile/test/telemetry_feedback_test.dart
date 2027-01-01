@@ -126,5 +126,104 @@ void main() {
       expect(captured!['appVersion'], '1.0.0');
       expect(find.text('Thanks! Feedback sent anonymously.'), findsOneWidget);
     });
+
+    testWidgets(
+      'opens on root navigator above floating nav bar and stays hittable with keyboard open',
+      (tester) async {
+        tester.view.physicalSize = const Size(393, 852);
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+        tester.view.padding = const FakeViewPadding(bottom: 34);
+        tester.view.viewInsets = FakeViewPadding.zero;
+        addTearDown(tester.view.reset);
+
+        var submitted = false;
+        final rootNavKey = GlobalKey<NavigatorState>();
+        final nestedNavKey = GlobalKey<NavigatorState>();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: rootNavKey,
+            theme: CuTheme.light(),
+            home: Stack(
+              children: [
+                Navigator(
+                  key: nestedNavKey,
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (nestedCtx) => Scaffold(
+                      body: Center(
+                        child: ElevatedButton(
+                          onPressed: () => showFeedbackSheet(
+                            nestedCtx,
+                            submitter: ({
+                              required category,
+                              required message,
+                              required platform,
+                              required appVersion,
+                            }) async {
+                              submitted = true;
+                            },
+                          ),
+                          child: const Text('Launch Feedback'),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                // Floating bottom navigation bar mirroring MainShell.
+                const Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 20,
+                  child: SizedBox(
+                    key: ValueKey('floating-nav-overlay'),
+                    height: 64,
+                    child: ColoredBox(color: Colors.black),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Launch Feedback'));
+        await tester.pumpAndSettle();
+
+        // Sheet must be mounted on root navigator (NOT nested tab navigator).
+        final sheetFinder = find.byType(FeedbackSheet);
+        expect(sheetFinder, findsOneWidget);
+        expect(
+          Navigator.of(tester.element(sheetFinder)),
+          same(rootNavKey.currentState),
+        );
+        expect(
+          Navigator.of(tester.element(sheetFinder)),
+          isNot(same(nestedNavKey.currentState)),
+        );
+
+        final submitFinder = find.byKey(const ValueKey('feedback-submit-btn'));
+        final idleSubmitBottom = tester.getBottomRight(submitFinder).dy;
+        // Button sits comfortably above the 34dp home indicator (852 - 34 = 818).
+        expect(idleSubmitBottom, lessThanOrEqualTo(852 - 34 - 20));
+
+        // Open soft keyboard (300dp viewInsets) and confirm button rises cleanly & is hittable.
+        tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+        tester.view.padding = FakeViewPadding.zero;
+        await tester.pumpAndSettle();
+
+        final kbSubmitBottom = tester.getBottomRight(submitFinder).dy;
+        expect(kbSubmitBottom, lessThanOrEqualTo(852 - 300));
+
+        await tester.enterText(
+          find.byKey(const ValueKey('feedback-message-input')),
+          'Bottom sheet sits cleanly above bar and keyboard',
+        );
+        await tester.tap(submitFinder);
+        await tester.pumpAndSettle();
+
+        expect(submitted, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

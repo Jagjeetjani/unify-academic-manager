@@ -112,6 +112,7 @@ class _CampusContactsPageState extends ConsumerState<CampusContactsPage> {
     }
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => _PickerSheet(
         title: 'Copy contact detail',
@@ -141,6 +142,7 @@ class _CampusContactsPageState extends ConsumerState<CampusContactsPage> {
   Future<void> _showNumberPicker(CampusContact contact) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => _PickerSheet(
         title: contact.title,
@@ -179,6 +181,7 @@ class _CampusContactsPageState extends ConsumerState<CampusContactsPage> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => _PickerSheet(
         title: contact.title,

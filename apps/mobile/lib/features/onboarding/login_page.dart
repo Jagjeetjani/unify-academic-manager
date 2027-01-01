@@ -192,6 +192,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     HapticFeedback.selectionClick();
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => Consumer(
         builder: (_, modalRef, __) {

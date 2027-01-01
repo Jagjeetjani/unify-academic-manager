@@ -20,6 +20,7 @@ class _PlannerPageState extends ConsumerState<PlannerPage> {
     final subjects = ref.read(appControllerProvider).snapshot?.attendance ?? const [];
     final saved = await showModalBottomSheet<PlannerTask>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       builder: (_) => _TaskEditorSheet(existing: existing, subjects: subjects),
     );
