@@ -17,6 +17,14 @@ tools/mess_menu_admin/.publish_repo/
 **/__pycache__/
 HANDOFF_REPORT_*.md
 AUDIT_REPORT_*.md
+PROJECT_STATUS_REPORT.md
+*.log
+*.tmp
+*.bak
+*.orig
+*.old
+.unify_*.json
+cu_pulse_v1.db*
 *.html
 !packages/portal_engine/test/fixtures/*.html
 !tools/mess_menu_admin/index.html
